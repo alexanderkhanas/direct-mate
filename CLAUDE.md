@@ -282,6 +282,10 @@ source: the «DirectMate Landing Pages» canvas. The admin no longer has a landi
   `/static`, `/n8n`), and 301s the admin's old paths to platform.directmate.app, query kept (`conf.d/default.conf`: keep
   its list in step with `App.tsx`). The admin is on `conf.d/platform.conf` with `/api` and `/uploads`; the API's links to
   it come from `ADMIN_BASE_URL`, written out in the compose file. CI builds the site on Node 24 (`build-web`).
+- **Certificates** (every host on the server): the `certbot` service renews within 30 days of expiry, every 12 h, and
+  nginx reloads itself every 12 h to serve the renewed files (its `command` in the compose file).
+  `.github/workflows/cert-check.yml` runs daily and fails, so GitHub emails, when a served certificate is under 20 days.
+  A new host's certificate must exist before its conf.d file deploys (steps in `platform.conf`).
 
 ## Claude connector (`modules/mcp/`)
 

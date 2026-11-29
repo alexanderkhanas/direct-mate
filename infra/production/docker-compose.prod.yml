@@ -119,6 +119,14 @@ services:
   nginx:
     image: nginx:alpine
     restart: unless-stopped
+    # Reloads itself every 12 hours, so certificates the certbot service renews
+    # are picked up (nginx serves the files it loaded until a reload). A reload
+    # is graceful, and one with a broken config is refused: the running config
+    # stays. It also re-resolves the upstream containers' addresses.
+    command:
+      - /bin/sh
+      - -c
+      - 'while :; do sleep 12h & wait $${!}; nginx -s reload; done & exec nginx -g "daemon off;"'
     ports:
       - "80:80"
       - "443:443"
@@ -144,8 +152,13 @@ services:
     networks:
       - internal
 
+  # Renews every certificate under /etc/letsencrypt that is within 30 days of
+  # expiry, every 12 hours (webroot: every port-80 server answers ACME
+  # challenges from /var/www/certbot). .github/workflows/cert-check.yml warns
+  # when a served certificate gets under 20 days.
   certbot:
     image: certbot/certbot
+    restart: unless-stopped
     volumes:
       - certbot_etc:/etc/letsencrypt
       - certbot_var:/var/lib/letsencrypt

@@ -1,0 +1,40 @@
+name: Certificate expiry
+
+# Fails when a certificate the server serves has fewer than 20 days left; GitHub
+# emails on a failed scheduled run. Renewal itself is on the server
+# (docker-compose.prod.yml): the certbot service renews within 30 days of
+# expiry, every 12 hours, and nginx reloads itself every 12 hours to serve the
+# renewed files. A failure here means one of the two stopped working:
+#   docker compose -f docker-compose.prod.yml logs --tail 50 certbot
+#   docker compose -f docker-compose.prod.yml run --rm --entrypoint certbot certbot certificates
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check served certificates
+        run: |
+          min_days=20
+          failed=0
+          for host in directmate.app platform.directmate.app mcp.directmate.app analytics.directmate.app cdn.directmate.app; do
+            end=$(echo | timeout 15 openssl s_client -connect "$host:443" -servername "$host" 2>/dev/null \
+              | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)
+            if [ -z "$end" ]; then
+              echo "::error::$host: no certificate read (host down or unreachable)"
+              failed=1
+              continue
+            fi
+            days=$(( ($(date -d "$end" +%s) - $(date +%s)) / 86400 ))
+            if [ "$days" -lt "$min_days" ]; then
+              echo "::error::$host: expires in $days days ($end)"
+              failed=1
+            else
+              echo "$host: $days days left ($end)"
+            fi
+          done
+          exit $failed
