@@ -262,7 +262,7 @@ in (XXL ≡ 2XL), so one table may hold two size systems (trousers 42–58 and j
 ### Demo widget, simulator, manual API
 `modules/demo/` (debounce buffer, rate limiter, daily budget per model), `modules/testing/` (admin
 Simulator page, Live DM console with photo upload), `POST /conversation/reply` (manual). The widget itself is in
-`apps/web/src/components/demo/`, on the site's home page.
+`apps/web/src/components/demo/`, on no page for now (hidden until a better one replaces it).
 
 ## Marketing site (`apps/web/`)
 
@@ -274,8 +274,8 @@ source: the «DirectMate Landing Pages» canvas. The admin no longer has a landi
 - Pages use the admin's `dm-*` tokens (`tailwind.config.js`), shared pieces in `src/components/` (chat bubbles,
   `Faq` with FAQPage data, `CtaBand`), `layouts/Base.astro` for head, header and footer. Sign-up and sign-in links go to
   `PLATFORM_URL` (`src/site.ts`; `PUBLIC_PLATFORM_URL`, default localhost:5173 in dev).
-- The demo widget is a React island (`client:visible`), the only JS-heavy page. It calls `/api/demo/*`; `astro dev`
-  proxies `/api` and `/uploads` to localhost:3000.
+- The demo widget (a React island, `client:visible`, calling `/api/demo/*`) is on no page for now; the pages ship no
+  React. `astro dev` proxies `/api` and `/uploads` to localhost:3000.
 - Plan prices and limits are copied in `src/data/plans.ts`: change them with `subscription_plan_configs`.
 - **Production:** a `web` container (`infra/production/web.prod.Dockerfile`, nginx inside: `nginx/web.conf`) behind
   `directmate.app/`. That host keeps the API's public routes (`/api`, `/channels`, `/auth`, `/internal`, `/uploads`,

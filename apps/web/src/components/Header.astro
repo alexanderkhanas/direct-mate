@@ -77,7 +77,7 @@ const linkClass =
 </style>
 
 <script>
-  // A link inside the menu that stays on this page (#demo) would leave the menu open over it.
+  // A link inside the menu that stays on this page (a #section) would leave the menu open over it.
   document.querySelectorAll<HTMLDetailsElement>('.dm-menu').forEach((menu) => {
     menu.addEventListener('click', (event) => {
       if ((event.target as Element).closest('a')) menu.open = false;

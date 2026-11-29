@@ -27,7 +27,6 @@ export const MAIN_NAV: NavItem[] = [
   { label: 'Можливості', href: '/features/instagram-content' },
   { label: 'Ціни', href: '/pricing' },
   { label: 'Порівняння', href: '/compare/manychat' },
-  { label: 'Демо', href: '/#demo' },
 ];
 
 export const FOOTER_NAV: Array<{ title: string; items: NavItem[] }> = [
@@ -37,7 +36,6 @@ export const FOOTER_NAV: Array<{ title: string; items: NavItem[] }> = [
       { label: 'Як це працює', href: '/how-it-works' },
       { label: 'Сторіз, дописи, Reels', href: '/features/instagram-content' },
       { label: 'Ціни', href: '/pricing' },
-      { label: 'Демо', href: '/#demo' },
     ],
   },
   {
