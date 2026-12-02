@@ -8,6 +8,7 @@ import { readFile } from 'fs/promises';
 import { extname } from 'path';
 import { uploadPath } from '../../../common/uploads';
 import { returnedRows } from '../../../common/db';
+import { openAiProviderOptions } from '../../../common/openai';
 import { CATALOG_SEARCH, queryStems, type CatalogSearch } from '../../agent/catalog/catalog-search';
 import { ContentLinksService } from './content-links.service';
 import { ContentQuestionsService } from './content-questions.service';
@@ -303,7 +304,7 @@ export class ContentVerifierService {
       instructions,
       output: Output.object({ schema, name }),
       messages: [{ role: 'user', content }],
-      ...(effort && { providerOptions: { openai: { reasoningEffort: effort } } }),
+      providerOptions: openAiProviderOptions(effort),
       abortSignal: AbortSignal.timeout(CALL_TIMEOUT_MS),
       maxRetries: 2,
     });

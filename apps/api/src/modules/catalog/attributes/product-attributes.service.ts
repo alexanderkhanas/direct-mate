@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { DataSource, EntityManager } from 'typeorm';
 import { createOpenAI, type OpenAIProvider } from '@ai-sdk/openai';
 import { generateText, Output } from 'ai';
+import { openAiProviderOptions } from '../../../common/openai';
 import { z } from 'zod';
 import { readFile } from 'fs/promises';
 import { extname, join, resolve, sep } from 'path';
@@ -221,7 +222,7 @@ export class ProductAttributesService {
       instructions: INSTRUCTIONS,
       output: Output.object({ schema: extractionSchema, name: 'product_attributes' }),
       messages: [{ role: 'user', content: [{ type: 'text', text }, ...(image ? [image] : [])] }],
-      ...(effort && { providerOptions: { openai: { reasoningEffort: effort } } }),
+      providerOptions: openAiProviderOptions(effort),
       maxRetries: 2,
     });
     if (!result.output) throw new Error('The model returned no attributes');

@@ -1132,6 +1132,7 @@ export class InstagramContentService {
           messages: [{ role: 'user', content: imageContent }],
           max_completion_tokens: 2000,
           temperature: 0,
+          store: false,
         })
         .withResponse();
       const response = apiResult.data;

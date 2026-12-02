@@ -275,6 +275,7 @@ export class ScreenshotExtractionService {
     try {
       const response = await this.openai.chat.completions.create({
         model: this.model,
+        store: false,
         messages: [
           {
             role: 'system',
@@ -398,6 +399,7 @@ export class ScreenshotExtractionService {
 
     const response = await this.openai.chat.completions.create({
       model: this.model,
+      store: false,
       messages: [
         {
           role: 'system',
@@ -510,6 +512,7 @@ export class ScreenshotExtractionService {
 
       const response = await this.openai.chat.completions.create({
         model: this.model,
+        store: false,
         messages: [
           {
             role: 'system',

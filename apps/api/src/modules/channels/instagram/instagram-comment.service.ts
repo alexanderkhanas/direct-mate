@@ -11,6 +11,7 @@ import { TurnRunner, TurnRunResult } from '../../conversations/turn-runner.servi
 import { AgentStoreSettingsService } from '../../agent/store-settings.service';
 import { CryptoService } from '../../../common/crypto.service';
 import { withRetry } from '../../../common/retry';
+import { openAiProviderOptions } from '../../../common/openai';
 import { igAccountOf, type IgAccount } from '../../integrations/ig-account';
 import { CommentChangeValue } from './instagram.service';
 import { InstagramSender } from './instagram-sender.service';
@@ -235,6 +236,7 @@ export class InstagramCommentService {
         instructions: GATE_INSTRUCTIONS,
         output: Output.object({ schema: gateSchema, name: 'comment_screen' }),
         messages: [{ role: 'user', content: comment.slice(0, 500) }],
+        providerOptions: openAiProviderOptions(),
         maxRetries: 2,
       });
       return result.output?.answer === true;

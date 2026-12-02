@@ -1,7 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createOpenAI, type OpenAIProvider } from '@ai-sdk/openai';
-import type { LanguageModel } from 'ai';
+import type { JSONValue, LanguageModel } from 'ai';
+import { openAiProviderOptions } from '../../common/openai';
 
 export const DEFAULT_AGENT_MODEL = 'gpt-5.4-mini';
 
@@ -13,7 +14,7 @@ export interface ResolvedModel {
   provider: AgentProvider;
   /** Where the id came from, for the trace. */
   source: 'turn' | 'store' | 'env' | 'default';
-  providerOptions: Record<string, Record<string, string>>;
+  providerOptions: Record<string, Record<string, JSONValue | undefined>>;
   temperature?: number;
 }
 
@@ -79,9 +80,9 @@ export class AgentModelFactory {
     return this.openai;
   }
 
+  /** Never stored at OpenAI (`common/openai.ts`), plus the reasoning effort. */
   private openAiOptions(): ResolvedModel['providerOptions'] {
-    const effort = this.config.get<string>('agent.reasoningEffort');
-    return effort ? { openai: { reasoningEffort: effort } } : {};
+    return openAiProviderOptions(this.config.get<string>('agent.reasoningEffort'));
   }
 
   /**

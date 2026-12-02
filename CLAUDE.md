@@ -65,7 +65,9 @@ docs/v2-agent/   — The agent rework: decisions and the phase-by-phase implemen
 ### External services
 - **OpenAI** — the agent model (`AGENT_MODEL`, gpt-6.1-terra in use), moderation on replies
   (omni-moderation, free), vision for photo matching, product attribute extraction, reading size charts,
-  the comment screen, transcribing customers' voice messages (`TRANSCRIBE_MODEL`, gpt-4o-mini-transcribe)
+  the comment screen, transcribing customers' voice messages (`TRANSCRIBE_MODEL`, gpt-4o-mini-transcribe).
+  Nothing is stored at OpenAI: every model call passes `store: false` (`common/openai.ts`, `openAiProviderOptions()`;
+  `openai.spec.ts` fails on a call without it). OpenAI still keeps requests up to 30 days for abuse monitoring
 - **Meta** — Instagram API with Instagram Login (`graph.instagram.com`) or Unified Login (`graph.facebook.com`),
   per connection: webhooks + messaging (see below)
 - **Replicate** — CLIP image embeddings for photo matching

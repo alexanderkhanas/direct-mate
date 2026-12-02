@@ -99,7 +99,7 @@ describe('SizeChartReaderService', () => {
     expect((user.content as Array<{ type: string }>).some((part) => part.type === 'file')).toBe(true);
     // A stalled read is cut off, and the reasoning effort is pinned.
     expect(model.doGenerateCalls[0].abortSignal).toBeInstanceOf(AbortSignal);
-    expect(model.doGenerateCalls[0].providerOptions).toEqual({ openai: { reasoningEffort: 'low' } });
+    expect(model.doGenerateCalls[0].providerOptions).toEqual({ openai: { store: false, reasoningEffort: 'low' } });
   });
 
   it('refuses an image that is not a size chart', async () => {

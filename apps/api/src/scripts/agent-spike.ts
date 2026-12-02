@@ -22,6 +22,7 @@
 import 'dotenv/config';
 import { createOpenAI } from '@ai-sdk/openai';
 import { isStepCount, tool, ToolLoopAgent, type LanguageModel } from 'ai';
+import { openAiProviderOptions } from '../common/openai';
 import { z } from 'zod';
 
 const DEFAULT_MODEL = 'gpt-5.4-mini';
@@ -49,6 +50,7 @@ const CATALOG_INDEX = FAKE_CATALOG.map((p) => `${p.id} · ${p.title}`).join('\n'
 export function buildSpikeAgent(model: LanguageModel) {
   return new ToolLoopAgent({
     model,
+    providerOptions: openAiProviderOptions(),
     instructions: [
       'Ти менеджер магазину одягу в Instagram. Відповідай коротко, українською.',
       'Ціну, кольори та розміри бери лише з результату get_product, ніколи не вигадуй.',

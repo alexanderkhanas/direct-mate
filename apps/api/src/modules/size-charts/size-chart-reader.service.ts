@@ -10,6 +10,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { createOpenAI, type OpenAIProvider } from '@ai-sdk/openai';
 import { generateText, Output, type LanguageModel } from 'ai';
+import { openAiProviderOptions } from '../../common/openai';
 import { z } from 'zod';
 import { readFile } from 'fs/promises';
 import { extname, join, resolve, sep } from 'path';
@@ -150,7 +151,7 @@ export class SizeChartReaderService {
       instructions: INSTRUCTIONS,
       output: Output.object({ schema: readSchema, name: 'size_chart' }),
       messages: [{ role: 'user', content: [{ type: 'text', text: sizes }, image] }],
-      ...(effort && { providerOptions: { openai: { reasoningEffort: effort } } }),
+      providerOptions: openAiProviderOptions(effort),
       abortSignal: AbortSignal.timeout(READ_TIMEOUT_MS),
       maxRetries: 2,
     });
