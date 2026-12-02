@@ -115,6 +115,15 @@ export default function ConversationDetailPage() {
         </div>
       )}
 
+      {data.personalDataScrubbedAt && (
+        <div className="bg-gray-50 border border-gray-200 rounded-xl px-4 py-3">
+          <p className="text-sm text-gray-600">
+            Personal data was removed automatically on {new Date(data.personalDataScrubbedAt).toLocaleDateString()}: names,
+            phones and addresses are replaced with placeholders, photos and voice recordings are deleted.
+          </p>
+        </div>
+      )}
+
       {isSuperadmin && (
         <Tabs<DetailTab>
           value={activeTab}
@@ -250,6 +259,7 @@ function VoiceMessage({ voice }: { voice: MessageAttachment }) {
     <div className="space-y-1.5">
       <p className="text-xs text-gray-500">Voice message{voice.seconds ? ` · ${voice.seconds} s` : ''}</p>
       {voice.url && <audio controls preload="none" src={voice.url} className="h-8 w-60 max-w-full" />}
+      {!voice.url && voice.removedAt && <p className="text-xs text-gray-500">Recording deleted with the personal data</p>}
       {transcript}
     </div>
   );

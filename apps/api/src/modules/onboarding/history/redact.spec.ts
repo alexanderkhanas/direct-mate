@@ -1,4 +1,4 @@
-import { hasFullName, hasPersonalData, redact, redactCustomer } from './redact';
+import { hasFullName, hasPersonalData, redact, redactCustomer, redactNames } from './redact';
 
 describe('redact', () => {
   describe('phones', () => {
@@ -187,5 +187,37 @@ describe('redact', () => {
     expect(hasPersonalData('Дякую, Олено!')).toBe(true);
     expect(hasPersonalData('Отримувач Іваненко Олена')).toBe(true);
     expect(hasPersonalData('Клієнт: [дані для доставки]')).toBe(true);
+  });
+});
+
+describe('redactNames', () => {
+  it.each([
+    ['Іваненко Олена Петрівна, Київ', "[ім'я], Київ"],
+    ['Отримувач: Петренко Ігор', "Отримувач: [ім'я]"],
+    ['Отримувач — Олена', "Отримувач — [ім'я]"],
+    ["ПІБ: Іваненко Олена", "ПІБ: [ім'я]"],
+    ["Ім'я: Олена, телефон нижче", "Ім'я: [ім'я], телефон нижче"],
+    ['Мене звати Ігор', "Мене звати [ім'я]"],
+    ["[ім'я] Петрівна", "[ім'я]"],
+  ])('%s', (input, expected) => {
+    expect(redactNames(input)).toBe(expected);
+  });
+
+  it.each([
+    'Доставка Новою Поштою, 1-2 дні',
+    'Нова Пошта Петренко',
+    'Добрий День',
+    'Дякую Олено',
+    'Дякую Вам',
+    "Ім'я та телефон, будь ласка",
+    "Ім'я: Ви вказали раніше",
+    'Чорна худі M є? Ціна 1 200 грн',
+  ])('leaves %s', (text) => {
+    expect(redactNames(text)).toBe(text);
+  });
+
+  it('runs again without changing anything', () => {
+    const once = redactNames('Отримувач Іваненко Олена, Нова Пошта');
+    expect(redactNames(once)).toBe(once);
   });
 });

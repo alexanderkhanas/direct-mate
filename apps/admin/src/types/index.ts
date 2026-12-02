@@ -29,6 +29,8 @@ export interface ConversationDetail extends Conversation {
   };
   messages: Message[];
   state: ConversationState | null;
+  /** When the store's personal-data scrub went through it (names, phones, addresses replaced; photos, recordings deleted). */
+  personalDataScrubbedAt?: string | null;
 }
 
 export interface Message {
@@ -49,6 +51,8 @@ export interface MessageAttachment {
   /** Voice messages: length, and what was said ('' when no words could be made out). */
   seconds?: number;
   transcript?: string;
+  /** Our copy was deleted with the conversation's personal data. */
+  removedAt?: string;
 }
 
 export interface ConversationState {

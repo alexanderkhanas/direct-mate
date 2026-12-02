@@ -72,6 +72,11 @@ export default () => ({
   contentFetch: {
     workerEnabled: process.env.CONTENT_FETCH_WORKER_ENABLED !== 'false',
   },
+  // The nightly personal-data scrub (PersonalDataScrubService), for stores with
+  // tenant_settings.personal_data_scrub_days set. On for the API; the CLI scripts turn it off.
+  privacy: {
+    scrubWorkerEnabled: process.env.PERSONAL_DATA_SCRUB_WORKER_ENABLED !== 'false',
+  },
   // The visual check: a story, post or reel compared with catalog photos, once per piece of content.
   contentVision: {
     model: process.env.CONTENT_VISION_MODEL || process.env.ATTRIBUTES_MODEL || 'gpt-6.1-terra',

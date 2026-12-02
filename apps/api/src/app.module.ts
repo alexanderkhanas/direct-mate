@@ -29,6 +29,7 @@ import { SizeChartsModule } from './modules/size-charts/size-charts.module';
 import { DemoModule } from './modules/demo/demo.module';
 import { AgentModule } from './modules/agent/agent.module';
 import { McpModule } from './modules/mcp/mcp.module';
+import { PrivacyModule } from './modules/privacy/privacy.module';
 import { HealthController } from './health.controller';
 
 @Module({
@@ -67,6 +68,7 @@ import { HealthController } from './health.controller';
     DemoModule,
     AgentModule,
     McpModule,
+    PrivacyModule,
   ],
 })
 export class AppModule {}

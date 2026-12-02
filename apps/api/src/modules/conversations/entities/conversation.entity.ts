@@ -69,6 +69,14 @@ export class Conversation {
   @Column({ type: 'boolean', default: false })
   replyRerun!: boolean;
 
+  /**
+   * When the store's personal-data scrub last went through this conversation
+   * (`modules/privacy`): its messages, traces and checkout details no longer
+   * hold the customer's personal data, as of then.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  personalDataScrubbedAt!: Date | null;
+
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;
 

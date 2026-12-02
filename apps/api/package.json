@@ -50,7 +50,9 @@
     "connect-link": "ts-node -r tsconfig-paths/register src/scripts/connect-link.ts",
     "connect-link:prod": "node dist/scripts/connect-link.js",
     "2fa:reset": "ts-node -r tsconfig-paths/register src/scripts/two-factor-reset.ts",
-    "2fa:reset:prod": "node dist/scripts/two-factor-reset.js"
+    "2fa:reset:prod": "node dist/scripts/two-factor-reset.js",
+    "pd:scrub": "ts-node -r tsconfig-paths/register src/scripts/scrub-personal-data.ts",
+    "pd:scrub:prod": "node dist/scripts/scrub-personal-data.js"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.108",

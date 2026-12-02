@@ -1,0 +1,115 @@
+jest.mock('fs/promises', () => ({ unlink: jest.fn(async () => undefined) }));
+
+import { unlink } from 'fs/promises';
+import { PersonalDataScrubber } from './personal-data-scrubber';
+import type { MessageAttachment } from '../conversations/entities/message.entity';
+
+interface Row {
+  id: string;
+  text: string | null;
+  attachments: MessageAttachment[] | null;
+}
+
+/**
+ * A store `t1` with one quiet conversation; the runner answers each query by
+ * what it starts with and records the writes.
+ */
+function setup(messages: Row[]) {
+  const writes: Array<{ sql: string; params: unknown[] }> = [];
+  const runner = {
+    isTransactionActive: false,
+    connect: jest.fn(async () => undefined),
+    startTransaction: jest.fn(async () => {
+      runner.isTransactionActive = true;
+    }),
+    commitTransaction: jest.fn(async () => {
+      runner.isTransactionActive = false;
+    }),
+    rollbackTransaction: jest.fn(async () => {
+      runner.isTransactionActive = false;
+    }),
+    release: jest.fn(async () => undefined),
+    query: jest.fn(async (sql: string, params: unknown[] = []) => {
+      const s = sql.trim();
+      if (s.startsWith('SELECT c.id, c.customer_id')) return [{ id: 'c1', customer_id: 'u1' }];
+      if (s.startsWith('SELECT username')) return [{ username: 'olena_k', full_name: 'Олена К', phone: null }];
+      if (s.startsWith('SELECT i.full_name')) return [{ full_name: 'Іваненко Олена', phone: '+380671234567' }];
+      if (s.startsWith('SELECT id, text, attachments')) return messages;
+      writes.push({ sql: s, params });
+      if (s.startsWith('UPDATE checkout_customer_info')) return [[{ id: 'i1' }], 1];
+      if (s.startsWith('UPDATE conversation_traces')) return [[{ id: 'tr1' }, { id: 'tr2' }], 2];
+      if (s.startsWith('UPDATE customers')) return [[{ id: 'u1' }], 1];
+      return [[], 1];
+    }),
+  };
+  const dataSource = {
+    query: jest.fn(async () => [{ id: 't1', slug: 'taptap', days: 3 }]),
+    createQueryRunner: () => runner,
+  };
+  const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
+  return { scrubber: new PersonalDataScrubber(dataSource as never, logger), runner, writes, logger };
+}
+
+const MESSAGES: Row[] = [
+  { id: 'm1', text: 'Іваненко Олена, 067 123 45 67, відділення 25', attachments: null },
+  { id: 'm2', text: 'Є чорна худі M?', attachments: null },
+  {
+    id: 'm3',
+    text: null,
+    attachments: [{ type: 'customer_audio', mediaId: 'a', url: '/uploads/customer-media/t1/voice.mp3', transcript: 'Мій інст olena_k' }],
+  },
+];
+
+beforeEach(() => jest.mocked(unlink).mockClear());
+
+describe('PersonalDataScrubber', () => {
+  it('scrubs the messages that hold personal data, clears checkout, traces and the customer, then deletes the files', async () => {
+    const { scrubber, runner, writes } = setup(MESSAGES);
+    const [result] = await scrubber.run();
+
+    expect(result).toEqual({
+      tenantId: 't1', slug: 'taptap', days: 3,
+      conversations: 1, messages: 2, files: 1, checkouts: 1, traces: 2, customers: 1,
+    });
+    // m2 has nothing to take out and isn't written.
+    const messageWrites = writes.filter((w) => w.sql.startsWith('UPDATE messages'));
+    expect(messageWrites.map((w) => w.params[0])).toEqual(['m1', 'm3']);
+    expect(messageWrites[0].params).toEqual(['m1', "[ім'я], [телефон], відділення [номер]", null]);
+    expect(messageWrites[1].params[1]).toBeNull();
+    expect(JSON.parse(messageWrites[1].params[2] as string)).toEqual([
+      { type: 'customer_audio', mediaId: 'a', transcript: "Мій інст [ім'я]", removedAt: expect.any(String) },
+    ]);
+
+    expect(writes.some((w) => w.sql.startsWith('UPDATE conversations SET personal_data_scrubbed_at'))).toBe(true);
+    expect(writes.find((w) => w.sql.startsWith('UPDATE instagram_media_mappings'))?.params).toEqual([
+      't1',
+      ['/uploads/customer-media/t1/voice.mp3'],
+    ]);
+    expect(runner.commitTransaction).toHaveBeenCalled();
+    expect(runner.rollbackTransaction).not.toHaveBeenCalled();
+    expect(unlink).toHaveBeenCalledTimes(1);
+    expect(jest.mocked(unlink).mock.calls[0][0]).toMatch(/uploads\/customer-media\/t1\/voice\.mp3$/);
+  });
+
+  it('a dry run counts the same, then rolls back and deletes nothing', async () => {
+    const { scrubber, runner } = setup(MESSAGES);
+    const [result] = await scrubber.run({ dryRun: true });
+
+    expect(result).toMatchObject({ conversations: 1, messages: 2, files: 1, checkouts: 1, traces: 2, customers: 1 });
+    expect(runner.rollbackTransaction).toHaveBeenCalled();
+    expect(runner.commitTransaction).not.toHaveBeenCalled();
+    expect(unlink).not.toHaveBeenCalled();
+  });
+
+  it('rolls back and logs a store that fails, without throwing', async () => {
+    const { scrubber, runner, logger } = setup(MESSAGES);
+    runner.query.mockImplementationOnce(async () => {
+      throw new Error('boom');
+    });
+    await expect(scrubber.run()).resolves.toEqual([]);
+    expect(runner.rollbackTransaction).toHaveBeenCalled();
+    expect(runner.release).toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('taptap'));
+    expect(unlink).not.toHaveBeenCalled();
+  });
+});

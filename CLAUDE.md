@@ -178,6 +178,7 @@ product). Kept in that order so the long prefix stays cacheable.
 | Brand tone, manager examples | `tenant_settings.brand_tone_prompt`, `manager_examples` | Settings |
 | Model override for one store | `tenant_settings.ai_settings.model` | — |
 | Two-factor sign-in required for the store's users | `tenant_settings.require_two_factor` | — (SQL) |
+| Personal data taken out of conversations quiet N days (null = off) | `tenant_settings.personal_data_scrub_days` | — (SQL) |
 | Operating mode: `active` / `learning` / `paused` | `store_configs.operating_mode` | Settings |
 | Permissions for the Direct: read, reply (independent) | `tenant_settings.direct_read_allowed_at`, `direct_reply_allowed_at` | Setup (Instagram step, launch), Settings → Дозволи для Instagram, Claude |
 
@@ -333,6 +334,23 @@ the same store. Off unless `MCP_ENABLED=true`.
   `conversation_traces`).
 - **Production:** `infra/production/nginx/conf.d/mcp.conf` proxies only the connector's routes; issue its certificate
   before deploying it (steps in the file).
+
+## Personal data scrub (`modules/privacy/`)
+
+Per store, off unless `tenant_settings.personal_data_scrub_days` is set (a store's agreement may require it). Every night at
+03:30 (`PersonalDataScrubService`, `PERSONAL_DATA_SCRUB_WORKER_ENABLED`) conversations quiet that many days are scrubbed
+once (`conversations.personal_data_scrubbed_at`; new messages make one due again), ≤500 per store per run:
+- message text, voice transcripts and quotes: the customer's known names and phones (customer record, every checkout they
+  filled in) replaced exactly, then `redact.ts` patterns and `redactNames` (full names, a name after «ПІБ:» / «Отримувач:»),
+  as tokens («[телефон]», «[ім'я]»). `scrub-text.ts`;
+- checkout details cleared (the order keeps items, total, status); trace contents cleared, keeping model, usage, timing,
+  decision and each step's tool names (the analytics funnel reads them);
+- our copies of the customer's photos and voice messages deleted (`removedAt` on the attachment);
+- then customers quiet in every conversation lose username, name, phone (the Instagram id stays; the username returns
+  with their next message).
+
+One transaction per store: `npm run pd:scrub[:prod] -- [--tenant <slug>] --dry` does the same work and rolls back, printing
+counts only. Patterns can't catch everything (a Latin name, a bare branch number); a Title Case product name may go.
 
 ## Sign-in (`modules/auth/`)
 
@@ -557,6 +575,9 @@ cd apps/api && npm test
 
 # Two-factor sign-in: turn it off for someone who lost their phone and codes (or --unlock after failed attempts)
 cd apps/api && npm run 2fa:reset -- --email <email>
+
+# Personal data scrub, for stores that switched it on: count first (rolls back), then run
+cd apps/api && npm run pd:scrub -- --tenant <slug> --dry
 ```
 
 ## Environment Variables (apps/api/.env)
@@ -574,6 +595,7 @@ INSTAGRAM_DEBOUNCE_MS, INSTAGRAM_COMMENT_GATE_MODEL
 ATTRIBUTES_MODEL, ATTRIBUTES_REASONING_EFFORT, ATTRIBUTES_WORKER_ENABLED
 HISTORY_IMPORT_WORKER_ENABLED (the Instagram history import cron; default on, the CLI scripts turn it off)
 CONTENT_FETCH_WORKER_ENABLED (the Instagram content fetch cron: stories, posts, reels; default on, the CLI scripts turn it off)
+PERSONAL_DATA_SCRUB_WORKER_ENABLED (the nightly personal-data scrub for stores that switched it on; default on, the CLI scripts turn it off)
 FFMPEG_BIN (optional: an ffmpeg binary for video frames instead of ffmpeg-static's)
 CONTENT_VISION_MODEL (the visual check of content, defaults to ATTRIBUTES_MODEL), CONTENT_VISION_REASONING_EFFORT (default low)
 TRANSCRIBE_MODEL (customers' voice messages, default gpt-4o-mini-transcribe)

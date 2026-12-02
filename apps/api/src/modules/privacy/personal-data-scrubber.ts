@@ -1,0 +1,225 @@
+import { Logger } from '@nestjs/common';
+import type { DataSource, QueryRunner } from 'typeorm';
+import { unlink } from 'fs/promises';
+import { uploadPath } from '../../common/uploads';
+import { returnedRows } from '../../common/db';
+import type { MessageAttachment } from '../conversations/entities/message.entity';
+import { scrubAttachments, scrubText, type KnownPersonalData } from './scrub-text';
+
+/** Conversations per store per run; a store just switched on with a long history catches up over a few nights. */
+export const SCRUB_BATCH = 500;
+
+export interface ScrubCounts {
+  conversations: number;
+  /** Messages whose text or attachments changed. */
+  messages: number;
+  /** Our copies of customers' photos and voice messages, deleted. */
+  files: number;
+  /** Checkout details cleared. */
+  checkouts: number;
+  traces: number;
+  /** Customer records whose name, username and phone were cleared. */
+  customers: number;
+}
+
+export interface StoreScrubResult extends ScrubCounts {
+  tenantId: string;
+  slug: string;
+  days: number;
+}
+
+interface Store {
+  id: string;
+  slug: string;
+  days: number;
+}
+
+/** Conversations quiet for the store's number of days, not scrubbed since their last message, and not mid-turn. */
+const DUE_CONVERSATIONS = `
+  SELECT c.id, c.customer_id
+    FROM conversations c
+   WHERE c.tenant_id = $1
+     AND c.last_message_at < now() - make_interval(days => $2)
+     AND (c.personal_data_scrubbed_at IS NULL OR c.personal_data_scrubbed_at < c.last_message_at)
+     AND (c.processing_until IS NULL OR c.processing_until < now())
+   ORDER BY c.last_message_at
+   LIMIT $3`;
+
+/** The conversation's checkout details; the order keeps its items, total and status. */
+const CLEAR_CHECKOUT = `
+  UPDATE checkout_customer_info i
+     SET full_name = NULL, phone = NULL, city = NULL, branch = NULL, comment = NULL, updated_at = now()
+    FROM checkout_sessions s
+   WHERE s.id = i.checkout_session_id AND s.conversation_id = $1 AND s.tenant_id = $2
+     AND (i.full_name IS NOT NULL OR i.phone IS NOT NULL OR i.city IS NOT NULL OR i.branch IS NOT NULL OR i.comment IS NOT NULL)
+  RETURNING i.id`;
+
+/**
+ * The conversation's traces lose everything the customer or the agent wrote:
+ * the history given to the agent, tool inputs and results, replies, guard
+ * findings. What stays is technical: model, usage, timing, decision, handoff
+ * reason, error, and each step's tool names (the analytics funnel counts them).
+ */
+const CLEAR_TRACES = `
+  UPDATE conversation_traces t
+     SET inbound_message_text = NULL, inbound_media_ref = NULL, recent_messages = NULL, outbound_reply = NULL,
+         guard_results = NULL, trace_steps = '[]'::jsonb,
+         agent_steps = CASE WHEN jsonb_typeof(t.agent_steps) = 'array' THEN (
+           SELECT COALESCE(jsonb_agg(jsonb_build_object('toolCalls', (
+             SELECT COALESCE(jsonb_agg(jsonb_build_object('toolName', call->>'toolName')), '[]'::jsonb)
+               FROM jsonb_array_elements(CASE WHEN jsonb_typeof(step->'toolCalls') = 'array' THEN step->'toolCalls' ELSE '[]'::jsonb END) call
+           ))), '[]'::jsonb)
+             FROM jsonb_array_elements(t.agent_steps) step
+         ) ELSE NULL END
+   WHERE t.conversation_id = $1 AND t.tenant_id = $2
+  RETURNING t.id`;
+
+/**
+ * Customers with nothing left to scrub: quiet for the store's number of days in
+ * every conversation, each scrubbed since its last message. Their Instagram id
+ * stays (replies need it); the username comes back from the profile with their
+ * next message.
+ */
+const CLEAR_CUSTOMERS = `
+  UPDATE customers cu
+     SET username = NULL, full_name = NULL, phone = NULL, metadata = NULL, updated_at = now()
+   WHERE cu.tenant_id = $1
+     AND (cu.username IS NOT NULL OR cu.full_name IS NOT NULL OR cu.phone IS NOT NULL OR cu.metadata IS NOT NULL)
+     AND COALESCE(cu.last_seen_at, '-infinity'::timestamptz) < now() - make_interval(days => $2)
+     AND NOT EXISTS (
+       SELECT 1 FROM conversations c
+        WHERE c.customer_id = cu.id AND c.last_message_at IS NOT NULL
+          AND (c.last_message_at >= now() - make_interval(days => $2)
+               OR c.personal_data_scrubbed_at IS NULL OR c.personal_data_scrubbed_at < c.last_message_at))
+  RETURNING cu.id`;
+
+/**
+ * Takes customers' personal data out of what a store keeps, for stores that
+ * switched it on (`tenant_settings.personal_data_scrub_days`): once a
+ * conversation has been quiet that many days, its messages (text, voice
+ * transcripts, quotes) are scrubbed (`scrubText`), its checkout details and
+ * trace contents cleared, our copies of the customer's photos and voice
+ * messages deleted, and then the customer's name and username.
+ *
+ * One transaction per store; a dry run does the same work and rolls it back,
+ * so its counts are what a real run would change, and deletes no files.
+ * Removal by patterns can't be complete: a name written in Latin or a bare
+ * branch number can stay.
+ */
+export class PersonalDataScrubber {
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly logger: Pick<Logger, 'log' | 'error' | 'warn'> = new Logger(PersonalDataScrubber.name),
+  ) {}
+
+  async run(options: { tenantSlug?: string; dryRun?: boolean; limit?: number } = {}): Promise<StoreScrubResult[]> {
+    const stores: Store[] = await this.dataSource.query(
+      `SELECT t.id, t.slug, ts.personal_data_scrub_days AS days
+         FROM tenant_settings ts JOIN tenants t ON t.id = ts.tenant_id
+        WHERE ts.personal_data_scrub_days IS NOT NULL AND ($1::text IS NULL OR t.slug = $1)
+        ORDER BY t.slug`,
+      [options.tenantSlug ?? null],
+    );
+    const results: StoreScrubResult[] = [];
+    for (const store of stores) {
+      try {
+        results.push(await this.scrubStore(store, options.dryRun ?? false, options.limit ?? SCRUB_BATCH));
+      } catch (err) {
+        this.logger.error(`Personal data scrub of ${store.slug} failed: ${(err as Error).message}`);
+      }
+    }
+    return results;
+  }
+
+  private async scrubStore(store: Store, dryRun: boolean, limit: number): Promise<StoreScrubResult> {
+    const counts: ScrubCounts = { conversations: 0, messages: 0, files: 0, checkouts: 0, traces: 0, customers: 0 };
+    const prefix = `/uploads/customer-media/${store.id}/`;
+    const files = new Set<string>();
+    const runner = this.dataSource.createQueryRunner();
+    await runner.connect();
+    await runner.startTransaction();
+    try {
+      const due: Array<{ id: string; customer_id: string }> = await runner.query(DUE_CONVERSATIONS, [store.id, store.days, limit]);
+      // Gathered before anything is cleared: a customer's earlier checkout names their later conversations too.
+      const known = new Map<string, KnownPersonalData>();
+      for (const customerId of new Set(due.map((c) => c.customer_id))) {
+        known.set(customerId, await this.knownAbout(runner, store.id, customerId));
+      }
+      const removedAt = new Date().toISOString();
+
+      for (const conversation of due) {
+        const about = known.get(conversation.customer_id)!;
+        const messages: Array<{ id: string; text: string | null; attachments: MessageAttachment[] | null }> = await runner.query(
+          `SELECT id, text, attachments FROM messages WHERE conversation_id = $1 AND tenant_id = $2`,
+          [conversation.id, store.id],
+        );
+        for (const message of messages) {
+          const text = message.text ? scrubText(message.text, about) : message.text;
+          const attachments = scrubAttachments(message.attachments, about, prefix, removedAt);
+          if (text === message.text && !attachments.changed) continue;
+          await runner.query(`UPDATE messages SET text = $2, attachments = $3::jsonb WHERE id = $1`, [
+            message.id,
+            text,
+            attachments.attachments ? JSON.stringify(attachments.attachments) : null,
+          ]);
+          counts.messages += 1;
+          attachments.files.forEach((file) => files.add(file));
+        }
+        counts.checkouts += returnedRows(await runner.query(CLEAR_CHECKOUT, [conversation.id, store.id])).length;
+        counts.traces += returnedRows(await runner.query(CLEAR_TRACES, [conversation.id, store.id])).length;
+        await runner.query(`UPDATE conversations SET personal_data_scrubbed_at = now() WHERE id = $1`, [conversation.id]);
+        counts.conversations += 1;
+      }
+
+      counts.customers = returnedRows(await runner.query(CLEAR_CUSTOMERS, [store.id, store.days])).length;
+      if (files.size > 0) {
+        await runner.query(`UPDATE instagram_media_mappings SET image_path = NULL WHERE tenant_id = $1 AND image_path = ANY($2::text[])`, [
+          store.id,
+          [...files],
+        ]);
+      }
+      counts.files = files.size;
+      if (dryRun) await runner.rollbackTransaction();
+      else await runner.commitTransaction();
+    } catch (err) {
+      if (runner.isTransactionActive) await runner.rollbackTransaction();
+      throw err;
+    } finally {
+      await runner.release();
+    }
+
+    // Only once the database no longer points at them.
+    if (!dryRun) for (const url of files) await this.deleteFile(url, prefix);
+    const summary = Object.entries(counts).map(([what, n]) => `${n} ${what}`).join(', ');
+    this.logger.log(`Personal data scrub${dryRun ? ' (dry run)' : ''} of ${store.slug}, quiet ${store.days}+ days: ${summary}`);
+    return { tenantId: store.id, slug: store.slug, days: store.days, ...counts };
+  }
+
+  /** The customer's names and phones from their record and every checkout they filled in. */
+  private async knownAbout(runner: QueryRunner, tenantId: string, customerId: string): Promise<KnownPersonalData> {
+    const rows: Array<{ username?: string | null; full_name: string | null; phone: string | null }> = [
+      ...(await runner.query(`SELECT username, full_name, phone FROM customers WHERE id = $1 AND tenant_id = $2`, [customerId, tenantId])),
+      ...(await runner.query(
+        `SELECT i.full_name, i.phone FROM checkout_customer_info i JOIN checkout_sessions s ON s.id = i.checkout_session_id
+          WHERE s.customer_id = $1 AND s.tenant_id = $2`,
+        [customerId, tenantId],
+      )),
+    ];
+    const present = (values: Array<string | null | undefined>) => [...new Set(values.filter((v): v is string => !!v?.trim()))];
+    return {
+      names: present(rows.flatMap((r) => [r.username, r.full_name])),
+      phones: present(rows.map((r) => r.phone)),
+    };
+  }
+
+  /** A customer's file in this store's folder; one already gone is fine. */
+  private async deleteFile(url: string, prefix: string): Promise<void> {
+    const path = url.startsWith(prefix) ? uploadPath(url) : null;
+    if (!path) return;
+    try {
+      await unlink(path);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') this.logger.warn(`Couldn't delete ${url}: ${(err as Error).message}`);
+    }
+  }
+}

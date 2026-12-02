@@ -55,6 +55,8 @@ export interface MessageAttachment {
   url?: string;
   /** Why a customer's photo or voice message has no copy. */
   error?: 'download_failed' | 'too_large' | 'unreadable';
+  /** ISO time our copy of the customer's photo or voice message was deleted with the conversation's personal data (`modules/privacy`). */
+  removedAt?: string;
 
   // Voice messages only.
   /** Its length in seconds (at most MAX_VOICE_SECONDS: what our copy holds). */

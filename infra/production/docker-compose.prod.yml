@@ -23,6 +23,12 @@ services:
       context: ../../
       dockerfile: infra/production/api.prod.Dockerfile
     restart: unless-stopped
+    # The API's logs stay bounded between deploys (they name stores and conversations).
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
     depends_on:
       postgres:
         condition: service_healthy

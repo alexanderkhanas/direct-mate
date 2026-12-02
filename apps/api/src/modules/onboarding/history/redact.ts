@@ -170,6 +170,48 @@ export function redactCustomer(text: string, names: readonly string[] = []): str
   return DELIVERY_TOKENS.some((token) => out.includes(token)) || hasFullName(out) ? REDACTED.delivery : out;
 }
 
+/** A name after a label: «ПІБ: Іваненко Олена», «Отримувач — Олена», «мене звати Олена». The label stays. */
+const LABELLED_NAME = new RegExp(
+  `(?<![\\p{L}])(ПІБ|Піб|піб|П\\.І\\.Б\\.?|[Іі]м['’ʼ]?я|[Пп]різвище|[Оо]тримувач\\p{L}*|[Мм]ене звати)([ \\t]*[:\\-—–]?[ \\t]*)(${NAME_WORD}(?:[ \\t]+${NAME_WORD}){0,2})(?![\\p{L}])`,
+  'gu',
+);
+
+/**
+ * Names `redact` can't know: a full name anywhere (two or three capitalised
+ * words in a row, carriers and «Дякую Вам» aside, as `hasFullName` finds them)
+ * and a name after a label («ПІБ:», «Отримувач:», «мене звати»). Each becomes
+ * «[ім'я]». For stored conversations, where a product written in Title Case
+ * may go too; not used on what reaches a model.
+ */
+export function redactNames(text: string): string {
+  const carriers: string[] = [];
+  let out = text.replace(CARRIER, (match) => `\u0000${carriers.push(match) - 1}\u0000`);
+  out = out.replace(LABELLED_NAME, (match, label: string, gap: string, name: string) =>
+    NOT_NAMES.has(name.split(/[ \t]+/)[0]) ? match : `${label}${gap}${REDACTED.name}`,
+  );
+  out = out.replace(FULL_NAME, (match) => {
+    const words = match.split(/[ \t]+/);
+    const kept: string[] = [];
+    let run: string[] = [];
+    const flush = () => {
+      if (run.length >= 2) kept.push(REDACTED.name);
+      else kept.push(...run);
+      run = [];
+    };
+    for (const word of words) {
+      if (NOT_NAMES.has(word)) {
+        flush();
+        kept.push(word);
+      } else {
+        run.push(word);
+      }
+    }
+    flush();
+    return kept.join(' ');
+  });
+  return out.replace(/\u0000(\d+)\u0000/g, (_match, i: string) => carriers[Number(i)]);
+}
+
 /** True when the text still holds something `redact` would have taken out, one of its tokens, or a full name. */
 export function hasPersonalData(text: string): boolean {
   return Object.values(REDACTED).some((token) => text.includes(token)) || redact(text) !== text || hasFullName(text);
