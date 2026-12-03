@@ -86,22 +86,26 @@ The gain is speed: a team answers leads in hours, sometimes days. The risk is th
 ## 3. Technical structure
 
 ### 3.1 Agent profile: one engine, two agents
-- **Switch:** `store_configs.agent_profile text NOT NULL DEFAULT 'shop' CHECK (… IN ('shop','agency'))`, surfaced as `AgentStoreSettings.profile`. A typed column, not `flow_config`: a malformed JSON value there falls back silently, which here would mean the shop agent answering an agency's leads.
-- **Seam** (`modules/agent/profiles/agent-profile.ts`): `AgentService.runTurn` keeps model choice, photos, the tool loop, the photo-rejection retry, moderation, the one regeneration and `evaluate`. Everything else comes from the profile:
+Built in stage 1 (3 Dec 2026); the parts marked "later" arrive with the stage that first uses them.
+- **Switch:** `store_configs.agent_profile text NOT NULL DEFAULT 'shop'`, its CHECK named `store_configs_agent_profile_check`. A typed column, not `flow_config`: a malformed JSON value there falls back silently, which here would mean the shop agent answering an agency's leads. The CHECK allows only the profiles that have an implementation: `'shop'` since stage 1; stage 2a widens it to `'shop','agency'` in the same deploy as `AgencyProfile`.
+- **Settings:** `AgentStoreSettings.profile` is the column as stored, a plain string, never coerced (`'shop'` only for a store with no config row, as the column's default).
+- **Registry** (`profiles/profile-registry.ts`): `AgentProfileRegistry.get(id)` returns the profile or null; there is no default. A store whose profile this build can't run is never answered by another profile: `runTurn` throws inside its try, so the turn is an announced `agent_error` handoff (the model is never called and the profile's data is never loaded). With the CHECK this happens only when code is rolled back past the stage that added a profile: pause those stores before such a rollback. Stage 2a turns it into silence plus a notice for an agency (O3).
+- **Seam** (`profiles/agent-profile.ts`): `AgentService.runTurn` keeps model choice, photos, the tool loop and its stop conditions (the step cap, and `repliedAfterHandoff`, which keys on a tool named `handoff` that the agency keeps), the photo-rejection retry, moderation, the one regeneration and `evaluate`. Everything else comes from the profile:
   ```ts
   interface AgentProfile {
-    id: 'shop' | 'agency';
-    runner: { engagement: boolean; mediaMatching: boolean };
-    prepare(input, settings, scope): Promise<TurnPlan>;
+    readonly id: AgentProfileId;     // 'shop'; 'agency' joins with its implementation
+    prepare(input: AgentTurnInput, settings: AgentStoreSettings, scope: ToolScope): Promise<TurnPlan>;
+    // later: runner: { engagement: boolean; mediaMatching: boolean }   (2a mediaMatching, 3a engagement)
   }
   interface TurnPlan {
     instructions: string; tools: ToolSet; turnContext: string;
-    check(text, steps): { grounding; style };   // the profile's guards
-    correction(report): string;                 // feedback for the retry
-    silence?(steps): { reason: string } | null; // agency: stay_silent was called
+    check(text: string, steps: AgentStepRecord[]): GuardFindings;  // { grounding, style }: the profile's guards
+    correction(report: AttemptReport): string;                     // feedback for the retry
+    // later (2a): silence?(steps): { reason: string } | null      // agency: stay_silent was called
   }
   ```
-- **`ShopProfile`** calls today's `buildSystemPrompt`, `buildAgentTools`, `buildTurnContext`, `checkGrounding`, `checkStyle`, `correctionMessage` unchanged. Pin tests added first: prompt hash, tool names with descriptions and schemas, turn context, correction text, the mock model's full request.
+  `prepare` loads what the turn needs (the shop: catalog index and order draft) while the service loads photos. `check` is synchronous and holds only the profile's guards; moderation stays in the service, which runs it on a reply whose grounding is clean and adds `unsafe` to the grounding findings. `steps` covers both attempts: what a tool returned in the first still counts in the second. `AgentTurnInput.catalogPrompt` (simulator `--catalog-prompt`) stays on the input; only the shop profile reads it.
+- **`ShopProfile`** (`profiles/shop.profile.ts`) calls `buildSystemPrompt`, `buildAgentTools`, `buildTurnContext`, `checkGrounding`, `checkStyle` and `correctionMessage` (now `prompt/correction-message.ts`) unchanged. `shop-agent.pins.spec.ts` pins what the model receives, through `runTurn` with a scripted model: the system prompt for three store variants, the tools in order with descriptions and input schemas, the turn context, the correction text, and the full requests and results of four turns. Each pin is a snapshot plus a sha256 constant; they were written and passing before the refactor and are unchanged by it.
 - **`AgencyProfile`** lives in `modules/agent/profiles/agency/` (config, prompt, tools, guard).
 
 ### 3.2 Agency config: `flow_config.agency`
@@ -217,7 +221,7 @@ Reuses the primitives of `grounding.guard.ts`.
 - Go-live readiness becomes profile-aware (`onboarding-readiness.service.ts`): an agency needs valid config, Instagram and a connected Telegram chat instead of an in-stock product.
 
 ## 4. Files
-- **New (API):** `modules/agent/profiles/` (`agent-profile.ts`, `shop.profile.ts`, `agency/{agency-config,agency-prompt,agency.tools,agency.guard,agency.profile}.ts`), `modules/leads/` (entity, `lead-brief.service.ts`, controller), `modules/conversations/engagement/engagement.service.ts`, `modules/conversations/catch-up/`, `modules/calendar/` (service, Google client, connect controller), migrations, `scripts/seed/builders/agency-builder.ts`, `scripts/seed-demo-agency.ts`, `scripts/scenarios/demo-agency/`, `scripts/agency-report.ts`.
+- **New (API):** `modules/agent/profiles/` (`agent-profile.ts`, `profile-registry.ts`, `shop.profile.ts`, `agency/{agency-config,agency-prompt,agency.tools,agency.guard,agency.profile}.ts`), `modules/leads/` (entity, `lead-brief.service.ts`, controller), `modules/conversations/engagement/engagement.service.ts`, `modules/conversations/catch-up/`, `modules/calendar/` (service, Google client, connect controller), migrations, `scripts/seed/builders/agency-builder.ts`, `scripts/seed-demo-agency.ts`, `scripts/scenarios/demo-agency/`, `scripts/agency-report.ts`.
 - **New (admin):** `components/settings/AgencySettingsSections.tsx`, `pages/LeadsPage.tsx`, `pages/CatchUpPage.tsx`, i18n strings.
 - **Changed:** `agent.service.ts` (runTurn uses the plan; `evaluate` learns silence), `agent.types.ts` (effects, handoff reasons, violation kinds), `store-settings.service.ts` (profile, takeover, agency passthrough), `store-config.controller.ts` (validation), `turn-runner.service.ts` (engagement call, silent result, new effect commits, failure-to-silence, committing a stored draft), `instagram.service.ts` (per-store delay, resume time, ownership question), `graph-history.client.ts` (`conversationWith`), `telegram.service.ts` (`notifyLead`, callbacks), `style.guard.ts` (optional cap and rules), `personal-data-scrubber.ts` (briefs, summary), `onboarding-readiness.service.ts`, `scenario-assertions.ts` and `scenario-runner.service.ts` (`silent`, `lead`, `seedHistory`, cleanup), admin `SettingsPage.tsx`, `Layout.tsx`, `TenantDetailPage.tsx`, `packages/shared` enums, `CLAUDE.md`.
 - **Reused as is:** the tool loop and guards skeleton, `serialQueue`/`inOrder` for state tools, the order-draft locking pattern, `askTenant` + `onCallback`, `redact.ts`, `handoff_tokens` connect links, `CryptoService`, the comment gate's small-model pattern, the settings section components.

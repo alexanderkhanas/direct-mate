@@ -1,21 +1,24 @@
 # The agency agent: map of the code it touches
 
-What the shop agent's code looks like where the agency agent plugs in. Read on 3 December 2026 at commit `3a21814`; line numbers drift, names don't. Paths are under `apps/api/src/` unless they start with `apps/admin`. The design is in [design.md](design.md).
+What the shop agent's code looks like where the agency agent plugs in. Read on 3 December 2026 at commit `3a21814`, the agent core updated after stage 1 (the profile seam) the same day; line numbers drift, names don't. Paths are under `apps/api/src/` unless they start with `apps/admin`. The design is in [design.md](design.md).
 
-**Today nothing is chosen per store.** The prompt, the tool set, the guards and what is loaded at the start of a turn are all the shop's. The one per-store branch in tool assembly is `get_size_help`, left out when sizing is `consult`.
+**The agent is chosen per store since stage 1, and only the shop's exists.** `store_configs.agent_profile` (CHECK: `'shop'` only) picks a profile from `AgentProfileRegistry`; the shop profile supplies today's prompt, tool set, guards and what is loaded at the start of a turn. The one per-store branch inside the shop's tool assembly is `get_size_help`, left out when sizing is `consult`.
 
 ## Agent core (`modules/agent/`)
 
-**`agent.service.ts`, `runTurn(input: AgentTurnInput): Promise<AgentTurnResult>`** (line ~94; never throws, an error becomes handoff `agent_error`):
-1. `storeSettings.load(tenantId)`, `models.resolve(...)` (113-115).
-2. Loaded every turn, unconditionally (122-126): `catalogIndex.get`, `drafts.getCurrentDraft(scope, settings.checkoutFields)`, `loadPhotos(history)`.
-3. `new ToolLoopAgent({ model, instructions: buildSystemPrompt(settings, catalogFor(index, …)), tools: buildAgentTools(this.toolDeps, scope, settings), stopWhen: [isStepCount(maxSteps), repliedAfterHandoff], allowSystemInMessages: true, providerOptions, temperature? })` (128-136). `toolDeps = { catalog, search, sizeCharts, drafts }` is fixed in the constructor (91).
-4. `buildTurnContext({ now, timezone, draft, notes })` is appended as a final `system` message (138-147).
-5. `check(text)` (157-176): `collectTurnFacts(steps, [draftFacts])`, `placingNow` (a `place_order` effect staged), `draftUpdated` (an `update_order_draft` result with `ok: true`), `checkGrounding(text, facts, { customerText, knowledgeDoc, catalogTitles: index.titles, orderPlaced, draftUpdated })`, moderation only when grounding is clean, `checkStyle(text, { disallowedPhrases })`.
-6. `generate()` with the photo-rejection retry (178-191); attempt 1, then one regeneration with `correctionMessage(attempts[0])` (193-203).
-7. `evaluate` (212-240): a handoff keeps the text only if grounded; **empty text becomes handoff `empty_reply` or `step_limit`** (the model cannot choose silence); clean → send; second attempt with grounding problems → handoff `ungrounded_reply`; style problems alone are sent.
-- `repliedAfterHandoff` (39-46): after a `handoff` tool call the model gets one more step to write the reply.
-- `correctionMessage` (391-436) names shop tools and says "about the shop only".
+**`agent.service.ts`, `runTurn(input: AgentTurnInput): Promise<AgentTurnResult>`** (line ~87; never throws, an error becomes handoff `agent_error`):
+1. `storeSettings.load(tenantId)`, then `profiles.get(settings.profile)`: no profile → throw → `agent_error`, never another profile (106-109); `models.resolve(...)` (110-111).
+2. `Promise.all([profile.prepare(input, settings, scope), loadPhotos(history)])` (118-121).
+3. `new ToolLoopAgent({ model, instructions: plan.instructions, tools: plan.tools, stopWhen: [isStepCount(maxSteps), repliedAfterHandoff], allowSystemInMessages: true, providerOptions, temperature? })` (123-131).
+4. `plan.turnContext` is appended as a final `system` message (133-136).
+5. `check(text)` (141-149): `plan.check(text, steps)`, then moderation only when grounding is clean, its finding added to grounding as `unsafe`.
+6. `generate()` with the photo-rejection retry (151-164); attempt 1, then one regeneration with `plan.correction(attempts[0])` (166-176).
+7. `evaluate` (185-213): a handoff keeps the text only if grounded; **empty text becomes handoff `empty_reply` or `step_limit`** (the model cannot choose silence); clean → send; second attempt with grounding problems → handoff `ungrounded_reply`; style problems alone are sent.
+- `repliedAfterHandoff` (33-40): after a `handoff` tool call the model gets one more step to write the reply.
+- `trailingCustomerText` / `trailingCustomerWords` live in `customer-text.ts`, re-exported from `agent.service.ts` for the turn runner.
+
+**Profiles (`profiles/`):** `agent-profile.ts` (`AgentProfileId`, `AgentProfile`, `TurnPlan`, `GuardFindings`); `profile-registry.ts` (`AgentProfileRegistry`, no default); `shop.profile.ts`, `ShopProfile.prepare` (41-81): `catalogIndex.get` and `drafts.getCurrentDraft(scope, settings.checkoutFields)` in parallel, `trailingCustomerWords`, `draftForModel(draft)` as facts, then the plan: `buildSystemPrompt(settings, catalogFor(index, input.catalogPrompt))`, `buildAgentTools(toolDeps, scope, settings)` (`toolDeps = { catalog, search, sizeCharts, drafts }`, fixed in its constructor), `buildTurnContext({ now, timezone, draft, notes })`, and `check` = `collectTurnFacts(steps, [draftFacts])`, `placingNow` (a `place_order` effect staged), `draftUpdated` (an `update_order_draft` result with `ok: true`), `checkGrounding(text, facts, { customerText, knowledgeDoc, catalogTitles: index.titles, orderPlaced, draftUpdated })` and `checkStyle(text, { disallowedPhrases })`; `correction` = `correctionMessage` (`prompt/correction-message.ts`), which names shop tools and says "about the shop only". `catalogFor` (84-87) reads `input.catalogPrompt`, else `AGENT_CATALOG_PROMPT`.
+- **Pins:** `shop-agent.pins.spec.ts` (with `__fixtures__/shop-turn.ts`) pins what the model receives for the shop profile; a change that moves its hashes changes the shop agent.
 
 **Types (`agent.types.ts`):** `AgentTurnInput { tenantId, conversationId, customerId, history, notes?, modelOverride?, catalogPrompt?, now? }`; `AgentTurnResult { reply, effects, handoff, attempts, steps, model, usage, images?, durationMs, error? }`; `StagedEffect` (40-46): `show_products`, `send_size_chart`, `place_order`, `send_payment_details`, `content_pick`; `HandoffReason` (48-59): model-chosen `customer_asked_for_human | lost_context | payment_check | complaint_or_return | order_change`, agent-set `ungrounded_reply | step_limit | empty_reply | agent_error`; `GroundingViolation.kind` (74): `price|size|color|order|draft|promise|leak|unsafe`.
 
@@ -23,7 +26,7 @@ What the shop agent's code looks like where the agency agent plugs in. Read on 3
 
 **Tools (`tools/`):** `buildAgentTools(deps, scope, settings)` in `index.ts` (59-74) is one object literal: `search_products`, `browse_category`, `get_product`, `get_size_help` (conditional), `send_size_chart`, `show_products`, `get_order_draft`, `update_order_draft`, `place_order`, `send_payment_details`, `handoff`. The four order tools run through `inOrder(…, serialQueue())`. A tool returns `{ ok, staged?: StagedEffect, … }`. `turn-facts.ts`: `collectEffects(steps)` (84-104) rebuilds staged effects and the handoff from tool results; `collectTurnFacts` (73-78) collects allowed facts **by output key name** (`PRICE_KEYS`, `SIZE_KEYS`, `COLOR_KEYS`, `TITLE_KEYS`, 29-32). `handoff.tool.ts`: `MODEL_HANDOFF_REASONS` (8-14), `AFTER_HANDOFF_NOTE` (17-19).
 
-**Settings (`store-settings.service.ts`):** `AgentStoreSettings` (13-35) has no profile field. `flow_config` is read through `flowSchema` (77-81: `sizeChart`, `sizing`, `conversationIdleHours`); zod strips unknown keys and a malformed value falls back to the default. `load()` (128-169) runs four queries in parallel.
+**Settings (`store-settings.service.ts`):** `AgentStoreSettings` (13-41) starts with `profile` (19): `store_configs.agent_profile` as stored, never coerced, `'shop'` for a store with no config row. `flow_config` is read through `flowSchema` (83-87: `sizeChart`, `sizing`, `conversationIdleHours`); zod strips unknown keys and a malformed value falls back to the default. `load()` (134-176) runs four queries in parallel.
 
 **Guards (`guards/`):** `checkGrounding(reply, facts, allow)` (`grounding.guard.ts:111-123`): order and draft claims (39-43, 129-132), UAH prices only (44, 134-144), sizes incl. a bare capital S/M/L (148-152), colours (154-166), promise families and percentages (46-53, 203-231), canary leak (169). Numbers in the store notes and the customer's words count as allowed prices. `checkStyle(text, { disallowedPhrases })` (`style.guard.ts:11`): `MAX_REPLY_CHARS = 900` is a constant (4); `RUSSISMS` and `BANNED_PHRASES` («дякуємо за звернення», «чим можу допомогти») are in `style-guide.uk.ts:26-44`. Moderation: `ReplyModeration.flaggedCategories`, fails open.
 

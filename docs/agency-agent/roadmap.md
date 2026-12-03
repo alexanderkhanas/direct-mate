@@ -7,7 +7,7 @@ The design is in [design.md](design.md). It is built in five stages, one session
 | Stage | Delivers | Status |
 |---|---|---|
 | 0. Design | [design.md](design.md) and this roadmap | done, 3 Dec 2026 |
-| 1. Seam | The engine can hold two agents; nothing visible changes | not started |
+| 1. Seam | The engine can hold two agents; nothing visible changes | built 3 Dec 2026, unit tests pass; awaiting the owner's simulator run |
 | 2a. Agency core | A working agency agent on mock data, in the simulator and the test chat | not started |
 | 2b. Admin | Everything the agency configures is editable in the admin; a Leads page | not started |
 | 3a. Engagement | The agent knows when to stay silent | not started |
@@ -27,6 +27,8 @@ The design is in [design.md](design.md). It is built in five stages, one session
 - **Scope:** migration `store_configs.agent_profile` (`'shop'` default), `AgentStoreSettings.profile`, `modules/agent/profiles/agent-profile.ts` (`AgentProfile`, `TurnPlan`), `ShopProfile` wrapping today's functions unchanged, `AgentService.runTurn` running the plan. Design §3.1.
 - **First, pin tests for the shop path:** the system prompt's hash, tool names with descriptions and input schemas, the turn context, the correction text, the mock model's full request.
 - **Done when:** unit tests pass with the pins untouched; the owner runs `npm run simulate -- --tenant demo-altamen` packs and the attacks pack with no change in outcomes.
+- **As built (3 Dec 2026):** migration `1781600000000-StoreAgentProfile`; `profiles/agent-profile.ts`, `profiles/profile-registry.ts`, `profiles/shop.profile.ts`. The pins are `shop-agent.pins.spec.ts` with `__fixtures__/shop-turn.ts`, the only test wiring a change to the agent's construction may touch. Departures from the first design, now in §3.1: the CHECK allows only `'shop'` until 2a widens it; no `runner` flags or `silence?` yet; moderation stays in the service.
+- **For 2a, seen while building it:** the history's manager marker says "a human manager of the shop" (`toModelMessages`); `AgentTurnResult.error` reaches the log but not the trace; `evaluate` turns empty text into a handoff.
 
 ### 2a. Agency core
 - **Scope:** `flow_config.agency` and `parseAgencyConfig()` (§3.2); the agency prompt (§3.4); tools `update_brief`, `send_service_details`, `submit_lead`, `stay_silent`, agency `handoff` (§3.5); `lead_briefs`, the commit in `finish()`, the Telegram lead card, the scrub step (§3.6); the agency guard and the optional style cap (§3.9); `TurnRunResult.status: 'silent'`, trace `decision: 'silent'` and `silent_reason` (§3.7, trace part only); skipping product media matching (§3.12).

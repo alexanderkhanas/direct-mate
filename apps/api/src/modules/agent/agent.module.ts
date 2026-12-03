@@ -11,6 +11,8 @@ import { ManagerExample } from '../settings/entities/manager-example.entity';
 import { AgentService } from './agent.service';
 import { ReplyModeration } from './guards/reply-moderation.service';
 import { AgentModelFactory } from './model.factory';
+import { AgentProfileRegistry } from './profiles/profile-registry';
+import { ShopProfile } from './profiles/shop.profile';
 import { AgentStoreSettingsService } from './store-settings.service';
 import { CatalogReader } from './catalog/catalog-reader.service';
 import { CatalogIndexService } from './catalog/catalog-index.service';
@@ -18,7 +20,9 @@ import { CATALOG_SEARCH, RankedCatalogSearch } from './catalog/catalog-search';
 
 /**
  * The v2 tool-calling agent (docs/v2-agent). Callers use `AgentService.runTurn`
- * and carry out the returned effects themselves.
+ * and carry out the returned effects themselves. What the agent is (prompt,
+ * tools, guards) comes from the store's profile (`profiles/`): only the shop's
+ * so far.
  */
 @Module({
   imports: [
@@ -30,6 +34,8 @@ import { CATALOG_SEARCH, RankedCatalogSearch } from './catalog/catalog-search';
   ],
   providers: [
     AgentService,
+    AgentProfileRegistry,
+    ShopProfile,
     ReplyModeration,
     AgentModelFactory,
     AgentStoreSettingsService,

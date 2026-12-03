@@ -85,6 +85,8 @@ prices, stock, order state, payment details and handoff.** There are no intents,
 rules: the classifier + template engine was deleted in Phase 5 (Nov 2026). History and rationale:
 `docs/v2-agent/implementation-plan.md` and the decisions doc it links.
 
+**Agent profiles** (`modules/agent/profiles/`, `docs/agency-agent/`): the prompt, tools, turn context, guards and correction text come from the store's profile (`store_configs.agent_profile`); only `shop` exists. A profile this build can't run hands off with `agent_error`, never falls back to the shop. `shop-agent.pins.spec.ts` pins what the model receives: a moved hash means the shop agent changed.
+
 ### Turn pipeline — `TurnRunner` (`apps/api/src/modules/conversations/turn-runner.service.ts`)
 Every caller goes through it: Instagram DMs and comments, the demo widget, the manual reply API, the
 admin simulator and Live DM console, the CLI simulator.
@@ -182,6 +184,7 @@ product). Kept in that order so the long prefix stays cacheable.
 | Two-factor sign-in required for the store's users | `tenant_settings.require_two_factor` | — (SQL) |
 | Personal data taken out of conversations quiet N days (null = off) | `tenant_settings.personal_data_scrub_days` | — (SQL) |
 | Operating mode: `active` / `learning` / `paused` | `store_configs.operating_mode` | Settings |
+| Agent profile: `shop` (the only one; the column's CHECK allows nothing else yet) | `store_configs.agent_profile` | — (SQL) |
 | Permissions for the Direct: read, reply (independent) | `tenant_settings.direct_read_allowed_at`, `direct_reply_allowed_at` | Setup (Instagram step, launch), Settings → Дозволи для Instagram, Claude |
 
 `AgentStoreSettingsService` reads and validates all of it (zod; a malformed value falls back to the

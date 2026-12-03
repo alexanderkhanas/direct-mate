@@ -11,6 +11,12 @@ import { NumericSizeChart, parseNumericSizeChart } from '../size-charts/recommen
 
 /** Everything store-specific the agent reads, already validated. */
 export interface AgentStoreSettings {
+  /**
+   * Which agent answers for the store: `store_configs.agent_profile` as stored ('shop' for a store with no config
+   * row, as the column's default). Never coerced: `AgentProfileRegistry.get` decides whether this build can run it,
+   * and a store whose profile it can't run is never answered by the shop agent.
+   */
+  profile: string;
   tenantName: string;
   timezone: string;
   knowledgeDoc: string | null;
@@ -145,6 +151,7 @@ export class AgentStoreSettingsService {
     const flow = parse(flowSchema, config?.flowConfig);
 
     return {
+      profile: config?.agentProfile ?? 'shop',
       tenantName: tenant.name,
       timezone: tenant.timezone || 'Europe/Kyiv',
       knowledgeDoc: config?.knowledgeDoc?.trim() || null,

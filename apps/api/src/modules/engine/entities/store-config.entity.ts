@@ -52,6 +52,13 @@ export class StoreConfig {
   @Column({ name: 'operating_mode', default: 'active' })
   operatingMode!: 'learning' | 'active' | 'paused';
 
+  /**
+   * Which agent answers for the store: 'shop', the only profile so far (the column's CHECK). Read by
+   * `AgentStoreSettingsService`, run through `AgentProfileRegistry`; set by SQL, never by the admin's PATCH.
+   */
+  @Column({ type: 'text', default: 'shop' })
+  agentProfile!: string;
+
   @Column({ name: 'learning_started_at', type: 'timestamptz', nullable: true })
   learningStartedAt!: Date | null;
 

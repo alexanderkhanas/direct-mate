@@ -2,6 +2,7 @@ import { buildSystemPrompt } from './system-prompt';
 import { parseSizing, type AgentStoreSettings } from '../store-settings.service';
 
 const SETTINGS: AgentStoreSettings = {
+  profile: 'shop',
   tenantName: 'Alta Men',
   timezone: 'Europe/Kyiv',
   knowledgeDoc: 'Відправка 1–3 дні.',

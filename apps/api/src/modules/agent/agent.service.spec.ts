@@ -1,108 +1,22 @@
 import { APICallError } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
-import { CheckoutSessionStatus } from '@direct-mate/shared';
 import { AgentService, trailingCustomerText, trailingCustomerWords } from './agent.service';
-import type { AgentProduct } from './catalog/catalog-reader.service';
 import type { AgentHistoryEntry } from './agent.types';
-import type { LoadedImage } from '../customer-media/customer-media.service';
-import type { AgentStoreSettings } from './store-settings.service';
-import type { OrderDraftView } from '../orders/order-draft.service';
+import {
+  buildShopAgent as buildAgent,
+  call,
+  JPEG,
+  PHOTO_URL,
+  READY_DRAFT,
+  SETTINGS,
+  text,
+  USAGE,
+} from './__fixtures__/shop-turn';
 
 // The agent loop end to end, with a scripted model instead of a real one:
 // what the model says comes from `doGenerate` results, everything else (tools,
-// guards, retry, handoff) is the real code.
-
-const USAGE = {
-  inputTokens: { total: 100, noCache: 80, cacheRead: 20, cacheWrite: 0 },
-  outputTokens: { total: 10, text: 10, reasoning: 0 },
-};
-const text = (t: string) => ({
-  content: [{ type: 'text' as const, text: t }],
-  finishReason: { unified: 'stop' as const, raw: undefined },
-  usage: USAGE,
-  warnings: [],
-});
-const call = (toolName: string, input: unknown, id = toolName) => ({
-  content: [{ type: 'tool-call' as const, toolCallId: id, toolName, input: JSON.stringify(input) }],
-  finishReason: { unified: 'tool-calls' as const, raw: undefined },
-  usage: USAGE,
-  warnings: [],
-});
-
-const SHIRT: AgentProduct = {
-  id: 'aaaaaaaa-0000-0000-0000-000000000001',
-  ref: 'aaaaaaaa',
-  title: 'Сорочка льон',
-  category: 'Сорочки',
-  brand: null,
-  material: 'льон',
-  gender: null,
-  season: null,
-  modelName: null,
-  description: null,
-  imageUrl: 'https://cdn/shirt.jpg',
-  attributes: {},
-  variants: [
-    { id: 'v1', color: 'Чорний', size: 'L', price: 3300, regularPrice: null, currency: 'UAH', available: 2, imageUrl: null },
-  ],
-};
-
-const SETTINGS: AgentStoreSettings = {
-  tenantName: 'Alta Men',
-  timezone: 'Europe/Kyiv',
-  knowledgeDoc: 'Відправка 1–3 дні.',
-  brandTone: null,
-  managerExamples: [],
-  businessHours: [],
-  welcomeLine: null,
-  disallowedPhrases: ['💛'],
-  checkoutFields: ['fullName', 'phone'],
-  paymentDetails: 'IBAN UA00',
-  handoffAnnounce: null,
-  sizeChart: null,
-  sizing: { advice: 'recommend', askMeasurementsFirst: false, managerCheck: true },
-  conversationIdleHours: 24,
-  modelOverride: null,
-  operatingMode: 'active',
-  directRead: true,
-  directReply: true,
-};
-
-const READY_DRAFT: OrderDraftView = {
-  sessionId: 'session-1',
-  status: CheckoutSessionStatus.ReadyForDraftOrder,
-  items: [{ variantId: 'v1', productId: SHIRT.id, title: 'Сорочка льон', color: 'Чорний', size: 'L', qty: 1, unitPrice: 3300, currency: 'UAH' }],
-  customer: { fullName: 'Іван Петренко', phone: '+380671234567', city: null, branch: null, paymentMethod: null, comment: null },
-  total: 3300,
-  currency: 'UAH',
-  missingFields: [],
-  complete: true,
-  placedOrderId: null,
-  paymentDetailsSentAt: null,
-};
-
-function buildAgent(
-  model: MockLanguageModelV4,
-  opts: { draft?: OrderDraftView | null; photos?: Record<string, LoadedImage | null>; flagged?: string } = {},
-) {
-  return new AgentService(
-    { get: (key: string) => ({ 'agent.maxSteps': 6, 'agent.timeoutMs': 10_000 })[key] } as never,
-    { resolve: () => ({ model, modelId: 'mock-model', provider: 'openai', source: 'env', providerOptions: {} }) } as never,
-    { load: async () => SETTINGS } as never,
-    { get: async () => ({ text: 'aaaaaaaa · Сорочка льон · 3300 грн · Чорний', titles: ['Сорочка льон'] }) } as never,
-    {
-      resolveProductRef: async (_t: string, ref: string) =>
-        ref === 'aaaaaaaa' ? { id: SHIRT.id } : { error: `No product with ref "${ref}" in this store.` },
-      loadProducts: async () => [SHIRT],
-      loadPhotos: async () => new Map([[SHIRT.id, [{ url: '/uploads/shirt.jpg', color: null }]]]),
-    } as never,
-    { search: async () => ({ ids: [SHIRT.id], total: 1 }) } as never,
-    { resolveForContext: async () => null, listForTenant: async () => [], publicUrl: (p: string) => p } as never,
-    { getCurrentDraft: async () => opts.draft ?? null, update: jest.fn() } as never,
-    { load: async (url: string) => opts.photos?.[url] ?? null } as never,
-    { flaggedCategories: async (t: string) => (opts.flagged && t.includes(opts.flagged) ? ['harassment'] : []) } as never,
-  );
-}
+// guards, retry, handoff) is the real code. The store, its catalog and the
+// mocks are in `__fixtures__/shop-turn.ts`.
 
 const run = (
   agent: AgentService,
@@ -117,9 +31,7 @@ const run = (
     now: new Date('2026-11-04T10:00:00Z'),
   });
 
-const PHOTO_URL = '/uploads/customer-media/t1/p1.jpg';
 const PHOTO: AgentHistoryEntry = { role: 'customer', text: '(sent a photo)', images: [PHOTO_URL] };
-const JPEG: LoadedImage = { data: new Uint8Array([0xff, 0xd8, 0xff]), mediaType: 'image/jpeg' };
 
 /** The file parts the model received in the given call. */
 const fileParts = (model: MockLanguageModelV4, call = 0) =>
@@ -301,6 +213,24 @@ describe('AgentService.runTurn', () => {
     expect(JSON.stringify(model.doGenerateCalls[1].prompt)).toContain('flagged as inappropriate');
     expect(result.reply).toBeNull();
     expect(result.handoff?.reason).toBe('ungrounded_reply');
+  });
+
+  it("never answers with another profile's agent when this build can't run the store's profile", async () => {
+    const loads: string[] = [];
+    const model = new MockLanguageModelV4({ doGenerate: [text('Вітаю!')] });
+    const result = await run(
+      buildAgent(model, { settings: { ...SETTINGS, profile: 'agency' }, onLoad: (what) => loads.push(what) }),
+    );
+
+    expect(result.handoff).toEqual({ reason: 'agent_error', summaryForManager: null });
+    expect(result.reply).toBeNull();
+    expect(result.error).toContain('"agency"');
+    expect(model.doGenerateCalls).toHaveLength(0);
+    expect(loads).toEqual([]);
+
+    // The same store as a shop does load the shop's catalog and draft, so the empty list above means something.
+    await run(buildAgent(new MockLanguageModelV4({ doGenerate: [text('Вітаю!')] }), { onLoad: (what) => loads.push(what) }));
+    expect(loads.sort()).toEqual(['catalog_index', 'draft']);
   });
 
   it('turns a model error into a handoff instead of throwing', async () => {
