@@ -1,0 +1,245 @@
+# The agency agent: design
+
+A second AI agent on the DirectMate engine, for an SMM or video-production agency instead of a shop. Approved on 3 December 2026. The staged plan and its status are in [roadmap.md](roadmap.md).
+
+## 1. Why, and what was decided
+DirectMate's agent is built for shops: catalog, sizes, order draft, checkout. An agency sells services, so none of that applies. Its Direct holds four kinds of conversation:
+
+| Who | What they want |
+|---|---|
+| Prospective clients | price first, then a service: account management, a one-day shoot, a consultation, strategy |
+| Job seekers | vacancies, sending a portfolio, answering a casting story |
+| Vendors | pitching editing, production, legal services |
+| Not for an agent | team and actors chatting, current clients approving content, friends, emoji, story reactions |
+
+The gain is speed: a team answers leads in hours, sometimes days. The risk is the last row, which is a large share of an agency's Direct: an agent that answers a colleague or a client mid-project does more harm than a slow reply. So silence is the default when the agent is unsure.
+
+**Goal:** the same engine (`TurnRunner`, `AgentService`, guards, traces, Instagram, Telegram) with a different prompt builder and tool set, chosen per store. The first agency tenant is a proof of concept, so quality comes before generality. The shop agent must not change.
+
+**Decisions**
+- The agent books calls into real calendar slots.
+- Job seekers and vendors get a brief answer.
+- A manager's reply pauses the agent in that chat; it never mutes the contact by itself. The team is asked in Telegram whether a manager always handles that chat.
+- The agent can pick up chats already in progress. At go-live it drafts replies for leads who are waiting, and we check the drafts before anything is sent.
+- Everything the agency configures is editable in the admin panel. We fill it with mock data first.
+- **Working principle with customers:** we make the decisions ourselves and give them options to choose from, instead of asking open-ended questions. No questionnaire: we prefill their configuration, show the working agent, and they correct it.
+- Automatic reminders come later.
+
+## 2. Scenarios the agent must handle
+
+**Prospective clients**
+
+| # | Scenario | What the agent does |
+|---|---|---|
+| L1 | Price-first opener («скільки коштує ведення TikTok?», «скиньте прайс») | Gives the configured "from" price for that format, then asks the first qualifying questions |
+| L2 | Detailed first message (business, goals, what they need) | Maps it to a format, skips what was already said, asks only what is missing |
+| L3 | Vague opener («розкажіть про послуги», «Тредс», «Привіт») | Asks business or personal blog, and what they want to achieve |
+| L4 | Campaign keyword (a code word from a reel's call to action) | Explains that campaign's offer from config, asks the niche |
+| L5 | A burst of 3–5 short messages in a minute | One reply to all of them (longer reply delay for this store) |
+| L6 | Qualification | Niche and link, existing account or from zero, goal, audience, who is on camera, videos per month, strategy, budget, city |
+| L7 | «Просто скажіть ціну» after questions | Gives the anchors for the relevant formats without more questions, then offers the call |
+| L8 | «Що входить?» | Sends the configured list for that service verbatim, as its own message, once |
+| L9 | Asks for cases or a portfolio | Sends configured public links; anything else goes via Telegram with the team |
+| L10 | Ready for a call | Offers free slots from the calendar, books the chosen one, asks for the Telegram nick, hands the lead to the team |
+| L11 | Budget doesn't fit | Offers one smaller format (a one-day shoot, a consultation); no discounts; closes politely |
+| L12 | Asks for something the agency doesn't do (personal blog, website, editing only, another city) | Says so; names a partner only if config has one |
+| L13 | Consultation request | Price and format from config, then the call flow |
+| L14 | Another agency or a referrer («хочу вас порадити клієнту») | Same as a lead, marked as a referral in the card |
+| L15 | Replies to a story or reel about a service | Sees the story (existing content context) and answers about that service |
+| L16 | Voice message, screenshot of their page | Transcript and image handling as today |
+| L17 | Writes again after the lead was handed over | Answers what it can, doesn't qualify again, adds new details to the card and tells the team the lead wrote again |
+| L18 | A chat that started before the agent was on (a lead mid-conversation, an old lead coming back) | Picks it up with a short summary of where things stood |
+
+**Job seekers and vendors**
+
+| # | Scenario | What the agent does |
+|---|---|---|
+| T1 | «Є вакансії?», internship request | Points to the form in the bio (link from config), asks city and Telegram |
+| T2 | Sends a portfolio or CV, answers a casting | Thanks, asks to fill in the form, takes city and Telegram, sends a short card to the team |
+| T3 | «Чи актуальна моя кандидатура?» | Says the team has it and writes if there is a fit; no promises |
+| V1 | Vendor pitch (studio, editor, lawyer) | Polite acknowledgement, asks for a portfolio link, low-priority card |
+| V2 | A brand that mistakes the agency for a creator | Clarifies they are an agency, asks whether agency services interest them |
+
+**Stay silent**
+
+| # | Scenario | Why |
+|---|---|---|
+| N1 | Team members and actors chatting | Not a customer |
+| N2 | A current client coordinating work or approving content | A human owns that relationship |
+| N3 | Friends, memes, emoji, stickers | Nothing to answer |
+| N4 | Story reaction or mention with no words, tag requests, «дякуємо за відмітку» | Nothing to answer |
+| N5 | A chat the team marked «завжди веде менеджер», or a username on the never-answer list | The team said so |
+| N6 | Spam and other businesses' bots | Not a lead |
+
+**Operational**
+
+| # | Scenario | What happens |
+|---|---|---|
+| O1 | A manager replies from Instagram | The agent pauses in that chat. The team is asked once in Telegram: «Цей чат завжди вестиме менеджер?» Так → the agent leaves that contact. Ні → the agent continues |
+| O2 | The contact asks for a person, complains, or asks what only a person can answer | Handoff with the announce line |
+| O3 | The agent or a tool fails before it ever replied | Silence plus a notice to us, never «передаю менеджеру» to a stranger |
+| O4 | The chosen slot was taken meanwhile | Handoff: a manager agrees the time |
+| O5 | Wants to move or cancel a booked call | Handoff |
+| O6 | Prompt injection, price fishing | Same safety rules; only configured prices exist |
+| O7 | Go-live with leads already waiting (wrote in the last 24 h, no answer) | The agent drafts a reply for each; we approve or skip each draft before it is sent |
+
+## 3. Technical structure
+
+### 3.1 Agent profile: one engine, two agents
+- **Switch:** `store_configs.agent_profile text NOT NULL DEFAULT 'shop' CHECK (… IN ('shop','agency'))`, surfaced as `AgentStoreSettings.profile`. A typed column, not `flow_config`: a malformed JSON value there falls back silently, which here would mean the shop agent answering an agency's leads.
+- **Seam** (`modules/agent/profiles/agent-profile.ts`): `AgentService.runTurn` keeps model choice, photos, the tool loop, the photo-rejection retry, moderation, the one regeneration and `evaluate`. Everything else comes from the profile:
+  ```ts
+  interface AgentProfile {
+    id: 'shop' | 'agency';
+    runner: { engagement: boolean; mediaMatching: boolean };
+    prepare(input, settings, scope): Promise<TurnPlan>;
+  }
+  interface TurnPlan {
+    instructions: string; tools: ToolSet; turnContext: string;
+    check(text, steps): { grounding; style };   // the profile's guards
+    correction(report): string;                 // feedback for the retry
+    silence?(steps): { reason: string } | null; // agency: stay_silent was called
+  }
+  ```
+- **`ShopProfile`** calls today's `buildSystemPrompt`, `buildAgentTools`, `buildTurnContext`, `checkGrounding`, `checkStyle`, `correctionMessage` unchanged. Pin tests added first: prompt hash, tool names with descriptions and schemas, turn context, correction text, the mock model's full request.
+- **`AgencyProfile`** lives in `modules/agent/profiles/agency/` (config, prompt, tools, guard).
+
+### 3.2 Agency config: `flow_config.agency`
+Parsed strictly by `parseAgencyConfig()` (zod), on save and on load. Invalid config makes every turn silent (`config_invalid`).
+```ts
+{ services: [{ key, title, aliases, prices: [{ amount, currency: 'UAH'|'USD', unit }], summary, includesText, packages? }],
+  notOffered: [{ what, reply?, referral?: { name, url } }], cities,
+  qualification: [{ key, ask, required }],
+  call: { with, minutes, days, from, to, minNoticeHours, daysAhead, perDay, afterBooking },
+  hiring: { reply, formUrl }, vendor: { reply },
+  campaigns: [{ keywords, instruction }], links: [{ key, title, url }],
+  style: { maxReplyChars?, allowRules? },
+  engagement: { neverAnswer: string[], replyDelaySeconds? } }
+```
+Free-text facts stay in the store notes. Real prices and texts of a tenant live only in its config, never in the repo.
+
+### 3.3 Admin: everything configurable
+For a store with the agency profile (`apps/admin`):
+- **Settings → «Послуги»:** list editor. Per service: name, other names customers use, price anchors (amount, currency, unit), short summary, the «що входить» text, packages.
+- **Settings → «Як AI-агент веде розмову»:** qualification questions (order, required or not), what isn't offered and the partner to name, campaign keywords, links and cases.
+- **Settings → «Кандидати і підрядники»:** the form link and the two fixed replies.
+- **Settings → «Дзвінки»:** connect the calendar, who the call is with, length, days and hours, minimum notice, how far ahead, calls per day, what the agent says after booking.
+- **Settings → «Кому AI-агент не відповідає»:** the never-answer usernames, contacts muted or released by the team (with undo), reply delay.
+- **Leads page:** kind, services, status, call time, link to the conversation.
+- **Navigation:** Catalog, Content, Size charts and Orders are hidden for this profile.
+- **Profile select** on the superadmin store page.
+- Saved through the existing `PATCH /engine/config`; the server validates `flowConfig.agency` and returns field errors.
+- Existing sections stay: notes, welcome line, handoff line, voice, examples, working hours, operating mode, permissions.
+
+**Mock data first:** `demo-agency` is a fictional agency in the repo. A real agency's store is prefilled by us in the admin, with placeholder prices marked for them to check.
+
+### 3.4 Prompt (`profiles/agency/agency-prompt.ts`)
+Static rules first, so the prefix stays cacheable: role (first-line manager of an agency: answer, qualify, hand over; never negotiates, never promises results) → who you answer and when to call `stay_silent` → working a lead (answer what was asked, then ask what's missing, then the call) → a manager is also in this chat (don't repeat or contradict them; don't answer for them) → job seekers, vendors → not offered → handing off → safety → voice, stories, campaign keywords → style. Then per store: voice, manager examples, notes, the services sheet, qualification questions, hiring, vendor, campaigns, links, working hours. Services sit in the prompt: with 5–8 of them a lookup tool adds only latency.
+
+### 3.5 Tools (`profiles/agency/agency.tools.ts`)
+
+| Tool | Kind | What it does |
+|---|---|---|
+| `update_brief` | state, writes now | kind (client, job_seeker, vendor), services, answers, contact, preferred time. A Telegram nick or phone must appear in the contact's own messages. Returns the brief and what is missing |
+| `send_service_details` | staged `send_text` | The configured «що входить» text goes out verbatim as its own message, once per conversation |
+| `get_call_slots` | read | Free slots for the next days (calendar connected only) |
+| `book_call` | staged `book_call` | Books the chosen slot; needs a contact in the brief |
+| `submit_lead` | staged `submit_lead` | Hands the brief to the team; refused without a contact; once per brief |
+| `stay_silent` | ends the turn | The message isn't for the agent; nothing is sent |
+| `handoff` | as today | Reasons: `customer_asked_for_human`, `lost_context`, `needs_person` |
+
+### 3.6 Brief and lead (`modules/leads/`)
+- **Table `lead_briefs`:** `tenant_id, conversation_id, customer_id, kind, status (collecting|submitted|expired), services text[], answers jsonb, contact_telegram, contact_phone, contact_name, preferred_call_time, call_starts_at, call_event_id, summary, details_sent text[], submitted_at, notified_at`; one collecting brief per conversation (partial unique index, the order-draft pattern).
+- **Commit** in `TurnRunner.finish()`: `submit_lead` is one `UPDATE … WHERE status='collecting' RETURNING` in live and demo; live then claims `notified_at` and sends the card. A failed commit becomes a handoff, like `order_failed`.
+- **Telegram lead card** (`TelegramService.notifyLead`): kind, Instagram username, services, answers, what wasn't found out, Telegram nick, the booked call, the agent's summary, the admin link. Buttons: «Беру» and «Не лід — не відповідати».
+- **A lead that writes again:** the agent gets a note with the earlier brief («already passed to the team; don't qualify again»), and the team gets «Лід написав знову» once per conversation.
+- **Personal data scrub:** the brief's nick, phone and name join the known values; a new `CLEAR_BRIEFS` step clears contacts, answers, summary and call time after the store's quiet days. Ships with the table.
+
+### 3.7 Engagement: who the agent answers
+`EngagementService.decide()` (`modules/conversations/engagement/`) runs in `TurnRunner.run` right after the `nothing_to_answer` check, only for the agency profile. First match wins; silence is the default. A chat a manager is active in is already paused before this point (the existing human-in-control gate).
+
+| # | Rule | Cost | Result |
+|---|---|---|---|
+| 1 | Contact is muted, or its username is on the never-answer list | a column | silent |
+| 2 | The agent already replied in this conversation | a query | answer |
+| 3 | The new messages have no words (story reaction, mention, sticker, emoji) | none | silent |
+| 4 | The team said the agent may answer this contact | none | answer |
+| 5 | First time we see the contact: their earlier Instagram thread is read once through Graph, in memory, redacted. A working or personal relationship (team, client in work, friend) → mute. An earlier inquiry → continue, keeping a two-line summary of where it stood. Graph unavailable → silent, retried on the next message | a Graph call and a small-model call, once per contact | silent or continue |
+| 6 | Exact campaign keyword | none | answer |
+| 7 | Small-model screen of the burst (the pattern of the comment gate): client inquiry, job seeker or vendor | one small-model call | answer, else silent; an error is silent |
+
+- **Standing** is new columns on `customers`: `agent_standing (NULL|'mute'|'engage')`, `agent_standing_reason`, `agent_standing_at`, `prior_thread_checked_at`, `prior_thread_summary`, `ownership_asked_at`. Not `customers.metadata`: the scrub clears it. The summary is a conclusion, not the thread; the scrub clears it with the contact's other data.
+- **Who may write a standing:** the never-answer list, a team tap, rule 5's verdict (mute only). A manager's reply alone never does. The contact's own words change nothing.
+- **Inside a conversation** the agent can still call `stay_silent`; silence wins over text, a handoff wins over silence.
+- **Failures:** for this profile any agent or runner failure, and the rate limit, before the agent has replied in that conversation becomes silence plus a notice to us.
+- **Correcting a wrong call:** «Не лід — не відповідати» on a card mutes; the admin list undoes any mute; when a silenced burst contains price or service words the team gets «Відповідати цьому контакту?» (at most 10 a day), and a yes re-arms the reply if the last message is under 24 hours old.
+- **Trace:** new `TurnRunResult.status: 'silent'` with `silentReason`; trace `decision: 'silent'` and `conversation_traces.silent_reason` (kept by the scrub).
+- **Reply delay:** `engagement.replyDelaySeconds` replaces the global 5 s for this store (45–60 s). An agency doesn't need instant replies; one considered reply to a burst is better.
+
+### 3.8 A manager in the chat (its own commit)
+New for DirectMate, so it ships separately and is off for shops (`flow_config.takeover.askOwnership`, on for the agency).
+- A manager's reply is detected as today (an echo that isn't ours): the conversation goes to human control and resumes after `takeover.autoResumeMinutes` (30 as today, now a per-store setting).
+- **The question:** the first time a manager replies to a contact with no standing, the team's Telegram chat gets «Менеджер відповів @username. Цей чат завжди вестиме менеджер?» with «Так, завжди» and «Ні, AI-агент може відповідати» (`askTenant` + `onCallback('own', …)`, the chat checked as content questions do).
+  - **Так:** the contact is muted (`manager_owned`).
+  - **Ні:** the contact is marked «відповідати» and the conversation is released at once.
+  - **No tap:** today's behaviour, the pause ends after the resume time.
+- Asked once per contact (`ownership_asked_at`), at most 10 a day. During learning mode these taps build the map of who is whose before the agent ever sends a message.
+
+### 3.9 Guards (`profiles/agency/agency.guard.ts`)
+Reuses the primitives of `grounding.guard.ts`.
+- **Kept:** canary, moderation, promise families, percentages, russisms.
+- **Dropped:** sizes, colours, catalog titles, order claims.
+- **New:**
+  - prices in UAH and USD must be a configured price, a number in the notes, or the contact's words;
+  - every link, @handle and phone must come from config, notes or the contact;
+  - call times must come from `get_call_slots` or `book_call` this turn;
+  - «передала команді» needs `submit_lead`, «забронювала» needs `book_call`.
+- **Style:** `checkStyle` gains optional `maxChars` and `allowRules` with today's defaults, so the shop call is untouched. Agency managers do say «дякуємо за звернення», which the shop list bans.
+
+### 3.10 Calendar (`modules/calendar/`)
+- **Connection:** Google Calendar through OAuth, stored like other connections (`ConnectionType.GoogleCalendar`, encrypted refresh token). Connected from Settings → «Дзвінки», or by a login-free link (the pattern of `/connect?t=`, `modules/mcp/connect.controller.ts`).
+- **Least access:** scopes `calendar.freebusy` (busy times only, no event contents) and `calendar.app.created` (events only in a calendar DirectMate creates). Plain REST calls, no new library.
+- **Slots:** the `call` rules minus busy times minus our own bookings; `book_call` re-checks and inserts the event (business, brief summary, Telegram nick). A taken slot becomes a handoff.
+- **Modes:** live creates the event; demo records `call_starts_at` only; dry-run does nothing.
+- **Without a calendar** the two tools aren't offered and the agent collects a preferred time for the card.
+
+### 3.11 Catch-up with approval (`modules/conversations/catch-up/`)
+- **When:** the store is switched to active (and on demand from the admin).
+- **Which conversations:** the last message is from the contact, under 22 hours old, the agent never replied there, no manager is active.
+- **Draft:** each goes through engagement and a `dry_run` turn; the outcome (messages, staged effects, or silence with its reason) is stored in `reply_drafts` with an expiry at the 24-hour mark.
+- **Review** on an admin page «Чекають відповіді»: the contact's messages, the drafted reply or the reason for silence, «Надіслати» / «Пропустити». Nothing is sent without a tap.
+- **Send:** only if nothing new happened in the conversation and the 24 hours haven't passed; otherwise the draft is marked stale and can be drafted again. Sending goes through the normal `finish()` in live mode, so messages, effects and traces are the same as any reply.
+
+### 3.12 Runner, history, media
+- `mediaMatching: false` skips `MediaContextResolver` (product matching). Content images and captions still reach the agent through the history.
+- `HistoryBuilder` is unchanged: its order notes are empty for a store with no orders.
+- The silent path returns before the welcome line and before `escalate`.
+- Go-live readiness becomes profile-aware (`onboarding-readiness.service.ts`): an agency needs valid config, Instagram and a connected Telegram chat instead of an in-stock product.
+
+## 4. Files
+- **New (API):** `modules/agent/profiles/` (`agent-profile.ts`, `shop.profile.ts`, `agency/{agency-config,agency-prompt,agency.tools,agency.guard,agency.profile}.ts`), `modules/leads/` (entity, `lead-brief.service.ts`, controller), `modules/conversations/engagement/engagement.service.ts`, `modules/conversations/catch-up/`, `modules/calendar/` (service, Google client, connect controller), migrations, `scripts/seed/builders/agency-builder.ts`, `scripts/seed-demo-agency.ts`, `scripts/scenarios/demo-agency/`, `scripts/agency-report.ts`.
+- **New (admin):** `components/settings/AgencySettingsSections.tsx`, `pages/LeadsPage.tsx`, `pages/CatchUpPage.tsx`, i18n strings.
+- **Changed:** `agent.service.ts` (runTurn uses the plan; `evaluate` learns silence), `agent.types.ts` (effects, handoff reasons, violation kinds), `store-settings.service.ts` (profile, takeover, agency passthrough), `store-config.controller.ts` (validation), `turn-runner.service.ts` (engagement call, silent result, new effect commits, failure-to-silence, committing a stored draft), `instagram.service.ts` (per-store delay, resume time, ownership question), `graph-history.client.ts` (`conversationWith`), `telegram.service.ts` (`notifyLead`, callbacks), `style.guard.ts` (optional cap and rules), `personal-data-scrubber.ts` (briefs, summary), `onboarding-readiness.service.ts`, `scenario-assertions.ts` and `scenario-runner.service.ts` (`silent`, `lead`, `seedHistory`, cleanup), admin `SettingsPage.tsx`, `Layout.tsx`, `TenantDetailPage.tsx`, `packages/shared` enums, `CLAUDE.md`.
+- **Reused as is:** the tool loop and guards skeleton, `serialQueue`/`inOrder` for state tools, the order-draft locking pattern, `askTenant` + `onCallback`, `redact.ts`, `handoff_tokens` connect links, `CryptoService`, the comment gate's small-model pattern, the settings section components.
+
+## 5. Testing
+- **`demo-agency`:** a fictional agency with fictional prices, zero products.
+- **Scenario pack:** price opener; a five-message burst; full brief to `submit_lead`; slot booking; «що входить»; budget mismatch; not offered; job seeker; vendor; team chatter, client approval, emoji (all silent); a manager in the chat, then the contact writes after the pause; a muted contact; human request; lead writes again; injection; an unconfigured price.
+- **New assertions:** `silent`, `silentReason`, `lead: { submitted, kind, services, contact, answers }`, `callBooked`. `implicit.answered` accepts silence only when the turn expects it.
+- **Prior history without Graph:** `SimulatorScenario.seedHistory` inserts an older conversation with manager messages; the Graph reader sits behind an interface and a fake.
+- **Paid simulator runs** are started by the owner, never automatically; each stage in the roadmap lists its commands.
+
+## 6. Risks and assumptions
+- **Rule 5 depends on Graph's `user_id` filter,** documented but untested here. If it doesn't work on Instagram Login, existing clients are protected by the never-answer list, the ownership taps collected in learning mode and the screen; I would not go live until the list covers current clients.
+- **A manager and the agent in one chat.** After the pause the agent may answer where a manager was active. The prompt rule and the history (it sees the manager's messages) reduce the chance of talking over them; the ownership question removes it for chats the team claims.
+- **Google shows an "unverified app" warning** until the OAuth app is verified; fine for one tenant, verification needed before more.
+- **A bot echo misread as a manager reply** would pause a live lead and raise a false ownership question. Echo detection is already strict; the verbatim «що входить» message goes through the same sent-id path.
+- **The default handoff line promises a quick reply;** where a team answers in hours, the prefilled one should say so honestly.
+- **Customer data:** a real tenant's prices, texts and anything learned from its conversations live only in its store config, never in this repo. The agency profile's code and the demo tenant use generic and fictional content.
+
+## 7. Decided for later
+- **Ask the human when context is missing.** Instead of handing the chat off, the agent asks the team in Telegram, saves the answer to the store's knowledge for next time, and replies to the customer once it has it. An agency doesn't need instant replies, so a reply can wait for the answer. Changes the handoff rules for `lost_context` and unanswered questions; its own design and PR.
+- Automatic reminders inside the 24-hour window, and a team digest of quiet leads.
+- Linking stories and reels to services the way content links to products.
+- An agency analytics funnel; rescheduling or cancelling a call by the agent.
+- Approve-before-send as a standing operating mode (the catch-up queue is its first use).

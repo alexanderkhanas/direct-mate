@@ -21,6 +21,8 @@ packages/shared/ — Shared enums/types (compiled to JS before API uses it)
 infra/docker/    — Docker Compose (Postgres on port 5433)
 infra/production/ — Production compose and env template
 docs/v2-agent/   — The agent rework: decisions and the phase-by-phase implementation plan
+docs/agency-agent/ — A second agent profile, for an SMM agency (leads, briefs, calls, no catalog): design.md and
+                   the staged roadmap.md with its status. Designed, not built yet
 ```
 
 ### Key architectural decisions
