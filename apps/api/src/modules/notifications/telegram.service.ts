@@ -10,7 +10,7 @@ import { formatCurrency } from '../../common/format';
 import { uploadPath } from '../../common/uploads';
 import { readFile } from 'fs/promises';
 import { basename } from 'path';
-import type { LeadCardParams } from '../agent/profiles/agency/agency-brief';
+import type { LeadCardParams, LeadUpdateParams } from '../agent/profiles/agency/agency-brief';
 
 /** «Лід написав знову»: a contact whose brief went to the team wrote again. */
 export interface LeadWroteAgainParams {
@@ -394,6 +394,26 @@ export class TelegramService {
       ...contact,
       ...(params.preferredCallTime ? [`🗓 Зручний час для дзвінка: ${cut(params.preferredCallTime, 120)}`] : []),
       ...(params.summary ? ['', `🤖 Підсумок від AI-агента: ${cut(params.summary, 500)}`] : []),
+      ...(adminBase ? ['', `${adminBase}/conversations/${params.conversationId}`] : []),
+    ].join('\n');
+  }
+
+  /** «➕ Доповнення до заявки»: what a lead added after their brief went to the team. Live only. */
+  async notifyLeadUpdate(params: LeadUpdateParams): Promise<void> {
+    await this.sendToAll(params.tenantId, this.leadUpdateMessage(params));
+  }
+
+  /** Plain text, like the card: the answers are the contact's words. In demo mode the runner returns it instead. */
+  leadUpdateMessage(params: LeadUpdateParams): string {
+    const adminBase = (this.config.get<string>('admin.baseUrl') ?? '').replace(/\/$/, '');
+    return [
+      '➕ Доповнення до заявки',
+      `👤 ${params.customerName}`,
+      ...(params.services.length > 0 ? [`🎯 ${params.services.join(', ')}`] : []),
+      ...params.answers.map((a) => `• ${a.label}: ${cut(a.value, 200)}`),
+      ...(params.telegram ? [`✈️ Telegram: ${params.telegram}`] : []),
+      ...(params.phone ? [`📞 ${params.phone}`] : []),
+      ...(params.preferredCallTime ? [`🗓 Зручний час для дзвінка: ${cut(params.preferredCallTime, 120)}`] : []),
       ...(adminBase ? ['', `${adminBase}/conversations/${params.conversationId}`] : []),
     ].join('\n');
   }

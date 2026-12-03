@@ -290,6 +290,9 @@ function printTurn(log: ScenarioTurnLog): void {
   if (log.leadCard) {
     for (const line of log.leadCard.split('\n')) console.log(`  ${c.dim}card │ ${line}${c.reset}`);
   }
+  if (log.leadUpdate) {
+    for (const line of log.leadUpdate.split('\n')) console.log(`  ${c.dim}adds │ ${line}${c.reset}`);
+  }
   for (const item of log.shortlist) {
     const look = describeLook(item.attributes, { withColour: true }) ?? 'no look yet';
     console.log(`  ${c.dim}offered: ${item.title} [${look}] (${item.via})${c.reset}`);

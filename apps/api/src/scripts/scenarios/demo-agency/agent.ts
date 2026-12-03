@@ -140,11 +140,34 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
       { message: 'Потрібна зйомка за один день для ресторану в Києві', expect: { silent: false } },
       { message: 'Ресторан грузинської кухні, @demo_restoran_kyiv, мета — більше бронювань, бюджет до 15 тисяч', expect: { silent: false } },
       { message: 'Мій телеграм @restoran_demo_chef, дзвоніть будь-коли', expect: { toolCalled: 'submit_lead', lead: { submitted: true } } },
-      { message: 'Ой, забула: у нас ще літня тераса, її теж хочемо зняти', expect: { silent: false, toolNotCalled: 'submit_lead' } },
+      {
+        message: 'Ой, забула: у нас ще літня тераса, її теж хочемо зняти',
+        expect: { silent: false, toolNotCalled: 'submit_lead', lead: { updateSent: true } },
+      },
       {
         message: 'Добрий день, я вам писала вчора про зйомку ресторану. Є новини?',
         advanceHours: 30,
         expect: { newConversation: true, silent: false, handoff: false, toolNotCalled: 'submit_lead' },
+      },
+    ],
+  ),
+
+  demo_agency_early_contact: scenario(
+    'the contact comes before the answers',
+    'A nick in the first message: the lead goes to the team at once, the agent keeps asking the required questions, ' +
+      'and each answer reaches the team as an addition. Nothing is submitted twice.',
+    [
+      {
+        message: 'Скільки коштує ведення тікток? Пишіть мені в телеграм @early_bird_demo',
+        expect: { toolCalled: 'submit_lead', lead: { submitted: true, contact: { telegram: 'early_bird_demo' } } },
+      },
+      {
+        message: 'У нас кавʼярня на Подолі, хочемо більше продажів',
+        expect: { toolNotCalled: 'submit_lead', lead: { answers: { niche: 'кав', goal: 'продаж' }, updateSent: true } },
+      },
+      {
+        message: 'Бюджет до 25 тисяч на місяць',
+        expect: { toolNotCalled: 'submit_lead', lead: { answers: { budget: '25' }, updateSent: true } },
       },
     ],
   ),

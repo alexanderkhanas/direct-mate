@@ -4,7 +4,16 @@ import type { AgentSilence, StagedEffect } from '../../agent.types';
 import { HANDOFF_TOOL, inOrder, serialQueue } from '../../tools';
 import type { ToolScope } from '../../tools/tool-deps';
 import type { BriefPatch, LeadBriefService } from '../../../leads/lead-brief.service';
-import { briefForModel, missingFor, nickInWords, phoneInWords, RESERVED_ANSWER_KEYS } from './agency-brief';
+import {
+  briefForModel,
+  changesBetween,
+  labelFor,
+  missingFor,
+  nickInWords,
+  phoneInWords,
+  requiredOpen,
+  RESERVED_ANSWER_KEYS,
+} from './agency-brief';
 import { findService, type AgencyConfig } from './agency-config';
 
 export const STAY_SILENT_TOOL = 'stay_silent';
@@ -45,6 +54,21 @@ export function buildAgencyTools(deps: AgencyToolDeps, ctx: AgencyToolContext) {
   };
 }
 
+/**
+ * One optional field per answer key, so the model sees the store's keys. Not `z.record`: its key schema becomes JSON
+ * Schema `propertyNames`, which OpenAI drops with a warning on every call. Loose, so an unknown key still reaches
+ * `execute` and gets a clear error instead of vanishing.
+ */
+function answersSchema(config: AgencyConfig, answerKeys: readonly string[]) {
+  const shape = Object.fromEntries(
+    answerKeys.map((key) => {
+      const question = config.qualification.find((q) => q.key === key);
+      return [key, z.string().max(300).optional().describe(question ? `${question.label}: ${question.ask}` : labelFor(key, config))];
+    }),
+  );
+  return z.object(shape).loose();
+}
+
 export function updateBriefTool(deps: AgencyToolDeps, ctx: AgencyToolContext) {
   const { config } = ctx;
   const answerKeys = [...config.qualification.map((q) => q.key), ...RESERVED_ANSWER_KEYS];
@@ -58,8 +82,7 @@ export function updateBriefTool(deps: AgencyToolDeps, ctx: AgencyToolContext) {
     inputSchema: z.object({
       kind: z.enum(['client', 'job_seeker', 'vendor']).optional(),
       services: z.array(z.string()).max(6).optional().describe('Service keys from the services sheet.'),
-      answers: z
-        .record(z.string(), z.string().max(300))
+      answers: answersSchema(config, answerKeys)
         .optional()
         .describe('Keys from «What to find out», or city, portfolio, details. Their words, briefly.'),
       contact: z
@@ -112,14 +135,27 @@ export function updateBriefTool(deps: AgencyToolDeps, ctx: AgencyToolContext) {
       if (contact?.instagramOk !== undefined) patch.contact = { ...patch.contact, instagramOk: contact.instagramOk };
       if (kind) patch.kind = kind;
       if (serviceKeys.length > 0) patch.services = serviceKeys;
-      if (answers && Object.keys(answers).length > 0) patch.answers = answers;
+      const given = Object.fromEntries(
+        Object.entries(answers ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string' && !!e[1].trim()),
+      );
+      if (Object.keys(given).length > 0) patch.answers = given;
       if (preferredCallTime?.trim()) patch.preferredCallTime = preferredCallTime;
       if (referral !== undefined) patch.referral = referral;
       if (summary?.trim()) patch.summary = summary;
       if (Object.keys(patch).length === 0) return { ok: false, error: 'Nothing to save.' };
 
+      const before = await deps.briefs.current(ctx.scope);
       const brief = await deps.briefs.update(ctx.scope, patch);
-      return { ok: true, brief: briefForModel(brief, config) };
+      // A brief already with the team: what this adds goes to the team as an addition to the request.
+      const changes = before?.status === 'submitted' && before.id === brief.id ? changesBetween(before, brief) : null;
+      if (!changes) return { ok: true, brief: briefForModel(brief, config) };
+      const staged: StagedEffect = { type: 'lead_update', briefId: brief.id, changes };
+      return {
+        ok: true,
+        brief: briefForModel(brief, config),
+        staged,
+        note: 'The brief is already with the team: this reaches them as an addition to the request when your reply is sent.',
+      };
     },
   });
 }
@@ -176,10 +212,17 @@ export function submitLeadTool(deps: AgencyToolDeps, ctx: AgencyToolContext) {
         };
       }
       const staged: StagedEffect = { type: 'submit_lead', briefId: brief.id };
+      const open = requiredOpen(brief, ctx.config);
+      const n = ctx.config.style.questionsPerMessage;
       return {
         ok: true,
         staged,
-        note: 'The brief goes to the team when your reply is sent. Say the team will write to them to agree the call time.',
+        note:
+          'The brief goes to the team when your reply is sent. Say the team will write to them to agree the call time.' +
+          (open.length > 0
+            ? ` Then, in the same reply, ask the required questions still open (${open.join(', ')}), at most ${n} ` +
+              'at a time: answers you save with update_brief reach the team as additions.'
+            : ''),
         notFoundOut: missingFor(brief, ctx.config).stillToAsk,
       };
     },

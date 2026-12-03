@@ -51,6 +51,8 @@ export interface ScenarioTurnLog {
   lead?: LeadBriefView | null;
   /** The team's card for a brief this turn submitted: returned, not sent, in demo mode. */
   leadCard?: string;
+  /** The team's «➕ Доповнення до заявки» this turn (returned, not sent, in demo mode). */
+  leadUpdate?: string;
   /** Products the bot offered this turn, with their attributes. */
   shortlist: ShortlistItem[];
   assertions: AssertionResult[];
@@ -189,6 +191,7 @@ export class ScenarioRunner {
         ...(result.silentReason && { silentReason: result.silentReason }),
         ...(outcome.lead && { lead: outcome.lead }),
         ...(result.committed.leadCard && { leadCard: result.committed.leadCard }),
+        ...(result.committed.leadUpdate && { leadUpdate: result.committed.leadUpdate }),
         shortlist: outcome.shortlist ?? [],
         assertions: [...evaluateExpect(expect, outcome), ...implicitChecks(outcome, expect)],
         legacyDropped: dropped,
@@ -307,6 +310,7 @@ export class ScenarioRunner {
       status: result.status,
       silentReason: result.silentReason ?? null,
       lead,
+      leadUpdate: result.committed.leadUpdate ?? null,
       messages: result.messages,
       handoff: result.handoff,
       toolCalls: (result.agent?.steps ?? []).flatMap((s) => s.toolCalls.map((c) => c.toolName)),

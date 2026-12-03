@@ -108,6 +108,8 @@ describe('LeadBriefService', () => {
     const follow = setup(() => [[{ ...ROW, status: 'submitted' }], 1]);
     expect((await follow.service.claimFollowUp(SCOPE, before))?.status).toBe('submitted');
     expect(follow.statements[0].sql).toContain('followup_conversation_id IS DISTINCT FROM $3');
+    // Only from a new conversation: where the brief came from, the team hears additions instead.
+    expect(follow.statements[0].sql).toContain('AND conversation_id IS DISTINCT FROM $3');
     expect(follow.statements[0].sql).toContain('submitted_at < $4');
     expect(follow.statements[0].params).toEqual(['t1', 'u1', 'c1', before]);
     expect(await setup(() => [[], 0]).service.claimFollowUp(SCOPE, before)).toBeNull();

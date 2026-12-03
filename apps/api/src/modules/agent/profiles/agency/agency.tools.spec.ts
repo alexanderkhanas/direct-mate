@@ -1,6 +1,16 @@
 import { DEMO_AGENCY_CONFIG } from '../../../../scripts/seed/knowledge/demo-agency';
 import { applyPatch, type BriefPatch, type LeadBriefView } from '../../../leads/lead-brief.service';
-import { leadCardParams, missingFor, nickInWords, phoneInWords } from './agency-brief';
+import { asSchema } from 'ai';
+import {
+  changesBetween,
+  describeBrief,
+  leadCardParams,
+  leadUpdateParams,
+  missingFor,
+  nickInWords,
+  phoneInWords,
+  requiredOpen,
+} from './agency-brief';
 import { parseAgencyConfig } from './agency-config';
 import { buildAgencyTools, silenceFrom, STAY_SILENT_TOOL } from './agency.tools';
 
@@ -111,6 +121,52 @@ describe('the agency tools', () => {
     });
   });
 
+  describe('a brief already with the team', () => {
+    const SUBMITTED: LeadBriefView = {
+      ...EMPTY,
+      kind: 'client',
+      status: 'submitted',
+      services: ['tiktok'],
+      answers: { niche: 'кавʼярня' },
+      contact: { telegram: '@early_bird_demo', phone: null, name: null, instagramOk: false },
+      submittedAt: new Date('2026-12-03T10:00:00Z'),
+    };
+
+    it('stages an addition for the team with only what changed', async () => {
+      const t = setup('', SUBMITTED);
+      const result = await t.exec<{ ok: boolean; staged?: unknown; note?: string }>('update_brief', {
+        answers: { niche: 'кавʼярня', goal: 'продажі' },
+        summary: 'Кавʼярня, хоче продажів.',
+      });
+      expect(result.ok).toBe(true);
+      expect(result.staged).toEqual({ type: 'lead_update', briefId: 'b1', changes: { answers: { goal: 'продажі' } } });
+      expect(result.note).toMatch(/addition/);
+    });
+
+    it('stages nothing when only the summary changed, or while the brief is still being collected', async () => {
+      const summaryOnly = await setup('', SUBMITTED).exec<{ staged?: unknown }>('update_brief', { summary: 'Інший підсумок.' });
+      expect(summaryOnly.staged).toBeUndefined();
+      const collecting = await setup('', { ...SUBMITTED, status: 'collecting' }).exec<{ staged?: unknown }>('update_brief', {
+        answers: { goal: 'продажі' },
+      });
+      expect(collecting.staged).toBeUndefined();
+    });
+  });
+
+  describe('the answers schema', () => {
+    it("lists the store's keys and has no propertyNames, which OpenAI drops with a warning", async () => {
+      const schema = JSON.stringify(await asSchema(setup().tools.update_brief.inputSchema).jsonSchema);
+      expect(schema).not.toContain('propertyNames');
+      for (const key of ['niche', 'goal', 'budget', 'city', 'portfolio', 'details']) expect(schema).toContain(`"${key}"`);
+    });
+
+    it('still refuses a key the store has no question for', async () => {
+      const result = await setup().exec<{ ok: boolean; error?: string }>('update_brief', { answers: { website: 'так' } });
+      expect(result.ok).toBe(false);
+      expect(result.error).toMatch(/No question website/);
+    });
+  });
+
   describe('submit_lead', () => {
     it("needs a brief, and for a client a contact they gave (or they're fine with Instagram)", async () => {
       expect((await setup().exec<{ ok: boolean; error: string }>('submit_lead', {})).error).toContain('There is no brief yet');
@@ -118,6 +174,17 @@ describe('the agency tools', () => {
       expect((await noContact.exec<{ ok: boolean; error: string }>('submit_lead', {})).error).toContain('no contact');
       const instagram = setup('', { ...EMPTY, kind: 'client', contact: { ...EMPTY.contact, instagramOk: true } });
       expect(await instagram.exec('submit_lead', {})).toMatchObject({ ok: true, staged: { type: 'submit_lead', briefId: 'b1' } });
+    });
+
+    it('submits with answers missing, and tells the agent to keep asking the required ones', async () => {
+      const t = setup('пишіть @early_bird_demo', {
+        ...EMPTY,
+        kind: 'client',
+        contact: { telegram: '@early_bird_demo', phone: null, name: null, instagramOk: false },
+      });
+      const result = await t.exec<{ ok: boolean; note: string }>('submit_lead', {});
+      expect(result.ok).toBe(true);
+      expect(result.note).toContain('ask the required questions still open (niche, goal, budget), at most 2 at a time');
     });
 
     it("lets a vendor through without a contact (the team answers in Direct), and never submits twice", async () => {
@@ -151,6 +218,49 @@ describe('agency brief helpers', () => {
     expect(nickInWords('@x', 'x')).toBeNull();
     expect(phoneInWords('+380501112233', 'мій 050-111-22-33')).toBe('+380501112233');
     expect(phoneInWords('050', 'мій 050')).toBeNull();
+  });
+
+  it('keeps the required questions going after a brief went to the team, and says so in the context line', () => {
+    const brief: LeadBriefView = {
+      ...EMPTY,
+      kind: 'client',
+      status: 'submitted',
+      answers: { niche: 'кавʼярня' },
+      contact: { telegram: '@x_demo', phone: null, name: null, instagramOk: false },
+    };
+    expect(requiredOpen(brief, CONFIG)).toEqual(['goal', 'budget']);
+    expect(describeBrief(brief, CONFIG)).toContain('with the team; required still open: goal, budget');
+    expect(describeBrief({ ...brief, status: 'collecting' }, CONFIG)).toContain('needed before submit_lead: goal, budget');
+  });
+
+  it('finds what a later version of a brief adds, and merges a turn\'s additions into one message', () => {
+    const before: LeadBriefView = { ...EMPTY, status: 'submitted', services: ['tiktok'], answers: { niche: 'кавʼярня' } };
+    const after: LeadBriefView = {
+      ...before,
+      services: ['tiktok', 'shoot_day'],
+      answers: { niche: 'кавʼярня', budget: 'до 25 тисяч' },
+      contact: { ...before.contact, phone: '+380671234567' },
+      preferredCallTime: 'завтра після 15:00',
+      summary: 'змінився',
+    };
+    expect(changesBetween(before, after)).toEqual({
+      services: ['shoot_day'],
+      answers: { budget: 'до 25 тисяч' },
+      phone: '+380671234567',
+      preferredCallTime: 'завтра після 15:00',
+    });
+    expect(changesBetween(before, { ...before, summary: 'лише підсумок' })).toBeNull();
+
+    const params = leadUpdateParams([{ answers: { budget: 'до 25 тисяч' } }, { answers: { goal: 'продажі' }, services: ['tiktok'] }], CONFIG, {
+      tenantId: 't1',
+      conversationId: 'c1',
+      customerName: '@kava_demo',
+    });
+    expect(params.answers).toEqual([
+      { label: 'Мета', value: 'продажі' },
+      { label: 'Бюджет', value: 'до 25 тисяч' },
+    ]);
+    expect(params.services).toEqual(['Ведення TikTok']);
   });
 
   it("says what a job seeker's and a vendor's brief still lack", () => {

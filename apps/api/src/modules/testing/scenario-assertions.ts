@@ -35,6 +35,8 @@ export interface TurnOutcome {
   silentReason?: string | null;
   /** The conversation's lead brief after the turn (agency stores). */
   lead?: LeadBriefView | null;
+  /** The team's «➕ Доповнення до заявки» this turn, as returned outside live mode. */
+  leadUpdate?: string | null;
 }
 
 export type OutcomeExpect = Pick<
@@ -273,6 +275,9 @@ export function evaluateExpect(expect: OutcomeExpect, o: TurnOutcome): Assertion
     for (const [key, want] of Object.entries(lead.answers ?? {})) {
       const actual = brief?.answers[key] ?? null;
       push(`lead.answers.${key}`, !!actual && actual.toLowerCase().includes(want.toLowerCase()), want, actual);
+    }
+    if (lead.updateSent !== undefined) {
+      push('lead.updateSent', !!o.leadUpdate === lead.updateSent, lead.updateSent, o.leadUpdate ? 'sent' : 'none');
     }
   }
 

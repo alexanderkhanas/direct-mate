@@ -202,8 +202,9 @@ export class LeadBriefService {
   }
 
   /**
-   * The contact wrote again after a brief of theirs went to the team (before `before`, the turn's start): claim the
-   * «Лід написав знову» ping for this conversation. Returns the brief once per conversation, else null.
+   * The contact wrote again, in a new conversation, after a brief of theirs went to the team (before `before`, the
+   * turn's start): claim the «Лід написав знову» ping for this conversation. Returns the brief once per conversation,
+   * else null. In the conversation the brief came from the team hears additions instead (`lead_update`).
    */
   async claimFollowUp(scope: BriefScope, before: Date): Promise<LeadBriefView | null> {
     const rows = returnedRows<BriefRow>(
@@ -215,6 +216,7 @@ export class LeadBriefService {
                    ORDER BY submitted_at DESC
                    LIMIT 1)
             AND followup_conversation_id IS DISTINCT FROM $3
+            AND conversation_id IS DISTINCT FROM $3
           RETURNING ${COLUMNS}`,
         [scope.tenantId, scope.customerId, scope.conversationId, before],
       ),

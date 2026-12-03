@@ -1,3 +1,4 @@
+import type { StagedEffect } from '../agent/agent.types';
 import { ConversationStatus } from '@direct-mate/shared';
 import { DEFAULT_HANDOFF_ANNOUNCE, TurnMode, TurnRunner } from './turn-runner.service';
 import type { AgentTurnResult } from '../agent/agent.types';
@@ -99,6 +100,8 @@ function setup(opts: {
     notifyNewOrder: jest.fn(async () => undefined),
     notifyLead: jest.fn(async (_params: Record<string, unknown>) => undefined),
     leadCardMessage: jest.fn((_params: Record<string, unknown>) => 'CARD'),
+    notifyLeadUpdate: jest.fn(async (_params: Record<string, unknown>) => undefined),
+    leadUpdateMessage: jest.fn((_params: Record<string, unknown>) => 'ADDITION'),
     notifyLeadWroteAgain: jest.fn(async (_params: Record<string, unknown>) => undefined),
   };
   const leads = {
@@ -526,6 +529,25 @@ describe('TurnRunner: the agency profile', () => {
     expect(dry.leads.recordDetailsSent).not.toHaveBeenCalled();
   });
 
+  it('returns one addition per brief in demo, merging the turn\'s changes, and none in a dry run', async () => {
+    const effects: StagedEffect[] = [
+      { type: 'lead_update', briefId: 'b1', changes: { answers: { goal: 'продажі' } } },
+      { type: 'lead_update', briefId: 'b1', changes: { answers: { budget: 'до 25 тисяч' } } },
+    ];
+    const demo = setup({ settings: AGENCY, botReplied: true, agent: agentResult({ reply: 'Записала.', effects }) });
+    const result = await demo.run('demo');
+    expect(result.committed.leadUpdate).toBe('ADDITION');
+    expect(demo.telegram.leadUpdateMessage).toHaveBeenCalledTimes(1);
+    expect(demo.telegram.leadUpdateMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'c1', answers: [expect.objectContaining({ value: 'продажі' }), expect.objectContaining({ value: 'до 25 тисяч' })] }),
+    );
+    expect(demo.telegram.notifyLeadUpdate).not.toHaveBeenCalled();
+
+    const dry = setup({ settings: AGENCY, botReplied: true, agent: agentResult({ reply: 'Записала.', effects }) });
+    expect((await dry.run('dry_run')).committed.leadUpdate).toBeUndefined();
+    expect(dry.telegram.leadUpdateMessage).not.toHaveBeenCalled();
+  });
+
   describe('once the agency answers live (stage 3a; the flags are faked here)', () => {
     const liveAgency = () =>
       jest.spyOn(profiles, 'profileRunner').mockReturnValue({ live: true, mediaMatching: false, leads: true });
@@ -554,6 +576,15 @@ describe('TurnRunner: the agency profile', () => {
       expect(t.telegram.notifyLeadWroteAgain).toHaveBeenCalledWith(
         expect.objectContaining({ tenantId: 't1', conversationId: 'c1', services: ['tiktok'] }),
       );
+    });
+
+    it('sends the team the addition instead of returning it', async () => {
+      liveAgency();
+      const effects = [{ type: 'lead_update' as const, briefId: 'b1', changes: { answers: { goal: 'продажі' } } }];
+      const t = setup({ settings: AGENCY, botReplied: true, agent: agentResult({ reply: 'Записала.', effects }) });
+      const result = await t.run('live');
+      expect(t.telegram.notifyLeadUpdate).toHaveBeenCalledWith(expect.objectContaining({ tenantId: 't1', conversationId: 'c1' }));
+      expect(result.committed.leadUpdate).toBeUndefined();
     });
 
     it('asks nothing about follow-ups for a shop', async () => {

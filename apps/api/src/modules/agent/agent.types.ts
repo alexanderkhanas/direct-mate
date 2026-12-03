@@ -47,7 +47,21 @@ export type StagedEffect =
   /** The agency's «що входить» text for one service, sent word for word as its own message (send_service_details). */
   | { type: 'send_text'; purpose: 'service_details'; key: string; text: string }
   /** Hand the conversation's lead brief to the agency's team (submit_lead). */
-  | { type: 'submit_lead'; briefId: string };
+  | { type: 'submit_lead'; briefId: string }
+  /**
+   * What update_brief added to a brief already with the team: only the fields that changed. The runner sends the
+   * team «➕ Доповнення до заявки» (live) or returns it (demo).
+   */
+  | { type: 'lead_update'; briefId: string; changes: LeadChanges };
+
+/** New or changed details of a brief already with the team. */
+export interface LeadChanges {
+  answers?: Record<string, string>;
+  services?: string[];
+  preferredCallTime?: string;
+  telegram?: string;
+  phone?: string;
+}
 
 export type HandoffReason =
   // The model's own (`MODEL_HANDOFF_REASONS`):

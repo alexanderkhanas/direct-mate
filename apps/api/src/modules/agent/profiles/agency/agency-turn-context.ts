@@ -1,6 +1,6 @@
 import type { LeadBriefView } from '../../../leads/lead-brief.service';
 import { localTime } from '../../prompt/turn-context';
-import { describeBrief, KIND_LABELS } from './agency-brief';
+import { describeBrief, KIND_LABELS, requiredOpen } from './agency-brief';
 import { campaignCodesIn, findService, type AgencyConfig } from './agency-config';
 
 /** «3 грудня» in the store's timezone (Kyiv when the tenant's is invalid). */
@@ -35,9 +35,14 @@ export function buildAgencyTurnContext(opts: {
   lines.push(`- Agency's local time: ${localTime(opts.now, opts.timezone)}.`);
   lines.push(`- ${describeBrief(brief, config)}`);
   if (brief?.status === 'submitted') {
+    const open = requiredOpen(brief, config);
     lines.push(
-      `- This brief went to the team on ${date(brief.submittedAt)}. Answer their questions, save anything new with ` +
-        "update_brief, and don't ask the questions again.",
+      `- This brief went to the team on ${date(brief.submittedAt)}. ` +
+        (open.length > 0
+          ? `Required questions still open: ${open.join(', ')}. Ask them, at most ${config.style.questionsPerMessage} ` +
+            'at a time, unless they would rather leave it for the call; each answer you save with update_brief reaches ' +
+            'the team as an addition.'
+          : "Nothing required is open: answer their questions, save anything new with update_brief, and don't ask more."),
     );
   }
   if (earlier) {

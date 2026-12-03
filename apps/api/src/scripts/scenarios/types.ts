@@ -85,6 +85,8 @@ export interface SimulatorTurnExpect {
     contact?: { telegram?: string; phone?: string };
     /** Answers it must hold, by key; each value is a substring (case-insensitive). */
     answers?: Record<string, string>;
+    /** This turn sent (or, outside live, would send) the team «➕ Доповнення до заявки» for a brief already with them. */
+    updateSent?: boolean;
   };
   /** Free-form note describing what this turn is testing */
   note?: string;

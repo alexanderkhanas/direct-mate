@@ -7,9 +7,9 @@ import { returnedRows } from '../../common/db';
 import { AgentService, trailingCustomerText } from '../agent/agent.service';
 import { AgentStoreSettings, AgentStoreSettingsService } from '../agent/store-settings.service';
 import { productsInReply } from '../agent/turn-products';
-import type { AgentHistoryEntry, AgentTurnResult, StagedEffect } from '../agent/agent.types';
+import type { AgentHistoryEntry, AgentTurnResult, LeadChanges, StagedEffect } from '../agent/agent.types';
 import { profileRunner } from '../agent/profiles/agent-profile';
-import { leadCardParams, type LeadCardParams } from '../agent/profiles/agency/agency-brief';
+import { leadCardParams, leadUpdateParams, type LeadCardParams } from '../agent/profiles/agency/agency-brief';
 import { findService, parseAgencyConfig } from '../agent/profiles/agency/agency-config';
 import { LeadBriefService } from '../leads/lead-brief.service';
 import { OrderDraftService } from '../orders/order-draft.service';
@@ -99,7 +99,14 @@ export interface TurnRunResult {
    * `leadBriefId`: the lead brief this turn handed to the team. `leadCard`: the team's card for it, returned instead
    * of sent outside live mode (demo, test chat, simulator).
    */
-  committed: { orderId: string | null; paymentDetailsSent: boolean; leadBriefId?: string; leadCard?: string };
+  committed: {
+    orderId: string | null;
+    paymentDetailsSent: boolean;
+    leadBriefId?: string;
+    leadCard?: string;
+    /** «➕ Доповнення до заявки» for a brief already with the team, returned instead of sent outside live mode. */
+    leadUpdate?: string;
+  };
   agent: AgentTurnResult | null;
   traceId: string;
 }
@@ -420,6 +427,25 @@ export class TurnRunner {
         break;
       }
     }
+    // What a lead added to a brief already with the team: one addition per brief per turn. Live sends it; demo returns it.
+    if (input.mode !== 'dry_run') {
+      const byBrief = new Map<string, LeadChanges[]>();
+      for (const effect of effects) {
+        if (effect.type === 'lead_update') byBrief.set(effect.briefId, [...(byBrief.get(effect.briefId) ?? []), effect.changes]);
+      }
+      for (const [briefId, changes] of byBrief) {
+        const params = leadUpdateParams(changes, this.agencyConfig(settings), {
+          tenantId: input.tenantId,
+          conversationId: conversation.id,
+          customerName: await this.contactName(conversation.id),
+        });
+        if (input.mode === 'live') {
+          void this.telegram.notifyLeadUpdate(params).catch((err) => this.logger.error(`Lead update for ${briefId} failed: ${err}`));
+        } else {
+          committed.leadUpdate = this.telegram.leadUpdateMessage(params);
+        }
+      }
+    }
     // The agency's «що входить» texts, word for word, each as its own message after the reply.
     const serviceTexts = reply
       ? effects.filter((e): e is Extract<StagedEffect, { type: 'send_text' }> => e.type === 'send_text')
@@ -614,6 +640,12 @@ export class TurnRunner {
         summary: handoff.summaryForManager ?? undefined,
       })
       .catch((err) => this.logger.error(`Telegram handoff notification failed: ${err}`));
+  }
+
+  /** The store's agency config, or null when it can't be read (labels then fall back to keys). */
+  private agencyConfig(settings: AgentStoreSettings | null) {
+    const parsed = parseAgencyConfig(settings?.agencyConfig);
+    return parsed.ok ? parsed.config : null;
   }
 
   /** «Олена @olena.cafe»: the conversation's contact as the team knows them. */

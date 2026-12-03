@@ -44,6 +44,7 @@ The design is in [design.md](design.md). It is built in five stages, one session
   - **Differences from the plan:**
     - Prices gained an optional `from` flag (rendered «від …»), since a consultation's price is exact.
     - The guard reads «20 тисяч» / «20к» as 20 000 in the contact's words and the notes.
+    - After the owner's first run (3 Dec 2026): a lead that gives a contact early is submitted at once and the agent keeps asking the required questions; each new answer reaches the team as «➕ Доповнення до заявки» (`lead_update`, scenario `demo_agency_early_contact`, assertion `lead.updateSent`). «Лід написав знову» now fires only from a new conversation. The `update_brief` answers became one field per store question: `z.record` turned into JSON Schema `propertyNames`, which OpenAI drops with a warning on every call.
     - A phone must start with +, 380 or 0, so a price range isn't read as one.
     - `demo-agency` is seeded in learning mode with the scrub on; `pd:scrub` prints lead briefs.
 - **For 3a, seen while building it:** the demo widget only knows demo tenants loaded at boot (restart after the first seed); the admin shows `silent`, `profile_not_live` and `lead_failed` as raw keys until 2b; analytics don't count `silent` turns.

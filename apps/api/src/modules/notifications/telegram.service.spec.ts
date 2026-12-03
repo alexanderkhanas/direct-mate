@@ -169,6 +169,24 @@ describe('TelegramService: the agency lead card', () => {
     expect(calls.map((c) => (c.body as { chat_id: string }).chat_id)).toEqual(['111', '222']);
   });
 
+  it('writes «➕ Доповнення до заявки» with only what was added', () => {
+    const { service } = setup();
+    const text = service.leadUpdateMessage({
+      tenantId: 't1',
+      conversationId: 'c2',
+      customerName: 'Олена @olena.cafe',
+      services: [],
+      answers: [
+        { label: 'Мета', value: 'продажі' },
+        { label: 'Бюджет', value: 'до 25 тисяч' },
+      ],
+      preferredCallTime: null,
+      telegram: null,
+      phone: '+380671234567',
+    });
+    expect(text).toBe(['➕ Доповнення до заявки', '👤 Олена @olena.cafe', '• Мета: продажі', '• Бюджет: до 25 тисяч', '📞 +380671234567'].join('\n'));
+  });
+
   it('writes «Лід написав знову» with their message and the earlier request', () => {
     const { service } = setup();
     const text = service.leadWroteAgainMessage({
