@@ -16,7 +16,7 @@ The design is in [design.md](design.md). It is built in five stages, one session
 | 5. Go-live kit | Old chats picked up; waiting leads answered after a check | not started |
 
 ## How to start a stage
-1. Open a fresh session. Read [design.md](design.md) and this file.
+1. Open a fresh session (or brief a sub-agent). Read [design.md](design.md), this file and [code-map.md](code-map.md), which says where the shop agent's code is and what it assumes.
 2. Plan that stage in plan mode: the design gives the structure, the plan names the exact changes.
 3. Build it, with unit tests. Paid simulator runs are started by the owner.
 4. Update the status table here and anything the stage taught us in `design.md`; update `CLAUDE.md` when behaviour changed.
