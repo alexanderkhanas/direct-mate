@@ -15,6 +15,7 @@ import { ContentMediaModule } from '../content-media/content-media.module';
 import { CustomerMediaModule } from '../customer-media/customer-media.module';
 import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
 import { AgentModule } from '../agent/agent.module';
+import { LeadsModule } from '../leads/leads.module';
 import { OrdersModule } from '../orders/orders.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { TurnRunner } from './turn-runner.service';
@@ -36,6 +37,7 @@ import { MediaContextResolver } from './media-context.resolver';
     CustomerMediaModule,
     SubscriptionsModule,
     AgentModule,
+    LeadsModule,
     OrdersModule,
     NotificationsModule,
   ],

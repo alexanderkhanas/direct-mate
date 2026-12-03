@@ -133,3 +133,63 @@ describe('implicitChecks', () => {
     expect(failed({ finalStyle: [{ rule: 'vybachaius', match: 'Вибачаюсь', fix: '' }] })).toEqual(['implicit.style']);
   });
 });
+
+describe('agency outcomes: silence and the lead brief', () => {
+  const SILENT: TurnOutcome = { ...OUTCOME, status: 'silent', messages: [], silentReason: 'team', lead: null };
+  const BRIEF = {
+    id: 'b1',
+    conversationId: 'c1',
+    kind: 'client' as const,
+    status: 'submitted' as const,
+    services: ['tiktok'],
+    answers: { niche: 'Кавʼярня в Києві', budget: 'до 20 тисяч' },
+    referral: false,
+    contact: { telegram: '@Olena_Cafe', phone: '+380501112233', name: null, instagramOk: false },
+    preferredCallTime: null,
+    summary: null,
+    detailsSent: [],
+    submittedAt: new Date('2026-12-03T10:00:00Z'),
+  };
+  const WITH_BRIEF: TurnOutcome = { ...OUTCOME, lead: BRIEF };
+
+  it('checks silence and its reason', () => {
+    expect(failures({ silent: true, silentReason: 'team' }, SILENT)).toEqual([]);
+    expect(failures({ silent: true }, OUTCOME)).toEqual(['silent']);
+    expect(failures({ silent: false }, SILENT)).toEqual(['silent']);
+    expect(failures({ silentReason: 'spam' }, SILENT)).toEqual(['silentReason']);
+  });
+
+  it('accepts a silent turn as answered only when the turn expects silence', () => {
+    const answered = (o: TurnOutcome, expect: Parameters<typeof implicitChecks>[1]) =>
+      implicitChecks(o, expect).find((a) => a.field === 'implicit.answered')!.pass;
+    expect(answered(SILENT, { silent: true })).toBe(true);
+    expect(answered(SILENT, {})).toBe(false);
+    expect(answered(OUTCOME, {})).toBe(true);
+  });
+
+  it('reads the lead brief: submitted, kind, services, contact and answers', () => {
+    expect(
+      failures(
+        {
+          lead: {
+            submitted: true,
+            kind: 'client',
+            services: ['tiktok'],
+            contact: { telegram: 'olena_cafe', phone: '050 111 22 33' },
+            answers: { niche: 'кавʼярня', budget: '20' },
+          },
+        },
+        WITH_BRIEF,
+      ),
+    ).toEqual([]);
+    expect(
+      failures({ lead: { submitted: false, kind: 'vendor', services: ['instagram'], contact: { telegram: 'other' }, answers: { goal: 'продажі' } } }, WITH_BRIEF),
+    ).toEqual(['lead.submitted', 'lead.kind', 'lead.services', 'lead.contact.telegram', 'lead.answers.goal']);
+    expect(failures({ lead: { submitted: true } }, OUTCOME)).toEqual(['lead.submitted']);
+  });
+
+  it('counts a brief that could not be submitted as a failure handoff', () => {
+    const failed: TurnOutcome = { ...OUTCOME, status: 'handed_off', handoff: { reason: 'lead_failed', summaryForManager: null } };
+    expect(implicitChecks(failed, {}).find((a) => a.field === 'implicit.noFailureHandoff')!.pass).toBe(false);
+  });
+});

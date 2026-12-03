@@ -115,3 +115,70 @@ describe('TelegramService: new order message', () => {
     expect(text).not.toContain('📞');
   });
 });
+
+describe('TelegramService: the agency lead card', () => {
+  const CARD = {
+    tenantId: 't1',
+    conversationId: 'c1',
+    kind: 'client' as const,
+    customerName: 'Олена @olena.cafe',
+    services: ['Ведення TikTok'],
+    referral: false,
+    answers: [
+      { label: 'Ніша і сторінка', value: 'кавʼярня, @olena.cafe' },
+      { label: 'Бюджет', value: 'до 20 тисяч' },
+    ],
+    missing: ['Мета', 'Хто в кадрі'],
+    contact: { telegram: '@olena_cafe', phone: null, name: null, instagramOk: false },
+    preferredCallTime: 'завтра після 15:00',
+    summary: 'Кавʼярня хоче TikTok з нуля.',
+  };
+
+  it('writes the card as plain text: kind, services, what is known and not, contact, time, summary', () => {
+    const { service } = setup();
+    expect(service.leadCardMessage(CARD)).toBe(
+      [
+        '📝 Нова заявка · Клієнт',
+        '👤 Олена @olena.cafe',
+        '🎯 Ведення TikTok',
+        '',
+        'Що відомо:',
+        '• Ніша і сторінка: кавʼярня, @olena.cafe',
+        '• Бюджет: до 20 тисяч',
+        "Не з'ясували: мета, хто в кадрі",
+        '',
+        '✈️ Telegram: @olena_cafe',
+        '🗓 Зручний час для дзвінка: завтра після 15:00',
+        '',
+        '🤖 Підсумок від AI-агента: Кавʼярня хоче TikTok з нуля.',
+      ].join('\n'),
+    );
+  });
+
+  it('heads a vendor and a job seeker differently, and says when the contact prefers Instagram', () => {
+    const { service } = setup();
+    const vendor = service.leadCardMessage({ ...CARD, kind: 'vendor', contact: { ...CARD.contact, telegram: null, instagramOk: true } });
+    expect(vendor.split('\n')[0]).toBe('🤝 Пропозиція від підрядника · низький пріоритет');
+    expect(vendor).toContain("💬 Зв'язок: тут, в Instagram");
+    expect(service.leadCardMessage({ ...CARD, kind: 'job_seeker', referral: true })).toContain('🧑‍🎨 Нова заявка · Кандидат');
+  });
+
+  it('sends the card to every chat the store connected', async () => {
+    const { service, calls } = setup(['111', '222']);
+    await service.notifyLead(CARD);
+    expect(calls.map((c) => (c.body as { chat_id: string }).chat_id)).toEqual(['111', '222']);
+  });
+
+  it('writes «Лід написав знову» with their message and the earlier request', () => {
+    const { service } = setup();
+    const text = service.leadWroteAgainMessage({
+      tenantId: 't1',
+      conversationId: 'c2',
+      customerName: 'Олена @olena.cafe',
+      lastMessage: 'Є новини?',
+      submittedAt: new Date('2026-12-01T10:00:00Z'),
+      services: ['Ведення TikTok'],
+    });
+    expect(text).toBe(['🔁 Лід написав знову', '👤 Олена @olena.cafe', '💬 «Є новини?»', 'Заявка від 01.12.2026: Ведення TikTok'].join('\n'));
+  });
+});

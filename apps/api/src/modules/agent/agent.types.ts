@@ -43,7 +43,11 @@ export type StagedEffect =
   | { type: 'place_order'; checkoutSessionId: string }
   | { type: 'send_payment_details'; checkoutSessionId: string; text: string }
   /** The customer chose this product as the item in the story, post or reel they pointed at: evidence, never proof. */
-  | { type: 'content_pick'; productId: string; color: string | null };
+  | { type: 'content_pick'; productId: string; color: string | null }
+  /** The agency's «що входить» text for one service, sent word for word as its own message (send_service_details). */
+  | { type: 'send_text'; purpose: 'service_details'; key: string; text: string }
+  /** Hand the conversation's lead brief to the agency's team (submit_lead). */
+  | { type: 'submit_lead'; briefId: string };
 
 export type HandoffReason =
   // The model's own (`MODEL_HANDOFF_REASONS`):
@@ -52,6 +56,8 @@ export type HandoffReason =
   | 'payment_check'
   | 'complaint_or_return'
   | 'order_change'
+  // The agency profile's own, besides the first two above:
+  | 'needs_person'
   // Set by the agent itself, not by the model:
   | 'ungrounded_reply'
   | 'step_limit'
@@ -70,9 +76,23 @@ export interface GroundingViolation {
    * `promise`: a discount, promo code, gift, "free" or percentage the store notes and tools don't back.
    * `leak`: the reply quotes the system prompt.
    * `unsafe`: OpenAI moderation flagged the reply.
+   * Agency only:
+   * `link`: a link, @handle, phone or email that isn't the agency's own or the contact's.
+   * `call`: the reply says a call is booked; the agent can't book one.
+   * `lead`: the reply says the request went to the team, but it didn't.
    */
-  kind: 'price' | 'size' | 'color' | 'order' | 'draft' | 'promise' | 'leak' | 'unsafe';
+  kind: 'price' | 'size' | 'color' | 'order' | 'draft' | 'promise' | 'leak' | 'unsafe' | 'link' | 'call' | 'lead';
   value: string;
+}
+
+/**
+ * Why a turn sends nothing: the agency agent chose silence (`stay_silent`), or its
+ * store's config is invalid. `reason` goes to the trace's `silent_reason`; `detail`
+ * (the config errors) to its guard results.
+ */
+export interface AgentSilence {
+  reason: string;
+  detail?: string;
 }
 
 export interface StyleViolation {
@@ -123,6 +143,8 @@ export interface AgentTurnResult {
   usage: AgentUsage;
   /** Customer photos in the model's context; `rejected`: the provider refused them and the turn ran without. */
   images?: { inContext: number; unavailable: number; rejected: boolean };
+  /** Set only when the turn sends nothing on purpose; then `reply` is null, with no effects and no handoff. */
+  silence?: AgentSilence;
   durationMs: number;
   error?: string;
 }

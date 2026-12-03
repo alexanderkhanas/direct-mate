@@ -21,6 +21,8 @@
     "seed:demo:cosmetics": "ts-node -r tsconfig-paths/register src/scripts/seed-demo-cosmetics.ts",
     "seed:demo:altamen": "ts-node -r tsconfig-paths/register src/scripts/seed-demo-altamen.ts",
     "seed:demo:prod:altamen": "node dist/scripts/seed-demo-altamen.js",
+    "seed:demo:agency": "ts-node -r tsconfig-paths/register src/scripts/seed-demo-agency.ts",
+    "seed:demo:prod:agency": "node dist/scripts/seed-demo-agency.js",
     "seed:demo:all": "npm run seed:demo:women-clothes && npm run seed:demo:cosmetics",
     "seed:demo:prod:women-clothes": "node dist/scripts/seed-demo-women-clothes.js",
     "seed:demo:prod:cosmetics": "node dist/scripts/seed-demo-cosmetics.js",

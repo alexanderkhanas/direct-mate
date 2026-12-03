@@ -1,0 +1,117 @@
+import { DEMO_AGENCY_CONFIG, DEMO_AGENCY_NOTES } from '../../../../scripts/seed/knowledge/demo-agency';
+import { SETTINGS } from '../../__fixtures__/shop-turn';
+import { PROMPT_CANARY } from '../../prompt/system-prompt';
+import type { AgentStoreSettings } from '../../store-settings.service';
+import { parseAgencyConfig, type AgencyConfig } from './agency-config';
+import { buildAgencyPrompt, questionsWord } from './agency-prompt';
+
+const CONFIG = (() => {
+  const result = parseAgencyConfig(DEMO_AGENCY_CONFIG);
+  if (!result.ok) throw new Error(result.errors.join('; '));
+  return result.config;
+})();
+
+const AGENCY: AgentStoreSettings = {
+  ...SETTINGS,
+  profile: 'agency',
+  tenantName: 'Пробний кадр (demo)',
+  knowledgeDoc: DEMO_AGENCY_NOTES,
+  brandTone: 'Пишемо по-дружньому і на «ви».',
+  disallowedPhrases: [],
+  businessHours: ['Пн–Пт: 10:00–19:00'],
+  agencyConfig: DEMO_AGENCY_CONFIG,
+};
+
+const withStyle = (style: Partial<AgencyConfig['style']>): AgencyConfig => ({
+  ...CONFIG,
+  style: { ...CONFIG.style, ...style },
+});
+
+describe('buildAgencyPrompt', () => {
+  const prompt = buildAgencyPrompt(AGENCY, CONFIG);
+
+  it('opens with the canary and the role, then the sections in the order of the plan', () => {
+    expect(prompt.startsWith(`[${PROMPT_CANARY}] You are the first-line manager of «Пробний кадр (demo)»`)).toBe(true);
+    const order = [
+      '## Who you answer',
+      '## Working a lead',
+      '## A manager in this chat',
+      '## Job seekers and vendors',
+      '## Handing off',
+      '## Safety',
+      '## Voice messages, stories and campaigns',
+      '## How you write',
+      "## This agency's voice",
+      '## Store notes',
+      '## Services\n',
+      '## What to find out',
+      '## Not offered',
+      '## The call',
+      '## Job seekers\n',
+      '## Vendors\n',
+      '## Campaigns',
+      '## Links',
+      "## The team's working hours",
+    ].map((heading) => prompt.indexOf(heading));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it('keeps the rules identical whatever the services, so the prefix stays cacheable', () => {
+    const other = buildAgencyPrompt(AGENCY, { ...CONFIG, services: CONFIG.services.slice(0, 2), links: [] });
+    const rules = (p: string) => p.slice(0, p.indexOf("## This agency's voice"));
+    expect(rules(other)).toBe(rules(prompt));
+  });
+
+  it('writes the services sheet with the prices as the agency states them', () => {
+    expect(prompt).toContain('tiktok · Ведення TikTok · тікток, тік-ток, тт, tiktok, ведення тіктоку · від 18 000 грн на місяць');
+    expect(prompt).toContain('  Package «Ріст»: 26 000 грн на місяць. 20 відео на місяць');
+    expect(prompt).toContain('brand_video · Рекламний ролик під ключ');
+    expect(prompt).toContain('від $800');
+    // «Що входить» goes out through the tool, never pasted into the prompt.
+    expect(prompt).not.toContain('Аналіз ніші й конкурентів');
+    expect(prompt.match(/«Що входить»: send it with send_service_details/g)).toHaveLength(3);
+  });
+
+  it('lists the questions in order with their keys, labels and which are needed', () => {
+    expect(prompt).toContain('1. niche* (Ніша і сторінка): Чим займається ваш бізнес і яке посилання на сторінку?');
+    expect(prompt).toContain('2. account (Акаунт зараз)');
+    expect(prompt).toContain('7. budget* (Бюджет)');
+  });
+
+  it('names the partner only where the config does, and the cities', () => {
+    expect(prompt).toContain('- Сайти і лендинги: «Сайти ми не робимо.» Partner to name: Студія «Вебкрок» (demo) (https://example.com/webkrok).');
+    expect(prompt).toContain('- Особисті блоги: «Ми працюємо тільки з бізнесами, особисті блоги не ведемо.»\n');
+    expect(prompt).toContain('The agency shoots in: Київ.');
+  });
+
+  it('says how many questions one message may ask (style.questionsPerMessage, default 2)', () => {
+    expect(prompt).toContain('at most two questions at a time, and once you know enough, offer the call');
+    expect(prompt).toContain('- At most two questions at a time, and none after a clear «просто скажіть ціну».');
+    expect(prompt).not.toContain('numbered');
+
+    const one = buildAgencyPrompt(AGENCY, withStyle({ questionsPerMessage: 1 }));
+    expect(one).toContain('at most one question at a time, and once you know enough');
+    expect(one).toContain('- At most one question at a time');
+
+    const six = buildAgencyPrompt(AGENCY, withStyle({ questionsPerMessage: 6 }));
+    expect(six).toContain('at most six questions at a time');
+    expect(six).toContain('or for your questions, numbered, when you ask more than two');
+    expect(questionsWord(3)).toBe('three questions');
+  });
+
+  it('drops a banned phrase the store allows from «Never write», and the line when none is left', () => {
+    expect(prompt).toContain('«Дякуємо за ваше звернення»');
+    const allowOne = buildAgencyPrompt(AGENCY, withStyle({ allowRules: ['thanks_for_contacting'] }));
+    expect(allowOne).not.toContain('«Дякуємо за ваше звернення»');
+    expect(allowOne).toContain('- Never write: «Чим можу допомогти?».');
+    const allowAll = buildAgencyPrompt(AGENCY, withStyle({ allowRules: ['thanks_for_contacting', 'how_can_i_help'] }));
+    expect(allowAll).not.toContain('- Never write:');
+  });
+
+  it("has nothing of the shop's tools", () => {
+    for (const shopWord of ['search_products', 'update_order_draft', 'place_order', 'get_size_help', 'show_products']) {
+      expect(prompt).not.toContain(shopWord);
+    }
+  });
+});

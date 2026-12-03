@@ -1,0 +1,78 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { hasToolCall } from 'ai';
+import { LeadBriefService } from '../../../leads/lead-brief.service';
+import type { AgentTurnInput } from '../../agent.types';
+import { allCustomerWords, trailingCustomerWords } from '../../customer-text';
+import { checkStyle } from '../../guards/style.guard';
+import type { AgentStoreSettings } from '../../store-settings.service';
+import type { ToolScope } from '../../tools/tool-deps';
+import type { AgentProfile, SilentBeforeModel, TurnPlan } from '../agent-profile';
+import { parseAgencyConfig } from './agency-config';
+import { agencyCorrectionMessage } from './agency-correction';
+import { buildAgencyPrompt } from './agency-prompt';
+import { buildAgencyTurnContext } from './agency-turn-context';
+import { checkAgencyGrounding } from './agency.guard';
+import { buildAgencyTools, silenceFrom, STAY_SILENT_TOOL } from './agency.tools';
+
+/** How the history marks a message a person from the agency wrote. */
+export const AGENCY_MANAGER_MARKER = "The next message was written by a person from the agency's team, not by you.";
+
+/**
+ * An SMM or video-production agency's first-line manager (docs/agency-agent): answers about services and prices,
+ * qualifies a lead into a brief, hands it to the team, and stays silent when a message isn't for it. Its store's
+ * `flow_config.agency` is parsed strictly on every turn; an invalid one ends the turn silent before any model call.
+ */
+@Injectable()
+export class AgencyProfile implements AgentProfile {
+  readonly id = 'agency';
+  private readonly logger = new Logger(AgencyProfile.name);
+
+  constructor(private readonly briefs: LeadBriefService) {}
+
+  async prepare(input: AgentTurnInput, settings: AgentStoreSettings, scope: ToolScope): Promise<TurnPlan | SilentBeforeModel> {
+    const parsed = parseAgencyConfig(settings.agencyConfig);
+    if (!parsed.ok) {
+      this.logger.warn(
+        `The agency config of tenant ${scope.tenantId} is invalid, so the turn stays silent: ${parsed.errors.slice(0, 3).join('; ')}`,
+      );
+      return { silentBeforeModel: { reason: 'config_invalid', detail: parsed.errors.slice(0, 10).join('; ') } };
+    }
+    const config = parsed.config;
+    const [brief, earlier] = await Promise.all([this.briefs.current(scope), this.briefs.earlierSubmitted(scope)]);
+    const contactWords = allCustomerWords(input.history);
+    const trailingWords = trailingCustomerWords(input.history);
+    const submittedBefore = brief?.status === 'submitted';
+
+    return {
+      instructions: buildAgencyPrompt(settings, config),
+      tools: buildAgencyTools({ briefs: this.briefs }, { scope, config, contactWords }),
+      turnContext: buildAgencyTurnContext({
+        now: input.now ?? new Date(),
+        timezone: settings.timezone,
+        brief,
+        earlier,
+        config,
+        notes: input.notes ?? [],
+        trailingWords,
+      }),
+      check: (text, steps) => ({
+        grounding: checkAgencyGrounding(text, steps, {
+          config,
+          knowledgeDoc: settings.knowledgeDoc,
+          contactWords,
+          trailingWords,
+          submittedBefore,
+        }),
+        style: checkStyle(text, {
+          disallowedPhrases: settings.disallowedPhrases,
+          maxChars: config.style.maxReplyChars,
+          allowRules: config.style.allowRules,
+        }),
+      }),
+      correction: agencyCorrectionMessage,
+      silence: silenceFrom,
+      stopWhen: [hasToolCall(STAY_SILENT_TOOL)],
+      managerMarker: AGENCY_MANAGER_MARKER,
+    };
+  }
+}

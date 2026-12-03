@@ -219,12 +219,12 @@ describe('AgentService.runTurn', () => {
     const loads: string[] = [];
     const model = new MockLanguageModelV4({ doGenerate: [text('Вітаю!')] });
     const result = await run(
-      buildAgent(model, { settings: { ...SETTINGS, profile: 'agency' }, onLoad: (what) => loads.push(what) }),
+      buildAgent(model, { settings: { ...SETTINGS, profile: 'florist' }, onLoad: (what) => loads.push(what) }),
     );
 
     expect(result.handoff).toEqual({ reason: 'agent_error', summaryForManager: null });
     expect(result.reply).toBeNull();
-    expect(result.error).toContain('"agency"');
+    expect(result.error).toContain('"florist"');
     expect(model.doGenerateCalls).toHaveLength(0);
     expect(loads).toEqual([]);
 

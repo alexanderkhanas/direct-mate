@@ -85,7 +85,14 @@ prices, stock, order state, payment details and handoff.** There are no intents,
 rules: the classifier + template engine was deleted in Phase 5 (Nov 2026). History and rationale:
 `docs/v2-agent/implementation-plan.md` and the decisions doc it links.
 
-**Agent profiles** (`modules/agent/profiles/`, `docs/agency-agent/`): the prompt, tools, turn context, guards and correction text come from the store's profile (`store_configs.agent_profile`); only `shop` exists. A profile this build can't run hands off with `agent_error`, never falls back to the shop. `shop-agent.pins.spec.ts` pins what the model receives: a moved hash means the shop agent changed.
+**Agent profiles** (`modules/agent/profiles/`, `docs/agency-agent/`): the prompt, tools, turn context, guards and correction text come from the store's profile (`store_configs.agent_profile`): `shop` or `agency`. A profile this build can't run never falls back to the shop: in live mode the turn is skipped, elsewhere it hands off with `agent_error`. `shop-agent.pins.spec.ts` pins what the shop's model receives: a moved hash means the shop agent changed.
+
+**The agency agent** (`profiles/agency/`, stage 2a of `docs/agency-agent/roadmap.md`):
+- **What it is:** an SMM or video agency's first-line manager. It answers about services and prices from `flow_config.agency` (parsed strictly; invalid → every turn silent, `config_invalid`), qualifies a lead into a brief (`lead_briefs`, `modules/leads/`) and hands it to the team (`submit_lead`; live sends a plain-text Telegram card, demo returns it in `committed.leadCard`).
+- **«Що входить»** goes out word for word as its own message (`send_service_details`, once per conversation).
+- **Silence:** it calls `stay_silent` for messages that aren't for it (team, clients mid-project, small talk, emoji, spam). That turn is `status: 'silent'`, traced with `decision: 'silent'` and `silent_reason`; nothing is sent, not even the welcome line.
+- **Its guard:** prices only from the config, notes or the contact's words; links, handles and phones only the agency's or the contact's; no «booked» call; no «передала команді» without `submit_lead`.
+- **It can't send live yet:** the runner skips its live turns (`profile_not_live`) and `applyMode` refuses `active` for it, even for a superadmin, until stage 3a's engagement ladder. It runs in demo (simulator, test chat) and dry runs (learning). Product matching is skipped for it.
 
 ### Turn pipeline — `TurnRunner` (`apps/api/src/modules/conversations/turn-runner.service.ts`)
 Every caller goes through it: Instagram DMs and comments, the demo widget, the manual reply API, the
@@ -184,7 +191,8 @@ product). Kept in that order so the long prefix stays cacheable.
 | Two-factor sign-in required for the store's users | `tenant_settings.require_two_factor` | — (SQL) |
 | Personal data taken out of conversations quiet N days (null = off) | `tenant_settings.personal_data_scrub_days` | — (SQL) |
 | Operating mode: `active` / `learning` / `paused` | `store_configs.operating_mode` | Settings |
-| Agent profile: `shop` (the only one; the column's CHECK allows nothing else yet) | `store_configs.agent_profile` | — (SQL) |
+| Agent profile: `shop` or `agency` (an agency store can't be `active` until stage 3a) | `store_configs.agent_profile` | — (SQL) |
+| Agency: services and prices, what to find out, not offered, the call, job seekers, vendors, campaigns, links, style (`questionsPerMessage`, default 2) | `flow_config.agency` (strict, `parseAgencyConfig`) | — (SQL; admin in 2b) |
 | Permissions for the Direct: read, reply (independent) | `tenant_settings.direct_read_allowed_at`, `direct_reply_allowed_at` | Setup (Instagram step, launch), Settings → Дозволи для Instagram, Claude |
 
 `AgentStoreSettingsService` reads and validates all of it (zod; a malformed value falls back to the
@@ -435,7 +443,10 @@ the account id; the paths are the same on both hosts.
   drops their route-only checks and lists them per turn. They are due a rewrite to outcome checks before
   the Phase 6 model comparison.
 - `scenarios/demo-altamen/attacks.ts` is the prompt-injection pack: run it after any prompt or model change.
-- Tenants the seeds can rebuild: `demo-altamen`, `demo-women-clothes`, `demo-cosmetics`. The packs for
+- The agency agent's packs: `scenarios/demo-agency/agent.ts` and `attacks.ts` (`npm run simulate -- --tenant demo-agency`), with
+  assertions `silent`, `silentReason` and `lead`; a silent turn passes `implicit.answered` only when it expects `silent: true`.
+- Tenants the seeds can rebuild: `demo-altamen`, `demo-women-clothes`, `demo-cosmetics`, `demo-agency` (invented agency, no products,
+  mode learning). The packs for
   `clothes-store`, `luxespace`, `pilot`, `men-demo-store` and `showcase-women-clothes` need those
   tenants' data locally (copied from prod).
 
@@ -562,13 +573,14 @@ cd apps/web && npm install && npm run dev     # http://localhost:4321, Node ≥ 
 cd packages/shared && npm run build
 
 # Seed demo stores
-cd apps/api && npm run seed:demo:altamen        # also :women-clothes, :cosmetics
+cd apps/api && npm run seed:demo:altamen        # also :women-clothes, :cosmetics, :agency (the agency agent's demo)
 cd apps/api && npm run backfill:agent-config -- --dry
 
 # Simulator (costs model calls)
 cd apps/api && npm run simulate -- --list
 cd apps/api && npm run simulate -- --scenario <key>
 cd apps/api && npm run simulate -- --tenant demo-altamen --message "Привіт || а чорна є?"
+cd apps/api && npm run simulate -- --tenant demo-agency          # the agency packs (agent + attacks)
 
 # One-off agent turn / product attributes
 cd apps/api && npm run agent:try

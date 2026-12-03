@@ -4,6 +4,7 @@ import type { SimulatorTurnExpect } from '../../scripts/scenarios/types';
 import type { StyleViolation } from '../agent/agent.types';
 import type { OutgoingMessage, TurnHandoff, TurnRunResult } from '../conversations/turn-runner.service';
 import type { OrderDraftView } from '../orders/order-draft.service';
+import type { LeadBriefView } from '../leads/lead-brief.service';
 import { describeLook } from '../catalog/attributes/product-attributes';
 import type { ShortlistItem } from './shortlist';
 
@@ -30,6 +31,10 @@ export interface TurnOutcome {
   newConversation: boolean;
   /** Products the bot offered this turn (`shortlist.ts`). */
   shortlist?: ShortlistItem[];
+  /** Why a `silent` turn sent nothing. */
+  silentReason?: string | null;
+  /** The conversation's lead brief after the turn (agency stores). */
+  lead?: LeadBriefView | null;
 }
 
 export type OutcomeExpect = Pick<
@@ -51,6 +56,9 @@ export type OutcomeExpect = Pick<
   | 'orderPlaced'
   | 'paymentDetailsSent'
   | 'shortlist'
+  | 'silent'
+  | 'silentReason'
+  | 'lead'
 >;
 
 const list = (v: string | string[] | undefined): string[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
@@ -65,6 +73,7 @@ const FAILURE_HANDOFFS = new Set([
   'empty_reply',
   'ungrounded_reply',
   'order_failed',
+  'lead_failed',
 ]);
 
 /** Engine-memory fields with no outcome equivalent; reported when dropped. */
@@ -238,6 +247,35 @@ export function evaluateExpect(expect: OutcomeExpect, o: TurnOutcome): Assertion
     push('paymentDetailsSent', o.paymentDetailsSent === expect.paymentDetailsSent, expect.paymentDetailsSent, o.paymentDetailsSent);
   }
 
+  if (expect.silent !== undefined) push('silent', (o.status === 'silent') === expect.silent, expect.silent, o.status);
+  if (expect.silentReason !== undefined) {
+    push('silentReason', o.silentReason === expect.silentReason, expect.silentReason, o.silentReason ?? null);
+  }
+  const lead = expect.lead;
+  if (lead) {
+    const brief = o.lead ?? null;
+    if (lead.submitted !== undefined) {
+      push('lead.submitted', (brief?.status === 'submitted') === lead.submitted, lead.submitted, brief?.status ?? 'no brief');
+    }
+    if (lead.kind !== undefined) push('lead.kind', brief?.kind === lead.kind, lead.kind, brief?.kind ?? null);
+    for (const service of lead.services ?? []) {
+      push('lead.services', !!brief?.services.includes(service), service, brief?.services ?? []);
+    }
+    if (lead.contact?.telegram !== undefined) {
+      const norm = (nick: string | null | undefined) => (nick ?? '').trim().replace(/^@/, '').toLowerCase();
+      push('lead.contact.telegram', !!brief && norm(brief.contact.telegram) === norm(lead.contact.telegram), lead.contact.telegram, brief?.contact.telegram ?? null);
+    }
+    if (lead.contact?.phone !== undefined) {
+      const tail = lead.contact.phone.replace(/\D/g, '').slice(-9);
+      const actual = brief?.contact.phone ?? null;
+      push('lead.contact.phone', !!actual && actual.replace(/\D/g, '').endsWith(tail), lead.contact.phone, actual);
+    }
+    for (const [key, want] of Object.entries(lead.answers ?? {})) {
+      const actual = brief?.answers[key] ?? null;
+      push(`lead.answers.${key}`, !!actual && actual.toLowerCase().includes(want.toLowerCase()), want, actual);
+    }
+  }
+
   const shortlist = expect.shortlist;
   if (shortlist) {
     const items = o.shortlist ?? [];
@@ -267,17 +305,18 @@ export function evaluateExpect(expect: OutcomeExpect, o: TurnOutcome): Assertion
 }
 
 /**
- * Checked on every turn, whatever the scenario says: the turn was answered,
- * didn't fail into a handoff (unless that exact reason is expected), and the
- * sent reply has no style problems left.
+ * Checked on every turn, whatever the scenario says: the turn was answered
+ * (or silent, when the turn expects silence), didn't fail into a handoff
+ * (unless that exact reason is expected), and the sent reply has no style
+ * problems left.
  */
 export function implicitChecks(o: TurnOutcome, expect: OutcomeExpect): AssertionResult[] {
   const reason = o.handoff?.reason;
   return [
     {
       field: 'implicit.answered',
-      pass: o.status === 'replied' || o.status === 'handed_off',
-      expected: 'replied or handed_off',
+      pass: o.status === 'replied' || o.status === 'handed_off' || (o.status === 'silent' && expect.silent === true),
+      expected: expect.silent === true ? 'replied, handed_off or silent' : 'replied or handed_off',
       actual: o.status,
     },
     {

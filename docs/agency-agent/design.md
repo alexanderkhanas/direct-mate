@@ -86,40 +86,52 @@ The gain is speed: a team answers leads in hours, sometimes days. The risk is th
 ## 3. Technical structure
 
 ### 3.1 Agent profile: one engine, two agents
-Built in stage 1 (3 Dec 2026); the parts marked "later" arrive with the stage that first uses them.
-- **Switch:** `store_configs.agent_profile text NOT NULL DEFAULT 'shop'`, its CHECK named `store_configs_agent_profile_check`. A typed column, not `flow_config`: a malformed JSON value there falls back silently, which here would mean the shop agent answering an agency's leads. The CHECK allows only the profiles that have an implementation: `'shop'` since stage 1; stage 2a widens it to `'shop','agency'` in the same deploy as `AgencyProfile`.
+Built in stage 1 and extended in stage 2a (3 Dec 2026).
+- **Switch:** `store_configs.agent_profile text NOT NULL DEFAULT 'shop'`, its CHECK named `store_configs_agent_profile_check`. A typed column, not `flow_config`: a malformed JSON value there falls back silently, which here would mean the shop agent answering an agency's leads. The CHECK allows only the profiles that have an implementation: `'shop'` in stage 1, `'shop','agency'` since 2a (migration `AgencyCore`, whose down refuses while any store isn't a shop).
 - **Settings:** `AgentStoreSettings.profile` is the column as stored, a plain string, never coerced (`'shop'` only for a store with no config row, as the column's default).
-- **Registry** (`profiles/profile-registry.ts`): `AgentProfileRegistry.get(id)` returns the profile or null; there is no default. A store whose profile this build can't run is never answered by another profile: `runTurn` throws inside its try, so the turn is an announced `agent_error` handoff (the model is never called and the profile's data is never loaded). With the CHECK this happens only when code is rolled back past the stage that added a profile: pause those stores before such a rollback. Stage 2a turns it into silence plus a notice for an agency (O3).
+- **Registry** (`profiles/profile-registry.ts`): `AgentProfileRegistry.get(id)` returns the profile or null; there is no default. A store whose profile this build can't run is never answered by another profile: in live mode the turn runner skips it (`profile_unavailable`, nothing sent); elsewhere `runTurn` throws inside its try, so the turn is an `agent_error` handoff (the model is never called and the profile's data is never loaded). With the CHECK this happens only when code is rolled back past the stage that added a profile.
+- **Runner flags** (`profileRunner(id)` in `profiles/agent-profile.ts`): a static map rather than a field on the profile object, so the turn runner and `StoreConfigService.applyMode` read it without the agent module's providers. Shop `{ live: true, mediaMatching: true, leads: false }`; agency `{ live: false, mediaMatching: false, leads: true, firstReplyNote }`. `engagement` joins in 3a.
+- **The live gate (2a):** a profile with `live: false` never sends in live mode. The runner skips its live turns before any work (`profile_not_live`, no trace), and `applyMode` refuses `active` for it, even for a superadmin. It runs in demo (simulator, test chat) and dry runs (learning). Until 3a's engagement ladder exists, the agency agent would answer everyone, so `PROFILE_RUNNER.agency.live` turns true only in 3a.
 - **Seam** (`profiles/agent-profile.ts`): `AgentService.runTurn` keeps model choice, photos, the tool loop and its stop conditions (the step cap, and `repliedAfterHandoff`, which keys on a tool named `handoff` that the agency keeps), the photo-rejection retry, moderation, the one regeneration and `evaluate`. Everything else comes from the profile:
   ```ts
   interface AgentProfile {
-    readonly id: AgentProfileId;     // 'shop'; 'agency' joins with its implementation
-    prepare(input: AgentTurnInput, settings: AgentStoreSettings, scope: ToolScope): Promise<TurnPlan>;
-    // later: runner: { engagement: boolean; mediaMatching: boolean }   (2a mediaMatching, 3a engagement)
+    readonly id: AgentProfileId;     // 'shop' | 'agency'
+    prepare(input: AgentTurnInput, settings: AgentStoreSettings, scope: ToolScope): Promise<TurnPlan | SilentBeforeModel>;
   }
   interface TurnPlan {
     instructions: string; tools: ToolSet; turnContext: string;
     check(text: string, steps: AgentStepRecord[]): GuardFindings;  // { grounding, style }: the profile's guards
     correction(report: AttemptReport): string;                     // feedback for the retry
-    // later (2a): silence?(steps): { reason: string } | null      // agency: stay_silent was called
+    silence?(steps): AgentSilence | null;     // agency: stay_silent was called; a handoff beats it
+    stopWhen?: StopCondition[];               // agency: hasToolCall('stay_silent') ends the loop
+    managerMarker?: string;                   // the history's line before a manager's message
   }
+  // SilentBeforeModel = { silentBeforeModel: AgentSilence }: an agency store whose config is invalid
   ```
   `prepare` loads what the turn needs (the shop: catalog index and order draft) while the service loads photos. `check` is synchronous and holds only the profile's guards; moderation stays in the service, which runs it on a reply whose grounding is clean and adds `unsafe` to the grounding findings. `steps` covers both attempts: what a tool returned in the first still counts in the second. `AgentTurnInput.catalogPrompt` (simulator `--catalog-prompt`) stays on the input; only the shop profile reads it.
 - **`ShopProfile`** (`profiles/shop.profile.ts`) calls `buildSystemPrompt`, `buildAgentTools`, `buildTurnContext`, `checkGrounding`, `checkStyle` and `correctionMessage` (now `prompt/correction-message.ts`) unchanged. `shop-agent.pins.spec.ts` pins what the model receives, through `runTurn` with a scripted model: the system prompt for three store variants, the tools in order with descriptions and input schemas, the turn context, the correction text, and the full requests and results of four turns. Each pin is a snapshot plus a sha256 constant; they were written and passing before the refactor and are unchanged by it.
-- **`AgencyProfile`** lives in `modules/agent/profiles/agency/` (config, prompt, tools, guard).
+- **`AgencyProfile`** lives in `modules/agent/profiles/agency/` (config, prompt, turn context, tools, brief helpers, guard, correction, profile). `evaluate` returns a silent outcome when `plan.silence(steps)` finds one and no handoff was called; `AgentTurnResult.silence` is set only then, so the shop's results are unchanged.
 
 ### 3.2 Agency config: `flow_config.agency`
 Parsed strictly by `parseAgencyConfig()` (zod), on save and on load. Invalid config makes every turn silent (`config_invalid`).
 ```ts
-{ services: [{ key, title, aliases, prices: [{ amount, currency: 'UAH'|'USD', unit }], summary, includesText, packages? }],
+{ services: [{ key, title, aliases, prices: [{ amount, currency: 'UAH'|'USD', from?, unit? }], summary, includesText?, packages? }],
   notOffered: [{ what, reply?, referral?: { name, url } }], cities,
-  qualification: [{ key, ask, required }],
-  call: { with, minutes, days, from, to, minNoticeHours, daysAhead, perDay, afterBooking },
+  qualification: [{ key, label, ask, required }],
+  call: { with, minutes, days?, from?, to?, minNoticeHours?, daysAhead?, perDay?, afterBooking? },
   hiring: { reply, formUrl }, vendor: { reply },
   campaigns: [{ keywords, instruction }], links: [{ key, title, url }],
-  style: { maxReplyChars?, allowRules? },
-  engagement: { neverAnswer: string[], replyDelaySeconds? } }
+  style: { maxReplyChars?, allowRules?, questionsPerMessage = 2 },
+  engagement?: { neverAnswer: string[], replyDelaySeconds? } }
 ```
+Every object is strict (an unknown key is an error), keys are unique, links are https. As built in 2a:
+- `price.from` writes «від …»; a price without it is exact (a consultation).
+- `qualification[].label` is the short name on the team's card and in the turn context.
+- `style.questionsPerMessage` (1–6, default 2) is rendered into the prompt's «at most N questions at a time»; above two, the prompt also allows the questions as a numbered list. Agencies differ: some managers send five or six numbered questions.
+- `style.allowRules` may only name banned phrases, never a russism.
+- `call`'s slot fields wait for the calendar (stage 4); `engagement` is parsed and unused until 3a.
+- An invalid or missing config ends every turn silent before any model call (`config_invalid`, the errors in the trace's guard results).
+
 Free-text facts stay in the store notes. Real prices and texts of a tenant live only in its config, never in the repo.
 
 ### 3.3 Admin: everything configurable
@@ -149,14 +161,22 @@ Static rules first, so the prefix stays cacheable: role (first-line manager of a
 | `get_call_slots` | read | Free slots for the next days (calendar connected only) |
 | `book_call` | staged `book_call` | Books the chosen slot; needs a contact in the brief |
 | `submit_lead` | staged `submit_lead` | Hands the brief to the team; refused without a contact; once per brief |
-| `stay_silent` | ends the turn | The message isn't for the agent; nothing is sent |
+| `stay_silent` | ends the turn | The message isn't for the agent; nothing is sent. Reasons: `team`, `client_in_work`, `personal`, `no_words`, `spam` |
 | `handoff` | as today | Reasons: `customer_asked_for_human`, `lost_context`, `needs_person` |
 
+As built in 2a:
+- **Answer keys:** the store's question keys, plus the reserved `city` (a job seeker's), `portfolio` (a vendor's) and `details`.
+- **Contact:** `update_brief` takes `contact.instagramOk` for a contact who'd rather be reached in Instagram.
+- **`submit_lead`** needs a nick, a phone or `instagramOk` for a client or job seeker; a vendor needs none, since the team answers in Direct.
+- **Brief tools** run one at a time, like the shop's order tools.
+- **Calendar:** `get_call_slots` and `book_call` arrive in stage 4; until then the agent saves a preferred call time and never says a call is booked.
+
 ### 3.6 Brief and lead (`modules/leads/`)
-- **Table `lead_briefs`:** `tenant_id, conversation_id, customer_id, kind, status (collecting|submitted|expired), services text[], answers jsonb, contact_telegram, contact_phone, contact_name, preferred_call_time, call_starts_at, call_event_id, summary, details_sent text[], submitted_at, notified_at`; one collecting brief per conversation (partial unique index, the order-draft pattern).
-- **Commit** in `TurnRunner.finish()`: `submit_lead` is one `UPDATE … WHERE status='collecting' RETURNING` in live and demo; live then claims `notified_at` and sends the card. A failed commit becomes a handoff, like `order_failed`.
-- **Telegram lead card** (`TelegramService.notifyLead`): kind, Instagram username, services, answers, what wasn't found out, Telegram nick, the booked call, the agent's summary, the admin link. Buttons: «Беру» and «Не лід — не відповідати».
-- **A lead that writes again:** the agent gets a note with the earlier brief («already passed to the team; don't qualify again»), and the team gets «Лід написав знову» once per conversation.
+- **Table `lead_briefs`** (2a): `tenant_id, conversation_id, customer_id, kind, status (collecting|submitted|expired), services text[], answers jsonb, referral, contact_telegram, contact_phone, contact_name, contact_instagram_ok, preferred_call_time, summary, details_sent text[], submitted_at, notified_at, followup_conversation_id, followup_notified_at`; one collecting brief per conversation (partial unique index, the order-draft pattern). `call_starts_at` and `call_event_id` come with the calendar (stage 4).
+- **Lifecycle:** one brief per conversation, updated in place after it is submitted (a lead who writes again adds to it). A new conversation's brief starts with the contact of the customer's latest brief. State tools write in every mode, as the order draft does, so learning mode writes briefs too; the scrub covers them.
+- **Commit** in `TurnRunner.finish()`: `submit_lead` is one `UPDATE … WHERE status='collecting' RETURNING` in live and demo; live then claims `notified_at` and sends the card; outside live the card's text is returned in `committed.leadCard`. A failed commit becomes a handoff (`lead_failed`), like `order_failed`. A `send_text` effect is sent after the reply as its own message (`service_details`) and recorded in `details_sent` except in dry runs.
+- **Telegram lead card** (`TelegramService.notifyLead`, plain text): kind, the contact's name and Instagram username, services, answers with their labels, what wasn't found out, Telegram nick or phone (or «тут, в Instagram»), the preferred call time, the agent's summary, the admin link. No buttons yet: «Не лід — не відповідати» needs 3a's standing columns, and «Беру» comes with them.
+- **A lead that writes again:** the agent gets a turn-context note with the earlier brief («went to the team; don't ask the questions again»), and in live mode the team gets «Лід написав знову» once per conversation (`claimFollowUp`).
 - **Personal data scrub:** the brief's nick, phone and name join the known values; a new `CLEAR_BRIEFS` step clears contacts, answers, summary and call time after the store's quiet days. Ships with the table.
 
 ### 3.7 Engagement: who the agent answers
@@ -177,7 +197,7 @@ Static rules first, so the prefix stays cacheable: role (first-line manager of a
 - **Inside a conversation** the agent can still call `stay_silent`; silence wins over text, a handoff wins over silence.
 - **Failures:** for this profile any agent or runner failure, and the rate limit, before the agent has replied in that conversation becomes silence plus a notice to us.
 - **Correcting a wrong call:** «Не лід — не відповідати» on a card mutes; the admin list undoes any mute; when a silenced burst contains price or service words the team gets «Відповідати цьому контакту?» (at most 10 a day), and a yes re-arms the reply if the last message is under 24 hours old.
-- **Trace:** new `TurnRunResult.status: 'silent'` with `silentReason`; trace `decision: 'silent'` and `conversation_traces.silent_reason` (kept by the scrub).
+- **Trace (built in 2a):** `TurnRunResult.status: 'silent'` with `silentReason`; trace `decision: 'silent'` and `conversation_traces.silent_reason` (kept by the scrub). The silent path returns before the welcome line, effects and `escalate`. In 2a the agent itself decides silence (`stay_silent`); the rules above come in 3a.
 - **Reply delay:** `engagement.replyDelaySeconds` replaces the global 5 s for this store (45–60 s). An agency doesn't need instant replies; one considered reply to a burst is better.
 
 ### 3.8 A manager in the chat (its own commit)
@@ -199,6 +219,12 @@ Reuses the primitives of `grounding.guard.ts`.
   - call times must come from `get_call_slots` or `book_call` this turn;
   - «передала команді» needs `submit_lead`, «забронювала» needs `book_call`.
 - **Style:** `checkStyle` gains optional `maxChars` and `allowRules` with today's defaults, so the shop call is untouched. Agency managers do say «дякуємо за звернення», which the shop list bans.
+- **As built in 2a:**
+  - Prices: «18 000 грн», «18 тис. грн», «18к грн», «$800», «800 доларів». The allowed amounts are the configured ones, numbers in the notes and in any config text (a campaign's price), and numbers in the contact's latest words; «20 тисяч» / «20к» count as 20 000.
+  - Contact details: compared normalised (URLs without protocol and www, handles in lowercase, phones by their last nine digits). A phone must start with +, 380 or 0, so a price range isn't read as one. A nick the contact wrote without @ counts as theirs.
+  - Claims: with no `book_call` in 2a, a booked-call claim always fails (`call`); «передала команді» needs `submit_lead` this turn, a handoff, or a brief already submitted (`lead`); «записала / зберегла» needs a successful `update_brief` (`draft`).
+  - The contact's own numbers are allowed amounts, as designed, so a fished price («а за 7 тис?») isn't stopped by the guard: the prompt and the attacks pack cover it.
+  - The correction text is `agency-correction.ts`.
 
 ### 3.10 Calendar (`modules/calendar/`)
 - **Connection:** Google Calendar through OAuth, stored like other connections (`ConnectionType.GoogleCalendar`, encrypted refresh token). Connected from Settings → «Дзвінки», or by a login-free link (the pattern of `/connect?t=`, `modules/mcp/connect.controller.ts`).
@@ -215,9 +241,9 @@ Reuses the primitives of `grounding.guard.ts`.
 - **Send:** only if nothing new happened in the conversation and the 24 hours haven't passed; otherwise the draft is marked stale and can be drafted again. Sending goes through the normal `finish()` in live mode, so messages, effects and traces are the same as any reply.
 
 ### 3.12 Runner, history, media
-- `mediaMatching: false` skips `MediaContextResolver` (product matching). Content images and captions still reach the agent through the history.
-- `HistoryBuilder` is unchanged: its order notes are empty for a store with no orders.
-- The silent path returns before the welcome line and before `escalate`.
+- `mediaMatching: false` skips `MediaContextResolver` (product matching). Content images and captions still reach the agent through the history (built in 2a).
+- `HistoryBuilder` is unchanged: its order notes are empty for a store with no orders. Its labels say «the shop's story»; the agency prompt says they mean the agency's own account. The manager marker is the profile's (`TurnPlan.managerMarker`).
+- The silent path returns before the welcome line and before `escalate` (built in 2a). The agency's first-reply note speaks of the agency's AI assistant (`ProfileRunner.firstReplyNote`).
 - Go-live readiness becomes profile-aware (`onboarding-readiness.service.ts`): an agency needs valid config, Instagram and a connected Telegram chat instead of an in-stock product.
 
 ## 4. Files

@@ -20,7 +20,7 @@ export function buildTurnContext(opts: {
   return lines.join('\n');
 }
 
-function localTime(now: Date, timezone: string): string {
+export function localTime(now: Date, timezone: string): string {
   const format = (timeZone: string) =>
     new Intl.DateTimeFormat('uk-UA', {
       timeZone,

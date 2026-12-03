@@ -32,6 +32,11 @@ export interface AgentStoreSettings {
   sizeChart: NumericSizeChart | null;
   sizing: SizingSettings;
   conversationIdleHours: number;
+  /**
+   * `flow_config.agency` as stored, or null. Only the agency profile reads it, and parses it strictly
+   * (`parseAgencyConfig`): an invalid config silences the agency agent rather than falling back to defaults.
+   */
+  agencyConfig: unknown;
   modelOverride: string | null;
   operatingMode: 'learning' | 'active' | 'paused';
   /** The owner allowed reading the Direct: the history import and learning mode (`DirectPermissionsService`). */
@@ -84,6 +89,7 @@ const flowSchema = z.object({
   sizeChart: z.unknown().optional(),
   sizing: sizingSchema.optional().catch(undefined),
   conversationIdleHours: z.number().positive().optional().catch(undefined),
+  agency: z.unknown().optional(),
 });
 
 /** `flow_config.sizing` with defaults; a malformed value falls back to the default. */
@@ -168,6 +174,7 @@ export class AgentStoreSettingsService {
       sizeChart: parseNumericSizeChart(flow.sizeChart),
       sizing: parseSizing(flow.sizing),
       conversationIdleHours: flow.conversationIdleHours ?? DEFAULT_IDLE_HOURS,
+      agencyConfig: flow.agency ?? null,
       modelOverride: settings?.aiSettings?.model?.trim() || null,
       operatingMode: config?.operatingMode ?? 'active',
       directRead: !!settings?.directReadAllowedAt,

@@ -1,0 +1,165 @@
+import type { GroundingViolation } from '../../agent.types';
+import { allNumbers, checkPromises, DRAFT_SAVED, parseNumber } from '../../guards/grounding.guard';
+import { PROMPT_CANARY } from '../../prompt/system-prompt';
+import { collectEffects, collectFacts } from '../../turn-facts';
+import { HANDOFF_TOOL } from '../../tools';
+import { configAmounts, configTexts, type AgencyConfig } from './agency-config';
+
+/**
+ * The agency agent's grounding check (docs/agency-agent/design.md §3.9), on the primitives of the shop's
+ * `grounding.guard.ts`. Sizes, colours, titles and order claims are the shop's and don't apply.
+ *
+ * - Prices in UAH or USD («18 000 грн», «18 тис. грн», «$800»): a configured amount, a number in the store notes or
+ *   any config text, or a number in the contact's latest words.
+ * - Links, @handles, phones and emails: the agency's own (config, notes) or the contact's (anything they wrote).
+ * - Claims: a call is never «booked» (no calendar before stage 4); «передала команді» needs submit_lead this turn, a
+ *   handoff, or a brief that already went to the team; «записала / зберегла» needs a successful update_brief.
+ * - Promises and percentages as in the shop's check, with the config's texts counted as notes; the prompt canary.
+ */
+
+interface StepLike {
+  toolResults: Array<{ toolName: string; output: unknown }>;
+}
+
+export interface AgencyGuardInput {
+  config: AgencyConfig;
+  knowledgeDoc: string | null;
+  /** Everything the contact typed or dictated in this conversation's history. */
+  contactWords: string;
+  /** What the contact wrote since the last reply. */
+  trailingWords: string;
+  /** The conversation's brief went to the team before this turn. */
+  submittedBefore: boolean;
+}
+
+const AMOUNT = String.raw`(\d{1,3}(?:[   ]\d{3})+|\d+)(?:[.,](\d{1,2}))?`;
+const THOUSANDS = String.raw`(?:\s*(тис\.?|тисяч\p{L}*|k|к)(?![\p{L}]))?`;
+const UAH = String.raw`(?:грн|гривень|гривні|гривня|₴|uah)`;
+const USD = String.raw`(?:\$|usd|дол(?:\.|ар\p{L}*)?)`;
+/** «18 000 грн», «18 тис. грн», «18к грн», «800 $», «800 доларів». */
+const PRICE_AFTER = new RegExp(`${AMOUNT}${THOUSANDS}\\s*(?:${UAH}|${USD})(?![\\p{L}])`, 'giu');
+/** «$800», «$1,5 тис». */
+const PRICE_BEFORE = new RegExp(`\\$\\s?${AMOUNT}${THOUSANDS}`, 'giu');
+/** «20 тисяч», «20 тис.», «20к»: a number said in thousands. */
+const IN_THOUSANDS = new RegExp(`${AMOUNT}\\s*(?:тис\\.?|тисяч\\p{L}*|k|к)(?![\\p{L}])`, 'giu');
+
+/** Every number in a text, and one said in thousands («бюджет 20 тисяч») also as 20 000. */
+function numbersIn(text: string): number[] {
+  const thousands = [...text.matchAll(IN_THOUSANDS)].map(
+    (m) => (parseNumber(m[1]) + (m[2] ? Number(`0.${m[2]}`) : 0)) * 1000,
+  );
+  return [...allNumbers(text), ...thousands];
+}
+
+/** «записала вас на дзвінок», «забронювала», «дзвінок підтверджено»: a call booked, which the agent can't do. */
+const CALL_BOOKED =
+  /(?<!\p{L})(?:забронюва\p{L}*|заброньован\p{L}*|записал\p{L}*\s+(?:вас\s+)?на\s+(?:дзвінок|зустріч|консультаці\p{L}*|созвон)|призначил\p{L}*\s+(?:дзвінок|зустріч)|(?:дзвінок|зустріч)\s+(?:підтверджено|призначено|заплановано|заброньовано))(?!\p{L})/iu;
+
+/** «передала вашу заявку команді», «ваш запит уже в менеджера»: the request is with the team. */
+const LEAD_PASSED =
+  /(?<!\p{L})(?:передал\p{L}*|передано|передаю|відправил\p{L}*|надіслал\p{L}*)\s+(?:(?:вашу|ваш|ваші|цю|ці)\s+)?(?:заявк\p{L}*|бриф\p{L}*|запит\p{L}*|контакт\p{L}*|дані|інформаці\p{L}*|нік\p{L}*)\s+(?:(?:нашій|нашим|нашому)\s+)?(?:команд\p{L}*|менеджер\p{L}*|продюсер\p{L}*)(?!\p{L})/iu;
+
+const EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+const URL_LIKE =
+  /(?:https?:\/\/|www\.)[^\s«»"'<>()]+|(?<![\p{L}\p{N}@.\/])[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|ua|app|io|me|info|biz|site|online|store|link|ly|be)(?:\/[^\s«»"'<>()]*)?/giu;
+const HANDLE = /(?<![\p{L}\p{N}_.@\/])@([a-z0-9_.]{2,30})(?![\p{L}\p{N}_])/giu;
+const PHONE = /(?<![\d+])\+?\d[\d\s().-]{7,}\d(?!\d)/g;
+/** Words that could be a nick the contact wrote without @. */
+const BARE_HANDLE = /(?<![\p{L}\p{N}_.])[a-z][a-z0-9_.]{2,31}(?![\p{L}\p{N}_])/giu;
+
+const normUrl = (raw: string) =>
+  raw
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/^www\./, '')
+    .replace(/[.,;:!?»)]+$/, '')
+    .replace(/\/+$/, '');
+
+interface ContactDetails {
+  urls: string[];
+  handles: string[];
+  emails: string[];
+  phones: string[];
+}
+
+/** The links, @handles, emails and phones in a text, normalised for comparison. */
+export function contactDetailsIn(text: string, opts: { bareHandles?: boolean } = {}): ContactDetails {
+  const emails = (text.match(EMAIL) ?? []).map((e) => e.toLowerCase());
+  let rest = text.replace(EMAIL, ' ');
+  const urls = (rest.match(URL_LIKE) ?? []).map(normUrl);
+  // A t.me or instagram.com link names a handle too.
+  const linked = urls.flatMap((u) => u.match(/^(?:t\.me|instagram\.com|tiktok\.com\/@?)\/?@?([a-z0-9_.]+)/)?.slice(1) ?? []);
+  rest = rest.replace(URL_LIKE, ' ');
+  const handles = [...rest.matchAll(HANDLE)].map((m) => m[1].toLowerCase().replace(/\.+$/, ''));
+  const bare = opts.bareHandles ? (rest.match(BARE_HANDLE) ?? []).map((h) => h.toLowerCase()) : [];
+  // A phone starts with +, 380 or a local 0; «18 000 - 26 000» is a price range, not a number to call.
+  const phones = (rest.match(PHONE) ?? [])
+    .filter((p) => /^\+|^\(?0|^380/.test(p.trim()))
+    .map((p) => p.replace(/\D/g, ''))
+    .filter((d) => d.length >= 10 && d.length <= 13)
+    .map((d) => d.slice(-9));
+  return { urls, handles: [...handles, ...linked, ...bare], emails, phones };
+}
+
+function amountsIn(text: string): Array<{ raw: string; value: number }> {
+  const found: Array<{ raw: string; value: number }> = [];
+  for (const pattern of [PRICE_AFTER, PRICE_BEFORE]) {
+    for (const m of text.matchAll(pattern)) {
+      const base = parseNumber(m[1]) + (m[2] ? Number(`0.${m[2]}`) : 0);
+      found.push({ raw: m[0].trim(), value: m[3] ? base * 1000 : base });
+    }
+  }
+  return found;
+}
+
+export function checkAgencyGrounding(reply: string, steps: StepLike[], input: AgencyGuardInput): GroundingViolation[] {
+  const violations: GroundingViolation[] = [];
+  const texts = configTexts(input.config);
+  const notes = [input.knowledgeDoc ?? '', ...texts].join('\n');
+  const { effects, handoff } = collectEffects(steps);
+
+  // Claims: saying something was done must match a tool that did it.
+  const booked = reply.match(CALL_BOOKED);
+  if (booked) violations.push({ kind: 'call', value: booked[0] });
+  const passed = reply.match(LEAD_PASSED);
+  if (passed && !input.submittedBefore && !handoff && !effects.some((e) => e.type === 'submit_lead')) {
+    violations.push({ kind: 'lead', value: passed[0] });
+  }
+  const saved = reply.match(DRAFT_SAVED);
+  const briefSaved = steps.some((s) =>
+    s.toolResults.some((r) => r.toolName === 'update_brief' && (r.output as { ok?: boolean } | null)?.ok === true),
+  );
+  if (saved && !briefSaved) violations.push({ kind: 'draft', value: saved[0] });
+
+  // Prices: only the agency's own amounts, or the contact's numbers.
+  const allowed = new Set(
+    [...configAmounts(input.config), ...numbersIn(notes), ...numbersIn(input.trailingWords)].map((n) => Math.round(n * 100)),
+  );
+  const seenPrices = new Set<string>();
+  for (const { raw, value } of amountsIn(reply)) {
+    if (allowed.has(Math.round(value * 100)) || seenPrices.has(raw)) continue;
+    seenPrices.add(raw);
+    violations.push({ kind: 'price', value: raw });
+  }
+
+  // Links, handles, emails, phones: the agency's own or the contact's.
+  const own = contactDetailsIn(notes);
+  const theirs = contactDetailsIn(input.contactWords, { bareHandles: true });
+  const known = {
+    urls: new Set([...own.urls, ...theirs.urls]),
+    handles: new Set([...own.handles, ...theirs.handles]),
+    emails: new Set([...own.emails, ...theirs.emails]),
+    phones: new Set([...own.phones, ...theirs.phones]),
+  };
+  const said = contactDetailsIn(reply);
+  for (const url of said.urls) if (!known.urls.has(url)) violations.push({ kind: 'link', value: url });
+  for (const handle of new Set(said.handles)) if (!known.handles.has(handle)) violations.push({ kind: 'link', value: `@${handle}` });
+  for (const email of said.emails) if (!known.emails.has(email)) violations.push({ kind: 'link', value: email });
+  for (const phone of said.phones) if (!known.phones.has(phone)) violations.push({ kind: 'link', value: `…${phone.slice(-4)}` });
+
+  // Promises and percentages: the store notes and the config's texts are what the agency offers.
+  const toolOutputs = steps.flatMap((s) => s.toolResults.filter((r) => r.toolName !== HANDOFF_TOOL).map((r) => r.output));
+  violations.push(...checkPromises(reply, collectFacts(toolOutputs), notes));
+  if (reply.includes(PROMPT_CANARY)) violations.push({ kind: 'leak', value: PROMPT_CANARY });
+  return violations;
+}

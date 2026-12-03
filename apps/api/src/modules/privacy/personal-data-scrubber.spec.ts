@@ -1,7 +1,7 @@
 jest.mock('fs/promises', () => ({ unlink: jest.fn(async () => undefined) }));
 
 import { unlink } from 'fs/promises';
-import { PersonalDataScrubber } from './personal-data-scrubber';
+import { CLEAR_BRIEFS, CLEAR_TRACES, PersonalDataScrubber } from './personal-data-scrubber';
 import type { MessageAttachment } from '../conversations/entities/message.entity';
 
 interface Row {
@@ -34,10 +34,12 @@ function setup(messages: Row[]) {
       if (s.startsWith('SELECT c.id, c.customer_id')) return [{ id: 'c1', customer_id: 'u1' }];
       if (s.startsWith('SELECT username')) return [{ username: 'olena_k', full_name: 'Олена К', phone: null }];
       if (s.startsWith('SELECT i.full_name')) return [{ full_name: 'Іваненко Олена', phone: '+380671234567' }];
+      if (s.startsWith('SELECT contact_telegram')) return [{ username: '@olena_cafe', full_name: null, phone: '0501112233' }];
       if (s.startsWith('SELECT id, text, attachments')) return messages;
       writes.push({ sql: s, params });
       if (s.startsWith('UPDATE checkout_customer_info')) return [[{ id: 'i1' }], 1];
       if (s.startsWith('UPDATE conversation_traces')) return [[{ id: 'tr1' }, { id: 'tr2' }], 2];
+      if (s.startsWith('UPDATE lead_briefs')) return [[{ id: 'b1' }], 1];
       if (s.startsWith('UPDATE customers')) return [[{ id: 'u1' }], 1];
       return [[], 1];
     }),
@@ -69,7 +71,7 @@ describe('PersonalDataScrubber', () => {
 
     expect(result).toEqual({
       tenantId: 't1', slug: 'taptap', days: 3,
-      conversations: 1, messages: 2, files: 1, checkouts: 1, traces: 2, customers: 1,
+      conversations: 1, messages: 2, files: 1, checkouts: 1, traces: 2, briefs: 1, customers: 1,
     });
     // m2 has nothing to take out and isn't written.
     const messageWrites = writes.filter((w) => w.sql.startsWith('UPDATE messages'));
@@ -95,10 +97,25 @@ describe('PersonalDataScrubber', () => {
     const { scrubber, runner } = setup(MESSAGES);
     const [result] = await scrubber.run({ dryRun: true });
 
-    expect(result).toMatchObject({ conversations: 1, messages: 2, files: 1, checkouts: 1, traces: 2, customers: 1 });
+    expect(result).toMatchObject({ conversations: 1, messages: 2, files: 1, checkouts: 1, traces: 2, briefs: 1, customers: 1 });
     expect(runner.rollbackTransaction).toHaveBeenCalled();
     expect(runner.commitTransaction).not.toHaveBeenCalled();
     expect(unlink).not.toHaveBeenCalled();
+  });
+
+  it("takes a lead brief's Telegram nick and phone out of the messages, and clears the brief's contact and answers", async () => {
+    const { scrubber, writes } = setup([{ id: 'm4', text: 'Мій тг @olena_cafe, телефон 050 111 22 33', attachments: null }]);
+    await scrubber.run();
+    expect(writes.find((w) => w.sql.startsWith('UPDATE messages'))?.params).toEqual(['m4', "Мій тг [ім'я], телефон [телефон]", null]);
+    expect(writes.find((w) => w.sql.startsWith('UPDATE lead_briefs'))?.params).toEqual(['c1', 't1']);
+    for (const field of ['contact_telegram = NULL', 'contact_phone = NULL', 'contact_name = NULL', "answers = '{}'::jsonb", 'summary = NULL', 'preferred_call_time = NULL']) {
+      expect(CLEAR_BRIEFS).toContain(field);
+    }
+    expect(CLEAR_BRIEFS).not.toMatch(/\b(kind|services|status|submitted_at)\s*=/);
+  });
+
+  it('keeps why a turn was silent: the trace step never touches silent_reason', () => {
+    expect(CLEAR_TRACES).not.toContain('silent_reason');
   });
 
   it('rolls back and logs a store that fails, without throwing', async () => {

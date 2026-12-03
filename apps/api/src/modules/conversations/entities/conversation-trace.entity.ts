@@ -93,10 +93,14 @@ export class ConversationTrace {
   durationMs!: number | null;
 
   @Column({ type: 'text' })
-  decision!: 'reply' | 'handoff' | 'create_draft_order' | 'error';
+  decision!: 'reply' | 'handoff' | 'create_draft_order' | 'error' | 'silent';
 
   @Column({ type: 'text', nullable: true })
   handoffReason!: string | null;
+
+  /** Why a `silent` turn sent nothing (the agency agent's stay_silent reason, or `config_invalid`). Kept by the scrub. */
+  @Column({ type: 'text', nullable: true })
+  silentReason!: string | null;
 
   @Column({ type: 'jsonb', default: () => "'[]'::jsonb" })
   traceSteps!: string[];

@@ -18,6 +18,8 @@ export interface ScrubCounts {
   /** Checkout details cleared. */
   checkouts: number;
   traces: number;
+  /** Lead briefs (agency) whose contact, answers, summary and call time were cleared. */
+  briefs: number;
   /** Customer records whose name, username and phone were cleared. */
   customers: number;
 }
@@ -55,12 +57,25 @@ const CLEAR_CHECKOUT = `
   RETURNING i.id`;
 
 /**
+ * The conversation's lead briefs (the agency agent's) lose the contact and what they said: nick, phone, name,
+ * answers, summary, preferred call time. Kind, services, status and dates stay.
+ */
+export const CLEAR_BRIEFS = `
+  UPDATE lead_briefs
+     SET contact_telegram = NULL, contact_phone = NULL, contact_name = NULL, answers = '{}'::jsonb, summary = NULL,
+         preferred_call_time = NULL, updated_at = now()
+   WHERE conversation_id = $1 AND tenant_id = $2
+     AND (contact_telegram IS NOT NULL OR contact_phone IS NOT NULL OR contact_name IS NOT NULL OR answers <> '{}'::jsonb
+          OR summary IS NOT NULL OR preferred_call_time IS NOT NULL)
+  RETURNING id`;
+
+/**
  * The conversation's traces lose everything the customer or the agent wrote:
  * the history given to the agent, tool inputs and results, replies, guard
  * findings. What stays is technical: model, usage, timing, decision, handoff
- * reason, error, and each step's tool names (the analytics funnel counts them).
+ * and silent reasons, error, and each step's tool names (the analytics funnel counts them).
  */
-const CLEAR_TRACES = `
+export const CLEAR_TRACES = `
   UPDATE conversation_traces t
      SET inbound_message_text = NULL, inbound_media_ref = NULL, recent_messages = NULL, outbound_reply = NULL,
          guard_results = NULL, trace_steps = '[]'::jsonb,
@@ -132,7 +147,7 @@ export class PersonalDataScrubber {
   }
 
   private async scrubStore(store: Store, dryRun: boolean, limit: number): Promise<StoreScrubResult> {
-    const counts: ScrubCounts = { conversations: 0, messages: 0, files: 0, checkouts: 0, traces: 0, customers: 0 };
+    const counts: ScrubCounts = { conversations: 0, messages: 0, files: 0, checkouts: 0, traces: 0, briefs: 0, customers: 0 };
     const prefix = `/uploads/customer-media/${store.id}/`;
     const files = new Set<string>();
     const runner = this.dataSource.createQueryRunner();
@@ -167,6 +182,7 @@ export class PersonalDataScrubber {
         }
         counts.checkouts += returnedRows(await runner.query(CLEAR_CHECKOUT, [conversation.id, store.id])).length;
         counts.traces += returnedRows(await runner.query(CLEAR_TRACES, [conversation.id, store.id])).length;
+        counts.briefs += returnedRows(await runner.query(CLEAR_BRIEFS, [conversation.id, store.id])).length;
         await runner.query(`UPDATE conversations SET personal_data_scrubbed_at = now() WHERE id = $1`, [conversation.id]);
         counts.conversations += 1;
       }
@@ -195,13 +211,19 @@ export class PersonalDataScrubber {
     return { tenantId: store.id, slug: store.slug, days: store.days, ...counts };
   }
 
-  /** The customer's names and phones from their record and every checkout they filled in. */
+  /** The customer's names and phones from their record, every checkout they filled in, and their lead briefs. */
   private async knownAbout(runner: QueryRunner, tenantId: string, customerId: string): Promise<KnownPersonalData> {
     const rows: Array<{ username?: string | null; full_name: string | null; phone: string | null }> = [
       ...(await runner.query(`SELECT username, full_name, phone FROM customers WHERE id = $1 AND tenant_id = $2`, [customerId, tenantId])),
       ...(await runner.query(
         `SELECT i.full_name, i.phone FROM checkout_customer_info i JOIN checkout_sessions s ON s.id = i.checkout_session_id
           WHERE s.customer_id = $1 AND s.tenant_id = $2`,
+        [customerId, tenantId],
+      )),
+      // A Telegram nick is matched like a username (with or without @).
+      ...(await runner.query(
+        `SELECT contact_telegram AS username, contact_name AS full_name, contact_phone AS phone
+           FROM lead_briefs WHERE customer_id = $1 AND tenant_id = $2`,
         [customerId, tenantId],
       )),
     ];

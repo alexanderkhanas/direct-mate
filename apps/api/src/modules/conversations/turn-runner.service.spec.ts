@@ -1,16 +1,35 @@
 import { ConversationStatus } from '@direct-mate/shared';
 import { DEFAULT_HANDOFF_ANNOUNCE, TurnMode, TurnRunner } from './turn-runner.service';
 import type { AgentTurnResult } from '../agent/agent.types';
+import * as profiles from '../agent/profiles/agent-profile';
+import type { LeadBriefView } from '../leads/lead-brief.service';
 
 // The runner with every dependency faked: what's under test is the pipeline
 // around the agent — lease, gates, commit-by-mode, message composition.
 
 const SETTINGS = {
+  profile: 'shop',
   welcomeLine: 'Вітаю, з вами AI-асистент',
   handoffAnnounce: 'Передаю менеджеру.',
   operatingMode: 'active',
   directRead: true,
   directReply: true,
+  agencyConfig: null as unknown,
+};
+
+const BRIEF: LeadBriefView = {
+  id: 'b1',
+  conversationId: 'c1',
+  kind: 'client',
+  status: 'submitted',
+  services: ['tiktok'],
+  answers: { niche: 'кавʼярня' },
+  referral: false,
+  contact: { telegram: '@olena_cafe', phone: null, name: null, instagramOk: false },
+  preferredCallTime: null,
+  summary: null,
+  detailsSent: [],
+  submittedAt: new Date('2026-12-01T10:00:00Z'),
 };
 
 function agentResult(over: Partial<AgentTurnResult> = {}): AgentTurnResult {
@@ -42,6 +61,8 @@ function setup(opts: {
   history?: unknown[];
   focusMediaId?: string | null;
   focus?: unknown;
+  /** `submit`: what committing a brief returns (or throws); `followUp`: a brief whose follow-up ping is claimed. */
+  leads?: { submit?: boolean | Error; followUp?: LeadBriefView | null };
 } = {}) {
   const queries: string[] = [];
   const dataSource = {
@@ -76,6 +97,19 @@ function setup(opts: {
   const telegram = {
     notifyHandoff: jest.fn(async (_params: Record<string, unknown>) => undefined),
     notifyNewOrder: jest.fn(async () => undefined),
+    notifyLead: jest.fn(async (_params: Record<string, unknown>) => undefined),
+    leadCardMessage: jest.fn((_params: Record<string, unknown>) => 'CARD'),
+    notifyLeadWroteAgain: jest.fn(async (_params: Record<string, unknown>) => undefined),
+  };
+  const leads = {
+    submit: jest.fn(async () => {
+      if (opts.leads?.submit instanceof Error) throw opts.leads.submit;
+      return opts.leads?.submit ?? true;
+    }),
+    claimNotify: jest.fn(async () => true),
+    byId: jest.fn(async () => BRIEF),
+    recordDetailsSent: jest.fn(async () => undefined),
+    claimFollowUp: jest.fn(async () => opts.leads?.followUp ?? null),
   };
   const traces = { persistAgentTurn: jest.fn(async () => undefined) };
   const subscriptions = {
@@ -119,10 +153,11 @@ function setup(opts: {
     contentLinks as never,
     contentQuestions as never,
     voice as never,
+    leads as never,
   );
   const run = (mode: TurnMode = 'demo', extra: Partial<Parameters<TurnRunner['run']>[0]> = {}) =>
     runner.run({ tenantId: 't1', conversationId: 'c1', mode, source: 'simulator_cli', ...extra });
-  return { run, queries, saved, conversations, agent, drafts, telegram, traces, subscriptions, contentMedia, voice, media, order, contentLinks, contentQuestions };
+  return { run, queries, saved, conversations, agent, drafts, telegram, traces, subscriptions, contentMedia, voice, media, order, contentLinks, contentQuestions, leads };
 }
 
 describe('TurnRunner: evidence for content links', () => {
@@ -381,5 +416,150 @@ describe('TurnRunner', () => {
     const demo = setup({ botReplied: true, messagesLastHour: 61 });
     expect((await demo.run('demo')).handoff).toBeNull();
     expect(demo.agent.runTurn).toHaveBeenCalled();
+  });
+});
+
+describe('TurnRunner: the agency profile', () => {
+  const AGENCY = { profile: 'agency' };
+  afterEach(() => jest.restoreAllMocks());
+
+  it('never sends live for a profile that cannot answer real contacts yet, nor for one this build does not know', async () => {
+    const agency = setup({ settings: AGENCY });
+    const result = await agency.run('live');
+    expect(result).toMatchObject({ status: 'skipped', skipReason: 'profile_not_live', messages: [] });
+    expect(agency.agent.runTurn).not.toHaveBeenCalled();
+    expect(agency.traces.persistAgentTurn).not.toHaveBeenCalled();
+
+    const unknown = setup({ settings: { profile: 'florist' } });
+    expect(await unknown.run('live')).toMatchObject({ status: 'skipped', skipReason: 'profile_unavailable' });
+    expect(unknown.agent.runTurn).not.toHaveBeenCalled();
+  });
+
+  it('runs the agency in demo and dry runs, without product matching and with its own first-reply note', async () => {
+    for (const mode of ['demo', 'dry_run'] as const) {
+      const t = setup({ settings: AGENCY });
+      expect((await t.run(mode)).status).toBe('replied');
+      expect(t.media.resolve).not.toHaveBeenCalled();
+      expect((t.agent.runTurn.mock.calls[0][0].notes ?? []).join(' ')).toContain("the agency's AI assistant");
+    }
+    const shop = setup();
+    await shop.run('demo');
+    expect(shop.media.resolve).toHaveBeenCalled();
+    expect((shop.agent.runTurn.mock.calls[0][0].notes ?? []).join(' ')).toContain("the shop's AI assistant");
+  });
+
+  it('sends nothing on a silent turn: no welcome line, no effects, and a trace with the reason', async () => {
+    const t = setup({
+      settings: AGENCY,
+      agent: agentResult({
+        reply: null,
+        effects: [],
+        attempts: [{ text: '', grounding: [], style: [] }],
+        silence: { reason: 'team' },
+      }),
+    });
+    const result = await t.run('demo');
+    expect(result).toMatchObject({ status: 'silent', silentReason: 'team', messages: [], handoff: null });
+    expect(t.saved).toEqual([]);
+    expect(t.conversations.escalate).not.toHaveBeenCalled();
+    expect(t.traces.persistAgentTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ decision: 'silent', silentReason: 'team', messages: [] }),
+    );
+  });
+
+  it('keeps the trace of a shop turn as it was: no silent reason, the usual decision', async () => {
+    const t = setup({ botReplied: true });
+    await t.run('demo');
+    expect(t.traces.persistAgentTurn).toHaveBeenCalledWith(expect.objectContaining({ decision: 'reply', silentReason: null }));
+  });
+
+  it('submits a lead in demo and returns the team card instead of sending it', async () => {
+    const t = setup({
+      settings: AGENCY,
+      botReplied: true,
+      agent: agentResult({ reply: 'Передала заявку команді.', effects: [{ type: 'submit_lead', briefId: 'b1' }] }),
+    });
+    const result = await t.run('demo');
+    expect(t.leads.submit).toHaveBeenCalledWith('t1', 'b1');
+    expect(result.committed).toEqual({ orderId: null, paymentDetailsSent: false, leadBriefId: 'b1', leadCard: 'CARD' });
+    expect(t.telegram.notifyLead).not.toHaveBeenCalled();
+    expect(t.leads.claimNotify).not.toHaveBeenCalled();
+    expect(result.messages.map((m) => m.kind)).toEqual(['reply']);
+  });
+
+  it('commits nothing in a dry run, and sends no card for a brief that was already submitted', async () => {
+    const effects = [{ type: 'submit_lead' as const, briefId: 'b1' }];
+    const dry = setup({ settings: AGENCY, botReplied: true, agent: agentResult({ effects }) });
+    expect((await dry.run('dry_run')).committed).toEqual({ orderId: null, paymentDetailsSent: false });
+    expect(dry.leads.submit).not.toHaveBeenCalled();
+
+    const again = setup({ settings: AGENCY, botReplied: true, leads: { submit: false }, agent: agentResult({ effects }) });
+    const result = await again.run('demo');
+    expect(result.committed).toEqual({ orderId: null, paymentDetailsSent: false, leadBriefId: 'b1' });
+    expect(again.telegram.leadCardMessage).not.toHaveBeenCalled();
+  });
+
+  it('drops the reply and hands off when the brief cannot be submitted', async () => {
+    const t = setup({
+      settings: AGENCY,
+      botReplied: true,
+      leads: { submit: new Error('db down') },
+      agent: agentResult({ reply: 'Передала заявку команді.', effects: [{ type: 'submit_lead', briefId: 'b1' }] }),
+    });
+    const result = await t.run('demo');
+    expect(result.handoff?.reason).toBe('lead_failed');
+    expect(result.messages.map((m) => m.kind)).toEqual(['handoff_announce']);
+  });
+
+  it('sends a «що входить» text word for word after the reply, and records it outside dry runs', async () => {
+    const effects = [{ type: 'send_text' as const, purpose: 'service_details' as const, key: 'tiktok', text: 'У ведення входить…' }];
+    const demo = setup({ settings: AGENCY, botReplied: true, agent: agentResult({ reply: 'Ось що входить:', effects }) });
+    const result = await demo.run('demo');
+    expect(result.messages).toEqual([
+      expect.objectContaining({ kind: 'reply', text: 'Ось що входить:' }),
+      expect.objectContaining({ kind: 'service_details', text: 'У ведення входить…' }),
+    ]);
+    expect(demo.leads.recordDetailsSent).toHaveBeenCalledWith({ tenantId: 't1', conversationId: 'c1', customerId: 'u1' }, 'tiktok');
+
+    const dry = setup({ settings: AGENCY, botReplied: true, agent: agentResult({ reply: 'Ось що входить:', effects }) });
+    expect((await dry.run('dry_run')).messages.map((m) => m.kind)).toEqual(['reply', 'service_details']);
+    expect(dry.leads.recordDetailsSent).not.toHaveBeenCalled();
+  });
+
+  describe('once the agency answers live (stage 3a; the flags are faked here)', () => {
+    const liveAgency = () =>
+      jest.spyOn(profiles, 'profileRunner').mockReturnValue({ live: true, mediaMatching: false, leads: true });
+
+    it('sends the team card once, when the brief was claimed', async () => {
+      liveAgency();
+      const t = setup({
+        settings: AGENCY,
+        botReplied: true,
+        agent: agentResult({ reply: 'Передала заявку команді.', effects: [{ type: 'submit_lead', briefId: 'b1' }] }),
+      });
+      const result = await t.run('live');
+      expect(t.leads.claimNotify).toHaveBeenCalledWith('t1', 'b1');
+      expect(t.telegram.notifyLead).toHaveBeenCalledWith(
+        expect.objectContaining({ tenantId: 't1', conversationId: 'c1', kind: 'client', customerName: 'Іван' }),
+      );
+      expect(result.committed.leadCard).toBeUndefined();
+    });
+
+    it('tells the team once when a contact whose brief went to them writes again', async () => {
+      liveAgency();
+      const t = setup({ settings: AGENCY, botReplied: true, leads: { followUp: BRIEF } });
+      await t.run('live');
+      await new Promise((r) => setImmediate(r));
+      expect(t.leads.claimFollowUp).toHaveBeenCalledWith({ tenantId: 't1', conversationId: 'c1', customerId: 'u1' }, expect.any(Date));
+      expect(t.telegram.notifyLeadWroteAgain).toHaveBeenCalledWith(
+        expect.objectContaining({ tenantId: 't1', conversationId: 'c1', services: ['tiktok'] }),
+      );
+    });
+
+    it('asks nothing about follow-ups for a shop', async () => {
+      const t = setup({ botReplied: true });
+      await t.run('live');
+      expect(t.leads.claimFollowUp).not.toHaveBeenCalled();
+    });
   });
 });

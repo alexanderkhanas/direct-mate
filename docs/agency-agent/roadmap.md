@@ -7,8 +7,8 @@ The design is in [design.md](design.md). It is built in five stages, one session
 | Stage | Delivers | Status |
 |---|---|---|
 | 0. Design | [design.md](design.md) and this roadmap | done, 3 Dec 2026 |
-| 1. Seam | The engine can hold two agents; nothing visible changes | built 3 Dec 2026, unit tests pass; awaiting the owner's simulator run |
-| 2a. Agency core | A working agency agent on mock data, in the simulator and the test chat | not started |
+| 1. Seam | The engine can hold two agents; nothing visible changes | done, 3 Dec 2026 (16c0d73) |
+| 2a. Agency core | A working agency agent on mock data, in the simulator and the test chat | built 3 Dec 2026, unit tests pass; awaiting the owner's simulator run |
 | 2b. Admin | Everything the agency configures is editable in the admin; a Leads page | not started |
 | 3a. Engagement | The agent knows when to stay silent | not started |
 | 3b. A manager in the chat | The pause and the Telegram ownership question | not started |
@@ -35,6 +35,18 @@ The design is in [design.md](design.md). It is built in five stages, one session
 - **Test bed:** `demo-agency` seed (fictional agency, zero products), `scenarios/demo-agency/`, assertions `silent`, `silentReason`, `lead` (§5).
 - **Not yet:** the engagement ladder, the calendar tools, catch-up.
 - **Done when:** the owner runs `npm run simulate -- --tenant demo-agency`; the lead card is written in demo mode without Telegram; `npm run pd:scrub -- --tenant demo-agency --dry` counts briefs.
+- **Plan:** [stage-2a-plan.md](stage-2a-plan.md), approved with its live gate.
+- **As built (3 Dec 2026):**
+  - Migration `1781700000000-AgencyCore`: the CHECK allows `'agency'`, `conversation_traces.silent_reason`, `lead_briefs`. Its down refuses while any store isn't a shop.
+  - Code: `profiles/agency/` (config, prompt, turn context, tools, brief helpers, guard, correction, profile), `modules/leads/` (entity, `LeadBriefService`, module), the runner's live gate, media skip, silent path and lead commits, the Telegram card and «Лід написав знову», the scrub's `CLEAR_BRIEFS`, `applyMode` refusing `active`.
+  - Test bed: `npm run seed:demo:agency` (`demo-agency`, invented, mode learning, scrub 30 days), `scenarios/demo-agency/agent.ts` (19) and `attacks.ts` (8).
+  - **The agency agent can't send live yet:** the runner skips its live turns (`profile_not_live`) and `applyMode` refuses `active` for it, even for a superadmin. It runs in demo (simulator, test chat) and dry runs (learning). 3a lifts this with the engagement ladder (`PROFILE_RUNNER.agency.live`).
+  - **Differences from the plan:**
+    - Prices gained an optional `from` flag (rendered «від …»), since a consultation's price is exact.
+    - The guard reads «20 тисяч» / «20к» as 20 000 in the contact's words and the notes.
+    - A phone must start with +, 380 or 0, so a price range isn't read as one.
+    - `demo-agency` is seeded in learning mode with the scrub on; `pd:scrub` prints lead briefs.
+- **For 3a, seen while building it:** the demo widget only knows demo tenants loaded at boot (restart after the first seed); the admin shows `silent`, `profile_not_live` and `lead_failed` as raw keys until 2b; analytics don't count `silent` turns.
 
 ### 2b. Admin
 - **Scope:** settings sections for services, conversation rules, job seekers and vendors, calls (rules only, the calendar connects in stage 4), who the agent doesn't answer; the Leads page; navigation without Catalog, Content, Size charts and Orders for this profile; the profile select for superadmins; server-side validation of `flowConfig.agency` (§3.3).

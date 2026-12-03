@@ -1,5 +1,6 @@
-import type { ToolSet } from 'ai';
+import type { StopCondition, ToolSet } from 'ai';
 import type {
+  AgentSilence,
   AgentStepRecord,
   AgentTurnInput,
   AttemptReport,
@@ -15,8 +16,8 @@ import type { ToolScope } from '../tools/tool-deps';
  * regeneration and the outcome. A profile supplies the rest, per store (`store_configs.agent_profile`).
  */
 
-/** The profiles this build can run. Another joins together with its implementation and the column's CHECK. */
-export type AgentProfileId = 'shop';
+/** The profiles this build can run, the same list as the column's CHECK. */
+export type AgentProfileId = 'shop' | 'agency';
 
 /** What a profile's guards found in one attempt. Moderation isn't here: the service runs it on a reply that passes. */
 export interface GuardFindings {
@@ -38,10 +39,53 @@ export interface TurnPlan {
   check(text: string, steps: AgentStepRecord[]): GuardFindings;
   /** The system message for the one regeneration, from the failed attempt's report (moderation's finding included). */
   correction(report: AttemptReport): string;
+  /** The model chose to send nothing (the agency's stay_silent). A handoff in the same turn beats it. */
+  silence?(steps: AgentStepRecord[]): AgentSilence | null;
+  /** Stop conditions on top of the step cap and `repliedAfterHandoff`. */
+  stopWhen?: Array<StopCondition<ToolSet>>;
+  /** How the history marks a message a person from the store wrote; the shop's wording when left out. */
+  managerMarker?: string;
+}
+
+/** A turn the profile ends before any model call: an agency store whose config is invalid. */
+export interface SilentBeforeModel {
+  silentBeforeModel: AgentSilence;
 }
 
 export interface AgentProfile {
   readonly id: AgentProfileId;
   /** Loads what the turn needs and builds its plan. A throw becomes an `agent_error` handoff, as any failure does. */
-  prepare(input: AgentTurnInput, settings: AgentStoreSettings, scope: ToolScope): Promise<TurnPlan>;
+  prepare(input: AgentTurnInput, settings: AgentStoreSettings, scope: ToolScope): Promise<TurnPlan | SilentBeforeModel>;
+}
+
+/**
+ * What the turn runner and the mode switch need to know about a profile. A static map, so neither needs the agent
+ * module's providers to read it.
+ */
+export interface ProfileRunner {
+  /**
+   * May answer real contacts (`live` mode). The agency agent can't until it knows whom not to answer (stage 3a):
+   * it runs in demo (simulator, test chat) and dry runs (learning) only.
+   */
+  live: boolean;
+  /** Match customer photos and the store's content to products (`MediaContextResolver`). */
+  mediaMatching: boolean;
+  /** Its turns keep lead briefs: a contact who writes again after one went to the team pings the team. */
+  leads: boolean;
+  /** The first-reply note, when the shop's wording doesn't fit. */
+  firstReplyNote?: string;
+}
+
+const AGENCY_FIRST_REPLY_NOTE =
+  "This is your first reply to this contact. A welcome line introducing you as the agency's AI assistant " +
+  'is sent just before it, so do not greet or introduce yourself.';
+
+const PROFILE_RUNNER = new Map<string, ProfileRunner>([
+  ['shop', { live: true, mediaMatching: true, leads: false }],
+  ['agency', { live: false, mediaMatching: false, leads: true, firstReplyNote: AGENCY_FIRST_REPLY_NOTE }],
+]);
+
+/** The runner flags of a store's profile; null for a profile this build doesn't know. */
+export function profileRunner(id: string | null | undefined): ProfileRunner | null {
+  return (id && PROFILE_RUNNER.get(id)) || null;
 }

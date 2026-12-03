@@ -16,8 +16,10 @@ export interface PersistAgentTurnInput {
   startedAt: Date;
   inboundMessageText: string | null;
   inboundMediaRef: Record<string, unknown> | null;
-  decision: 'reply' | 'handoff' | 'create_draft_order' | 'error';
+  decision: 'reply' | 'handoff' | 'create_draft_order' | 'error' | 'silent';
   handoffReason: string | null;
+  /** Why a `silent` turn sent nothing. */
+  silentReason?: string | null;
   history: AgentHistoryEntry[];
   messages: Array<{ kind: string; text: string; imageUrls?: string[] }>;
   agentResult: AgentTurnResult | null;
@@ -89,6 +91,7 @@ export class ConversationTracesService {
         durationMs: Date.now() - input.startedAt.getTime(),
         decision: input.decision,
         handoffReason: input.handoffReason,
+        silentReason: input.silentReason ?? null,
         traceSteps: [`mode: ${input.mode}`, ...steps],
         recentMessages: input.history.map((h) => ({
           role: h.role,
@@ -98,7 +101,9 @@ export class ConversationTracesService {
         outboundReply: input.messages.map((m) => m.text).join('\n\n---\n\n') || null,
         error: input.error ? ({ name: 'AgentTurnError', message: input.error } as ConversationTraceError) : null,
         agentSteps: (agent?.steps ?? null) as any,
-        guardResults: agent ? ({ attempts: agent.attempts, effects: agent.effects } as any) : null,
+        guardResults: agent
+          ? ({ attempts: agent.attempts, effects: agent.effects, ...(agent.silence && { silence: agent.silence }) } as any)
+          : null,
         model: agent?.model ?? null,
         usage: agent
           ? ({ ...agent.usage, durationMs: agent.durationMs, ...(agent.images && { images: agent.images }) } as any)

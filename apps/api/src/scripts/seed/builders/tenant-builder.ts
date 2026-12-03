@@ -73,6 +73,8 @@ export interface TenantSettingsSpec {
   businessHours?: Record<string, unknown> | null;
   handoffRules?: Record<string, unknown> | null;
   aiSettings?: Record<string, unknown> | null;
+  /** Personal data out of conversations quiet this many days (modules/privacy); null (off) when left out. */
+  personalDataScrubDays?: number | null;
 }
 
 export async function createTenantSettings(
@@ -82,8 +84,8 @@ export async function createTenantSettings(
 ): Promise<void> {
   await ds.query(
     `INSERT INTO tenant_settings (tenant_id, brand_tone_prompt, supported_languages,
-                                   business_hours, handoff_rules, ai_settings)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
+                                   business_hours, handoff_rules, ai_settings, personal_data_scrub_days)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
     [
       tenantId,
       spec.brandTonePrompt,
@@ -91,6 +93,7 @@ export async function createTenantSettings(
       spec.businessHours ? JSON.stringify(spec.businessHours) : null,
       spec.handoffRules ? JSON.stringify(spec.handoffRules) : null,
       spec.aiSettings ? JSON.stringify(spec.aiSettings) : null,
+      spec.personalDataScrubDays ?? null,
     ],
   );
 }
@@ -105,6 +108,8 @@ export interface StoreConfigSpec {
   fallbackConfig: Record<string, unknown>;
   operatingMode?: 'learning' | 'active' | 'paused';
   knowledgeDoc?: string | null;
+  /** Which agent answers (`store_configs.agent_profile`); the column's default, 'shop', when left out. */
+  agentProfile?: 'shop' | 'agency';
 }
 
 export async function createStoreConfig(
@@ -116,8 +121,8 @@ export async function createStoreConfig(
     `INSERT INTO store_configs (tenant_id, brand_config, flow_config,
                                  checkout_config, escalation_config,
                                  recommendation_config, handoff_config,
-                                 fallback_config, operating_mode, knowledge_doc)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+                                 fallback_config, operating_mode, knowledge_doc, agent_profile)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
     [
       tenantId,
       JSON.stringify(spec.brandConfig),
@@ -129,6 +134,7 @@ export async function createStoreConfig(
       JSON.stringify(spec.fallbackConfig),
       spec.operatingMode ?? 'active',
       spec.knowledgeDoc ?? null,
+      spec.agentProfile ?? 'shop',
     ],
   );
 }

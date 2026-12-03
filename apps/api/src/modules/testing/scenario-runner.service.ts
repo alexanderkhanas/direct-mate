@@ -9,6 +9,7 @@ import type { MessageAttachment } from '../conversations/entities/message.entity
 import { CustomerMediaService } from '../customer-media/customer-media.service';
 import type { TraceSource } from '../conversations/entities/conversation-trace.entity';
 import { OrderDraftService } from '../orders/order-draft.service';
+import { LeadBriefService, type LeadBriefView } from '../leads/lead-brief.service';
 import { AgentStoreSettingsService } from '../agent/store-settings.service';
 import { draftForModel } from '../agent/tools/order.tools';
 import type { AgentUsage, AttemptReport } from '../agent/agent.types';
@@ -44,6 +45,12 @@ export interface ScenarioTurnLog {
   draft: ReturnType<typeof draftForModel>;
   orderPlaced: boolean;
   paymentDetailsSent: boolean;
+  /** Why a `silent` turn sent nothing (agency). */
+  silentReason?: string;
+  /** The conversation's lead brief after the turn (agency stores). */
+  lead?: LeadBriefView | null;
+  /** The team's card for a brief this turn submitted: returned, not sent, in demo mode. */
+  leadCard?: string;
   /** Products the bot offered this turn, with their attributes. */
   shortlist: ShortlistItem[];
   assertions: AssertionResult[];
@@ -84,6 +91,7 @@ export class ScenarioRunner {
     private readonly drafts: OrderDraftService,
     private readonly storeSettings: AgentStoreSettingsService,
     private readonly media: CustomerMediaService,
+    private readonly leads: LeadBriefService,
   ) {}
 
   async resolveTenantId(tenantIdOrSlug: string): Promise<string> {
@@ -178,6 +186,9 @@ export class ScenarioRunner {
         draft: draftForModel(outcome.draft),
         orderPlaced: outcome.orderPlaced,
         paymentDetailsSent: outcome.paymentDetailsSent,
+        ...(result.silentReason && { silentReason: result.silentReason }),
+        ...(outcome.lead && { lead: outcome.lead }),
+        ...(result.committed.leadCard && { leadCard: result.committed.leadCard }),
         shortlist: outcome.shortlist ?? [],
         assertions: [...evaluateExpect(expect, outcome), ...implicitChecks(outcome, expect)],
         legacyDropped: dropped,
@@ -212,6 +223,7 @@ export class ScenarioRunner {
       params,
     );
     await this.dataSource.query(`DELETE FROM checkout_sessions WHERE conversation_id IN (${conversations})`, params);
+    await this.dataSource.query(`DELETE FROM lead_briefs WHERE conversation_id IN (${conversations})`, params);
     await this.dataSource.query(`DELETE FROM messages WHERE conversation_id IN (${conversations})`, params);
     await this.dataSource.query(`DELETE FROM conversation_state WHERE conversation_id IN (${conversations})`, params);
     await this.dataSource.query(
@@ -290,8 +302,11 @@ export class ScenarioRunner {
     );
     const lastAttempt = result.agent?.attempts.at(-1);
     const replySent = result.messages.some((m) => m.kind === 'reply');
+    const lead = await this.leads.current({ tenantId, conversationId, customerId });
     return {
       status: result.status,
+      silentReason: result.silentReason ?? null,
+      lead,
       messages: result.messages,
       handoff: result.handoff,
       toolCalls: (result.agent?.steps ?? []).flatMap((s) => s.toolCalls.map((c) => c.toolName)),

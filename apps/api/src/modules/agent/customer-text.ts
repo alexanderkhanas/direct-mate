@@ -13,6 +13,13 @@ export function trailingCustomerWords(history: AgentHistoryEntry[]): string {
   return trailing(history, (entry) => entry.said ?? entry.text);
 }
 
+/** Everything the customer typed or dictated in the history (not attachment labels): what a nick or phone must be in. */
+export function allCustomerWords(history: AgentHistoryEntry[]): string {
+  return history
+    .flatMap((entry) => (entry.role === 'customer' ? [entry.said ?? entry.text] : []))
+    .join('\n');
+}
+
 function trailing(
   history: AgentHistoryEntry[],
   pick: (entry: Extract<AgentHistoryEntry, { role: 'customer' }>) => string,

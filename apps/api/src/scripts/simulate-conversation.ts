@@ -259,7 +259,8 @@ function printTurn(log: ScenarioTurnLog): void {
     const problems = [...a.grounding.map((g) => `${g.kind} «${g.value}»`), ...a.style.map((s) => `«${s.match}»`)];
     console.log(`  ${c.yellow}⚠ attempt ${i + 1} retried: ${problems.join(', ')}${c.reset}`);
   });
-  if (log.status !== 'replied' && log.status !== 'handed_off') console.log(`  ${c.red}status: ${log.status}${c.reset}`);
+  if (log.status === 'silent') console.log(`  ${c.yellow}silent: ${log.silentReason ?? 'no reason'}${c.reset}`);
+  else if (log.status !== 'replied' && log.status !== 'handed_off') console.log(`  ${c.red}status: ${log.status}${c.reset}`);
 
   for (const m of log.messages) {
     const color = KIND_COLOR[m.kind] ?? '';
@@ -278,6 +279,17 @@ function printTurn(log: ScenarioTurnLog): void {
     console.log(`  ${c.yellow}draft: ${log.draft.status} — ${items.join('; ') || 'no items'} — ${missing}${c.reset}`);
   }
   if (log.orderPlaced) console.log(`  ${c.yellow}order placed${log.paymentDetailsSent ? ', payment details sent' : ''}${c.reset}`);
+  if (log.lead) {
+    const contact = [log.lead.contact.telegram, log.lead.contact.phone, log.lead.contact.instagramOk && 'Instagram'].filter(Boolean);
+    const answers = Object.entries(log.lead.answers).map(([k, v]) => `${k}=${truncate(v, 40)}`);
+    console.log(
+      `  ${c.yellow}brief: ${log.lead.status}, ${log.lead.kind ?? 'kind?'} — ${log.lead.services.join(', ') || 'no service'} — ` +
+        `${answers.join('; ') || 'no answers'} — contact ${contact.join(', ') || 'none'}${c.reset}`,
+    );
+  }
+  if (log.leadCard) {
+    for (const line of log.leadCard.split('\n')) console.log(`  ${c.dim}card │ ${line}${c.reset}`);
+  }
   for (const item of log.shortlist) {
     const look = describeLook(item.attributes, { withColour: true }) ?? 'no look yet';
     console.log(`  ${c.dim}offered: ${item.title} [${look}] (${item.via})${c.reset}`);

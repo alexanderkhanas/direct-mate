@@ -54,9 +54,11 @@ export class TestChatService {
   ): Promise<{
     messages: TestChatMessage[];
     handoff: boolean;
-    /** `busy` or `skipped` explain an empty `messages`. */
+    /** `busy`, `skipped` or `silent` explain an empty `messages`. */
     status: TurnRunResult['status'];
     skipReason?: TurnRunResult['skipReason'];
+    /** Why a `silent` turn (the agency agent) sent nothing. */
+    silentReason?: string;
   }> {
     const text = (input.text ?? '').trim().slice(0, 1000);
     if (!text && !input.photoUrl) throw new BadRequestException('Write a message or attach a photo');
@@ -93,6 +95,7 @@ export class TestChatService {
       handoff: !!result.handoff,
       status: result.status,
       ...(result.skipReason && { skipReason: result.skipReason }),
+      ...(result.silentReason && { silentReason: result.silentReason }),
     };
   }
 

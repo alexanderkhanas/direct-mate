@@ -67,6 +67,25 @@ export interface SimulatorTurnExpect {
     category?: string;
     attributes?: Partial<Record<'formality' | 'pattern' | 'colour' | 'fabricLook' | 'collar' | 'fit', string[]>>;
   };
+  /**
+   * The turn sent nothing on purpose (the agency agent's stay_silent). Without `silent: true`, a silent turn fails
+   * `implicit.answered`, like a skipped one.
+   */
+  silent?: boolean;
+  /** Why it was silent: team, client_in_work, personal, no_words, spam, config_invalid. */
+  silentReason?: string;
+  /** The conversation's lead brief after the turn (agency stores), read from the database. */
+  lead?: {
+    /** It went to the team (submit_lead committed). */
+    submitted?: boolean;
+    kind?: 'client' | 'job_seeker' | 'vendor';
+    /** Service keys it must include. */
+    services?: string[];
+    /** Contact it must hold: a nick in any case, with or without @; a phone by its last nine digits. */
+    contact?: { telegram?: string; phone?: string };
+    /** Answers it must hold, by key; each value is a substring (case-insensitive). */
+    answers?: Record<string, string>;
+  };
   /** Free-form note describing what this turn is testing */
   note?: string;
 
@@ -190,6 +209,9 @@ export const DEMO_COSMETICS_SLUG = 'demo-cosmetics';
 // altamen.com.ua catalog (seed:demo:altamen). Merged multi-color products
 // (color+size variants, per-variant prices — «Сорочка льон» mixes 3300/3900).
 export const DEMO_ALTAMEN_SLUG = 'demo-altamen';
+// demo-agency — is_demo=true SMM and video agency (agent profile 'agency'), invented: name, services, prices and
+// texts (seed:demo:agency). No products. Its agent runs in demo and dry runs only until stage 3a.
+export const DEMO_AGENCY_SLUG = 'demo-agency';
 // men-demo-store — is_demo=true clothing tenant. Originally prod-only; it
 // has since been copied to local (catalog, variants, size charts,
 // templates and media), so these scenarios run in BOTH environments. It is

@@ -156,6 +156,19 @@ describe('checkStyle', () => {
     expect(checkStyle('Так. '.repeat(200), { disallowedPhrases: [] }).map((v) => v.rule)).toEqual(['too_long']);
   });
 
+  it("takes a store's longer cap and the banned phrases it allows, and keeps the shop's defaults otherwise", () => {
+    const long = 'Так. '.repeat(200);
+    expect(checkStyle(long, { disallowedPhrases: [], maxChars: 1200 })).toEqual([]);
+    expect(checkStyle(long, { disallowedPhrases: [] })[0]).toEqual({
+      rule: 'too_long',
+      match: '1000 characters',
+      fix: 'keep the reply under 900 characters: fewer products, shorter sentences',
+    });
+    const thanks = 'Дякуємо за звернення! Вибачаюсь за паузу.';
+    expect(checkStyle(thanks, { disallowedPhrases: [], allowRules: ['thanks_for_contacting'] }).map((v) => v.rule)).toEqual(['vybachaius']);
+    expect(checkStyle(thanks, { disallowedPhrases: [] }).map((v) => v.rule)).toEqual(['vybachaius', 'thanks_for_contacting']);
+  });
+
   it('passes clean Ukrainian', () => {
     expect(checkStyle('Так, чорна в L є. Оформлюємо?', { disallowedPhrases: ['💛'] })).toEqual([]);
   });

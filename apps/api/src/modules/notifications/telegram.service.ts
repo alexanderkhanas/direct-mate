@@ -10,6 +10,26 @@ import { formatCurrency } from '../../common/format';
 import { uploadPath } from '../../common/uploads';
 import { readFile } from 'fs/promises';
 import { basename } from 'path';
+import type { LeadCardParams } from '../agent/profiles/agency/agency-brief';
+
+/** «Лід написав знову»: a contact whose brief went to the team wrote again. */
+export interface LeadWroteAgainParams {
+  tenantId: string;
+  conversationId: string;
+  customerName: string;
+  lastMessage: string;
+  /** When their brief went to the team, and what it was about. */
+  submittedAt: Date | null;
+  services: string[];
+}
+
+const LEAD_HEADERS: Record<LeadCardParams['kind'], string> = {
+  client: '📝 Нова заявка · Клієнт',
+  job_seeker: '🧑‍🎨 Нова заявка · Кандидат',
+  vendor: '🤝 Пропозиція від підрядника · низький пріоритет',
+};
+
+const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
 interface HandoffParams {
   tenantId: string;
@@ -347,6 +367,57 @@ export class TelegramService {
     await this.sendToAll(params.tenantId, this.newOrderMessage(params));
   }
 
+  /** The agency team's card for a submitted lead brief. The runner calls it only in live mode. */
+  async notifyLead(params: LeadCardParams): Promise<void> {
+    await this.sendToAll(params.tenantId, this.leadCardMessage(params));
+  }
+
+  /**
+   * Plain text (no parse mode): the answers, contact and summary are the contact's words or the agent's reading of
+   * them. In demo mode the runner returns this text instead of sending it.
+   */
+  leadCardMessage(params: LeadCardParams): string {
+    const adminBase = (this.config.get<string>('admin.baseUrl') ?? '').replace(/\/$/, '');
+    const contact = [
+      params.contact.telegram && `✈️ Telegram: ${params.contact.telegram}`,
+      params.contact.phone && `📞 ${params.contact.phone}`,
+      !params.contact.telegram && !params.contact.phone && params.contact.instagramOk && "💬 Зв'язок: тут, в Instagram",
+    ].filter((line): line is string => !!line);
+    return [
+      LEAD_HEADERS[params.kind],
+      `👤 ${[params.contact.name, params.customerName].filter(Boolean).join(' · ')}`,
+      ...(params.services.length > 0 ? [`🎯 ${params.services.join(', ')}`] : []),
+      ...(params.referral ? ['🔁 Рекомендація: їх порадили або це інша агенція'] : []),
+      ...(params.answers.length > 0 ? ['', 'Що відомо:', ...params.answers.map((a) => `• ${a.label}: ${cut(a.value, 200)}`)] : []),
+      ...(params.missing.length > 0 ? [`Не з'ясували: ${params.missing.join(', ').toLowerCase()}`] : []),
+      ...(contact.length > 0 || params.preferredCallTime ? [''] : []),
+      ...contact,
+      ...(params.preferredCallTime ? [`🗓 Зручний час для дзвінка: ${cut(params.preferredCallTime, 120)}`] : []),
+      ...(params.summary ? ['', `🤖 Підсумок від AI-агента: ${cut(params.summary, 500)}`] : []),
+      ...(adminBase ? ['', `${adminBase}/conversations/${params.conversationId}`] : []),
+    ].join('\n');
+  }
+
+  /** «Лід написав знову», once per conversation. Live only. */
+  async notifyLeadWroteAgain(params: LeadWroteAgainParams): Promise<void> {
+    await this.sendToAll(params.tenantId, this.leadWroteAgainMessage(params));
+  }
+
+  leadWroteAgainMessage(params: LeadWroteAgainParams): string {
+    const adminBase = (this.config.get<string>('admin.baseUrl') ?? '').replace(/\/$/, '');
+    const when = params.submittedAt
+      ? params.submittedAt.toLocaleDateString('uk-UA', { day: '2-digit', month: '2-digit', year: 'numeric' })
+      : null;
+    const said = params.lastMessage.trim();
+    return [
+      '🔁 Лід написав знову',
+      `👤 ${params.customerName}`,
+      ...(said ? [`💬 «${cut(said, 300)}»`] : []),
+      ...(when ? [`Заявка від ${when}${params.services.length > 0 ? `: ${params.services.join(', ')}` : ''}`] : []),
+      ...(adminBase ? ['', `${adminBase}/conversations/${params.conversationId}`] : []),
+    ].join('\n');
+  }
+
   /** Plain text (no parse mode): names, addresses and comments are the customer's own words. */
   newOrderMessage(params: NewOrderParams): string {
     const currency = formatCurrency(params.currency);
@@ -394,6 +465,9 @@ export class TelegramService {
       complaint_or_return: 'Скарга, повернення або обмін',
       order_change: 'Зміна вже оформленого замовлення',
       payment_check: 'Клієнт надіслав підтвердження оплати — перевірте',
+      // agency profile
+      needs_person: 'Питання, яке вирішує людина (скарга, умови, договір, перенесення дзвінка)',
+      lead_failed: 'Не вдалося передати заявку команді',
       // Reasons the model no longer has, kept for handoffs made before Nov 21 2026:
       health_or_safety: "Питання про здоров'я чи безпеку",
       not_in_store_notes: 'Питання, на яке AI-агент не має відповіді',

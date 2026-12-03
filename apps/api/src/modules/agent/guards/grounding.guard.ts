@@ -39,7 +39,7 @@ const NUMBER = /\d{1,3}(?:[   ]\d{3})+|\d+/g;
 const ORDER_PLACED =
   /(?<!\p{L})(?:оформ(?:ив|ила|или|лено|лене|лений|лена|люю|ляю)|замовлення\s+(?:прийнято|прийняте|створено|створене|оформлено))(?!\p{L})/iu;
 // "I saved your details / added the item", in the past tense.
-const DRAFT_SAVED =
+export const DRAFT_SAVED =
   /(?<!\p{L})(?:записа(?:в|ла|ли|но)|зберіг|зберегла|зберегли|збережено|дода(?:в|ла|ли|но))(?!\p{L})/iu;
 const PRICE = /(\d{1,3}(?:[   ]\d{3})+|\d+)(?:[.,](\d{1,2}))?\s*(?:грн|гривень|гривні|гривня|₴|uah)(?!\p{L})/giu;
 // Promise words, by family: a store note mentioning one member allows the family.
@@ -53,11 +53,11 @@ const PROMISE_FAMILIES: Array<{ family: string; pattern: RegExp }> = [
 ];
 const NEGATION = /(?<!\p{L})(?:не|немає|нема|ні|жодн\p{L}*|на жаль)(?!\p{L})/iu;
 
-function parseNumber(raw: string): number {
+export function parseNumber(raw: string): number {
   return Number(raw.replace(/[   ]/g, ''));
 }
 
-function allNumbers(text: string): number[] {
+export function allNumbers(text: string): number[] {
   return (text.match(NUMBER) ?? []).map(parseNumber);
 }
 
@@ -200,7 +200,7 @@ function negatedNear(sentence: string, index: number, length: number): boolean {
   return [...before, ...after].some((w) => NEGATION_WORD.test(w));
 }
 
-function checkPromises(reply: string, facts: TurnFacts, notes: string): GroundingViolation[] {
+export function checkPromises(reply: string, facts: TurnFacts, notes: string): GroundingViolation[] {
   const violations: GroundingViolation[] = [];
   const offered = offeredFamilies(notes);
   if (facts.onSale) offered.add('discount').add('sale');

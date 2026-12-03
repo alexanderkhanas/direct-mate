@@ -20,7 +20,7 @@ export type { AgentToolDeps, ToolScope } from './tool-deps';
 
 export const HANDOFF_TOOL = 'handoff';
 
-type Serial = <T>(fn: () => Promise<T>) => Promise<T>;
+export type Serial = <T>(fn: () => Promise<T>) => Promise<T>;
 
 /** Runs calls one after another, in the order they were made. */
 export function serialQueue(): Serial {
@@ -38,7 +38,7 @@ export function serialQueue(): Serial {
  * «get_order_draft» in one step let the read see the draft before the write.
  * Order tools therefore run one at a time, in the order the model called them.
  */
-function inOrder<T extends { execute?: (...args: never[]) => unknown }>(t: T, serial: Serial): T {
+export function inOrder<T extends { execute?: (...args: never[]) => unknown }>(t: T, serial: Serial): T {
   const execute = t.execute;
   if (!execute) return t;
   return { ...t, execute: (...args: never[]) => serial(async () => execute(...args)) };

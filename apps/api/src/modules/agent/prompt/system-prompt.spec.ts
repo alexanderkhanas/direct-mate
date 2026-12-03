@@ -17,6 +17,7 @@ const SETTINGS: AgentStoreSettings = {
   sizeChart: null,
   sizing: { advice: 'recommend', askMeasurementsFirst: false, managerCheck: true },
   conversationIdleHours: 24,
+  agencyConfig: null,
   modelOverride: null,
   operatingMode: 'active',
   directRead: true,

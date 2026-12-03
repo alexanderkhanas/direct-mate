@@ -17,7 +17,7 @@ describe('AgentStoreSettingsService: the agent profile', () => {
   });
 
   it("keeps a profile this build doesn't know as stored, for the registry to refuse, instead of making it a shop", async () => {
-    expect((await service({ agentProfile: 'agency' }).load('t1')).profile).toBe('agency');
+    expect((await service({ agentProfile: 'florist' }).load('t1')).profile).toBe('florist');
   });
 
   it("makes a store with no config row a shop, as the column's default does", async () => {

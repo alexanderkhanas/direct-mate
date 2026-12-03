@@ -6,6 +6,7 @@ import { OnboardingReadiness } from '../onboarding/onboarding-readiness.service'
 import { OnboardingService } from '../onboarding/onboarding.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { TelegramService } from '../notifications/telegram.service';
+import { profileRunner } from '../agent/profiles/agent-profile';
 
 export const OPERATING_MODES = ['learning', 'active', 'paused'] as const;
 export type OperatingMode = (typeof OPERATING_MODES)[number];
@@ -36,8 +37,15 @@ export class StoreConfigService {
    * Each mode also needs the owner's permission for the Direct
    * (`DirectPermissionsService`): active needs `reply_permission`, learning
    * `read_permission`. Not skipped for a superadmin: it is the owner's to give.
+   *
+   * A store whose agent can't answer real contacts yet (the agency agent until
+   * it knows whom not to answer) can't be active: `profile_not_live`. Not
+   * skipped for a superadmin either: the turn runner would skip every live turn.
    */
   async applyMode(config: StoreConfig, mode: OperatingMode, opts: { skipGate?: boolean } = {}): Promise<ModeChange> {
+    if (mode === 'active' && !profileRunner(config.agentProfile ?? 'shop')?.live) {
+      return { ok: false, missing: ['profile_not_live'] };
+    }
     const wentLive = mode === 'active' && config.operatingMode !== 'active';
     if ((mode === 'active' || mode === 'learning') && config.operatingMode !== mode && config.tenantId) {
       const missing = await this.missingPermission(config.tenantId, mode);

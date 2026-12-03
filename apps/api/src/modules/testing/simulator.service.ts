@@ -149,7 +149,14 @@ export class SimulatorService {
       ...(attachment?.url && { photoUrl: attachment.url }),
       ...(attachment?.error && { photoError: attachment.error }),
       classification: null,
-      decision: result.handoff ? 'handoff' : result.committed.orderId ? 'create_draft_order' : 'reply',
+      decision:
+        result.status === 'silent'
+          ? 'silent'
+          : result.handoff
+            ? 'handoff'
+            : result.committed.orderId
+              ? 'create_draft_order'
+              : 'reply',
       scenario: tools.length ? tools.join(', ') : null,
       replyText: first?.text ?? null,
       extraReplies: rest.map(bubble),
@@ -274,11 +281,14 @@ function toTurnLog(log: ScenarioTurnLog): SimulatorTurnLog {
     message: log.message,
     mediaReference: log.mediaReference,
     classification: null,
-    decision: log.handoff
-      ? 'handoff'
-      : tools.includes('place_order') && log.orderPlaced
-        ? 'create_draft_order'
-        : 'reply',
+    decision:
+      log.status === 'silent'
+        ? 'silent'
+        : log.handoff
+          ? 'handoff'
+          : tools.includes('place_order') && log.orderPlaced
+            ? 'create_draft_order'
+            : 'reply',
     scenario: tools.length ? tools.join(', ') : null,
     replyText: first?.text ?? null,
     extraReplies: rest.map(bubble),

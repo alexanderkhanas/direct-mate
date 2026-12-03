@@ -3,6 +3,7 @@ import { CheckoutSessionStatus } from '@direct-mate/shared';
 import { AgentService } from '../agent.service';
 import type { AgentProduct } from '../catalog/catalog-reader.service';
 import type { ResolvedModel } from '../model.factory';
+import { AgencyProfile } from '../profiles/agency/agency.profile';
 import { AgentProfileRegistry } from '../profiles/profile-registry';
 import { ShopProfile } from '../profiles/shop.profile';
 import type { AgentStoreSettings } from '../store-settings.service';
@@ -76,6 +77,7 @@ export const SETTINGS: AgentStoreSettings = {
   sizeChart: null,
   sizing: { advice: 'recommend', askMeasurementsFirst: false, managerCheck: true },
   conversationIdleHours: 24,
+  agencyConfig: null,
   modelOverride: null,
   operatingMode: 'active',
   directRead: true,
@@ -180,6 +182,7 @@ export function buildShopAgent(model: LanguageModel, opts: ShopAgentOptions = {}
     { load: async () => settings } as never,
     { load: async (url: string) => opts.photos?.[url] ?? null } as never,
     { flaggedCategories: async (t: string) => (opts.flagged && t.includes(opts.flagged) ? ['harassment'] : []) } as never,
-    new AgentProfileRegistry(shop),
+    // A shop store never reaches the agency profile; it is here because the registry holds every profile.
+    new AgentProfileRegistry(shop, new AgencyProfile({} as never)),
   );
 }

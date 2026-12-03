@@ -11,6 +11,7 @@ import { collectEffects } from './turn-facts';
 import type {
   AgentHandoff,
   AgentHistoryEntry,
+  AgentSilence,
   AgentStepRecord,
   AgentTurnInput,
   AgentTurnResult,
@@ -39,11 +40,15 @@ export function repliedAfterHandoff({
   return at >= 0 && (steps.length > at + 1 || steps[at].text.trim().length > 0);
 }
 const PHOTO_UNAVAILABLE = "(a photo from this message couldn't be opened; ask them to send it again if you need it)";
+/** How the history marks a manager's message unless the profile words it its own way (`TurnPlan.managerMarker`). */
+const SHOP_MANAGER_MARKER = 'The next message was written by a human manager of the shop.';
 
 interface Outcome {
   reply: string | null;
   effects: StagedEffect[];
   handoff: AgentHandoff | null;
+  /** Only on a turn that sends nothing on purpose. */
+  silence?: AgentSilence;
 }
 
 /**
@@ -115,23 +120,28 @@ export class AgentService {
         conversationId: input.conversationId,
         customerId: input.customerId,
       };
-      const [plan, photos] = await Promise.all([
+      const [prepared, photos] = await Promise.all([
         profile.prepare(input, settings, scope),
         this.loadPhotos(input.history),
       ]);
+      // The profile ended the turn before any model call (an agency store with an invalid config).
+      if ('silentBeforeModel' in prepared) {
+        return result({ reply: null, effects: [], handoff: null, silence: prepared.silentBeforeModel });
+      }
+      const plan = prepared;
 
       const agent = new ToolLoopAgent({
         model: resolved.model,
         instructions: plan.instructions,
         tools: plan.tools,
-        stopWhen: [isStepCount(this.maxSteps()), repliedAfterHandoff],
+        stopWhen: [isStepCount(this.maxSteps()), repliedAfterHandoff, ...(plan.stopWhen ?? [])],
         allowSystemInMessages: true,
         providerOptions: resolved.providerOptions,
         ...(resolved.temperature != null && { temperature: resolved.temperature }),
       });
 
       const withPhotos = (loaded: Map<string, LoadedImage | null>): ModelMessage[] => [
-        ...toModelMessages(input.history, loaded),
+        ...toModelMessages(input.history, loaded, plan.managerMarker),
         { role: 'system', content: plan.turnContext },
       ];
       let messages = withPhotos(photos);
@@ -165,7 +175,7 @@ export class AgentService {
 
       const first = await generate();
       this.record(first, 1, steps, usage);
-      const firstOutcome = await this.evaluate(first, steps, check, attempts, false);
+      const firstOutcome = await this.evaluate(first, steps, check, attempts, false, plan.silence);
       if (firstOutcome) return result(firstOutcome);
 
       const second = await generate([
@@ -173,7 +183,7 @@ export class AgentService {
         { role: 'system', content: plan.correction(attempts[0]) },
       ]);
       this.record(second, 2, steps, usage);
-      return result((await this.evaluate(second, steps, check, attempts, true))!);
+      return result((await this.evaluate(second, steps, check, attempts, true, plan.silence))!);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error(`Agent turn failed for conversation ${input.conversationId}: ${message}`);
@@ -188,8 +198,15 @@ export class AgentService {
     check: (text: string) => Promise<AttemptReport>,
     attempts: AttemptReport[],
     final: boolean,
+    silence?: (steps: AgentStepRecord[]) => AgentSilence | null,
   ): Promise<Outcome | null> {
     const text = attempt.text.trim();
+    // The model chose to send nothing (the agency's stay_silent): no reply, no effects. A handoff beats it.
+    const silent = silence?.(steps) ?? null;
+    if (silent && !collectEffects(steps).handoff) {
+      attempts.push({ text, grounding: [], style: [] });
+      return { reply: null, effects: [], handoff: null, silence: silent };
+    }
     const report = await check(text);
     attempts.push(report);
     const { effects, handoff } = collectEffects(steps);
@@ -277,10 +294,14 @@ export class AgentService {
   }
 }
 
-/** `photos`: the loaded bytes of each customer photo URL in the history; null or missing sends a note instead. */
+/**
+ * `photos`: the loaded bytes of each customer photo URL in the history; null or missing sends a note instead.
+ * `managerMarker`: the system line before a manager's message (the profile's wording, else the shop's).
+ */
 export function toModelMessages(
   history: AgentHistoryEntry[],
   photos: Map<string, LoadedImage | null> = new Map(),
+  managerMarker: string = SHOP_MANAGER_MARKER,
 ): ModelMessage[] {
   const messages: ModelMessage[] = [];
   for (const entry of history) {
@@ -309,7 +330,7 @@ export function toModelMessages(
       case 'manager':
         // Same side of the conversation as the bot, but the model should know
         // a person said it (a promise a manager made still stands).
-        messages.push({ role: 'system', content: 'The next message was written by a human manager of the shop.' });
+        messages.push({ role: 'system', content: managerMarker });
         messages.push({ role: 'assistant', content: text });
         break;
       case 'note':

@@ -1,0 +1,89 @@
+import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
+
+export type LeadKind = 'client' | 'job_seeker' | 'vendor';
+export type LeadStatus = 'collecting' | 'submitted' | 'expired';
+
+/**
+ * What the agency agent found out about a contact in one conversation, and handed to the team (`submit_lead`).
+ * One collecting brief per conversation (a partial unique index, the order-draft pattern); a submitted one is
+ * updated in place when the contact writes again. Its contact, answers, summary and call time are personal data:
+ * the personal-data scrub clears them (`CLEAR_BRIEFS`).
+ */
+@Entity('lead_briefs')
+export class LeadBrief {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ type: 'uuid' })
+  tenantId!: string;
+
+  @Column({ type: 'uuid' })
+  conversationId!: string;
+
+  @Column({ type: 'uuid' })
+  customerId!: string;
+
+  @Column({ type: 'text', nullable: true })
+  kind!: LeadKind | null;
+
+  @Column({ type: 'text', default: 'collecting' })
+  status!: LeadStatus;
+
+  /** Service keys from the store's agency config. */
+  @Column({ type: 'text', array: true, default: () => "'{}'" })
+  services!: string[];
+
+  /** Answers by question key (`qualification[].key`, or city, portfolio, details). */
+  @Column({ type: 'jsonb', default: () => "'{}'::jsonb" })
+  answers!: Record<string, string>;
+
+  /** Another agency, or someone recommending the agency to a client. */
+  @Column({ type: 'boolean', default: false })
+  referral!: boolean;
+
+  /** As the contact wrote it; the tool checks it is in their own words. */
+  @Column({ type: 'text', nullable: true })
+  contactTelegram!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  contactPhone!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  contactName!: string | null;
+
+  /** The contact asked to be reached here in Instagram rather than by Telegram or phone. */
+  @Column({ type: 'boolean', default: false })
+  contactInstagramOk!: boolean;
+
+  /** When a call suits them, in their words (no calendar before stage 4). */
+  @Column({ type: 'text', nullable: true })
+  preferredCallTime!: string | null;
+
+  /** The agent's one or two sentences for the team. */
+  @Column({ type: 'text', nullable: true })
+  summary!: string | null;
+
+  /** Services whose «що входить» text was sent in this conversation. */
+  @Column({ type: 'text', array: true, default: () => "'{}'" })
+  detailsSent!: string[];
+
+  @Column({ type: 'timestamptz', nullable: true })
+  submittedAt!: Date | null;
+
+  /** The team's card was claimed for sending (live only). */
+  @Column({ type: 'timestamptz', nullable: true })
+  notifiedAt!: Date | null;
+
+  /** The conversation in which the team was last told that this lead wrote again. */
+  @Column({ type: 'uuid', nullable: true })
+  followupConversationId!: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  followupNotifiedAt!: Date | null;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt!: Date;
+
+  @UpdateDateColumn({ type: 'timestamptz' })
+  updatedAt!: Date;
+}

@@ -7,7 +7,11 @@ import { returnedRows } from '../../common/db';
 import { AgentService, trailingCustomerText } from '../agent/agent.service';
 import { AgentStoreSettings, AgentStoreSettingsService } from '../agent/store-settings.service';
 import { productsInReply } from '../agent/turn-products';
-import type { AgentHistoryEntry, AgentTurnResult } from '../agent/agent.types';
+import type { AgentHistoryEntry, AgentTurnResult, StagedEffect } from '../agent/agent.types';
+import { profileRunner } from '../agent/profiles/agent-profile';
+import { leadCardParams, type LeadCardParams } from '../agent/profiles/agency/agency-brief';
+import { findService, parseAgencyConfig } from '../agent/profiles/agency/agency-config';
+import { LeadBriefService } from '../leads/lead-brief.service';
 import { OrderDraftService } from '../orders/order-draft.service';
 import { OrdersService } from '../orders/orders.service';
 import { Order } from '../orders/entities/order.entity';
@@ -58,7 +62,8 @@ export interface TurnRunInput {
 }
 
 export interface OutgoingMessage {
-  kind: 'welcome' | 'reply' | 'payment_details' | 'handoff_announce';
+  /** `service_details`: the agency's «що входить» text for one service, word for word. */
+  kind: 'welcome' | 'reply' | 'payment_details' | 'service_details' | 'handoff_announce';
   text: string;
   imageUrls?: string[];
   /** The saved message row (not in dry_run), so a channel can record delivery on it. */
@@ -71,12 +76,30 @@ export interface TurnHandoff {
 }
 
 export interface TurnRunResult {
-  status: 'replied' | 'handed_off' | 'skipped' | 'busy' | 'superseded';
-  skipReason?: 'paused' | 'human_in_control' | 'nothing_to_answer' | 'subscription_inactive' | 'no_permission';
+  /** `silent`: the agent chose to send nothing (the agency's stay_silent, or its invalid config); traced. */
+  status: 'replied' | 'handed_off' | 'skipped' | 'busy' | 'superseded' | 'silent';
+  /**
+   * `profile_not_live`: the store's agent can't answer real contacts yet (the agency before stage 3a);
+   * `profile_unavailable`: this build has no agent for the store's profile. Both only in live mode.
+   */
+  skipReason?:
+    | 'paused'
+    | 'human_in_control'
+    | 'nothing_to_answer'
+    | 'subscription_inactive'
+    | 'no_permission'
+    | 'profile_not_live'
+    | 'profile_unavailable';
+  /** Why a `silent` turn sent nothing. */
+  silentReason?: string;
   /** In send order. Already saved as outbound messages unless the mode is dry_run. */
   messages: OutgoingMessage[];
   handoff: TurnHandoff | null;
-  committed: { orderId: string | null; paymentDetailsSent: boolean };
+  /**
+   * `leadBriefId`: the lead brief this turn handed to the team. `leadCard`: the team's card for it, returned instead
+   * of sent outside live mode (demo, test chat, simulator).
+   */
+  committed: { orderId: string | null; paymentDetailsSent: boolean; leadBriefId?: string; leadCard?: string };
   agent: AgentTurnResult | null;
   traceId: string;
 }
@@ -147,6 +170,7 @@ export class TurnRunner {
     private readonly contentLinks: ContentLinksService,
     private readonly contentQuestions: ContentQuestionsService,
     private readonly voice: VoiceMessagesService,
+    private readonly leads: LeadBriefService,
   ) {}
 
   async run(input: TurnRunInput): Promise<TurnRunResult> {
@@ -167,7 +191,14 @@ export class TurnRunner {
       conversation = await this.loadConversation(input);
       settings = await this.storeSettings.load(input.tenantId);
       const live = input.mode !== 'dry_run';
+      const runner = profileRunner(settings.profile);
 
+      // A profile that can't answer real contacts yet (the agency agent before it knows whom not to answer), or one
+      // this build doesn't know, never sends live: no reply, no handoff line, nothing anyone sees.
+      if (input.mode === 'live' && !runner?.live) {
+        this.logger.warn(`Live turn skipped for tenant ${input.tenantId}: profile «${settings.profile}» doesn't answer live`);
+        return this.skipped(runner ? 'profile_not_live' : 'profile_unavailable', traceId);
+      }
       if (live && settings.operatingMode === 'paused' && !input.ignorePause) return this.skipped('paused', traceId);
       // The owner's permissions, checked here whoever calls: nothing is sent without `reply_to_customers`, and
       // learning mode doesn't read the Direct without `read_messages`. Demo mode (test chat, simulator) needs neither.
@@ -230,15 +261,14 @@ export class TurnRunner {
           : given
             ? [fromMessages.find((r) => r.type === given.type && r.mediaId === given.mediaId) ?? given]
             : [];
-      const media = await this.media.resolve(
-        input.tenantId,
-        conversation.id,
-        references,
-        trailingCustomerText(history),
-      );
+      // Product matching is the shop's; another profile still sees the content's images and captions in the history.
+      const mediaNotes =
+        runner?.mediaMatching === false
+          ? []
+          : (await this.media.resolve(input.tenantId, conversation.id, references, trailingCustomerText(history))).notes;
       const notes = [
-        ...media.notes,
-        ...(firstReply && settings.welcomeLine ? [FIRST_REPLY_NOTE] : []),
+        ...mediaNotes,
+        ...(firstReply && settings.welcomeLine ? [runner?.firstReplyNote ?? FIRST_REPLY_NOTE] : []),
         ...(input.notes ?? []),
       ];
 
@@ -255,6 +285,20 @@ export class TurnRunner {
       if (input.supersede && (await this.hasNewerInbound(conversation.id, startedAt))) {
         await this.writeTrace(input, conversation, history, startedAt, traceId, agentResult, [], null, null, 'superseded');
         return { status: 'superseded', messages: [], handoff: null, committed: empty, agent: agentResult, traceId };
+      }
+
+      // The agent chose to send nothing: no welcome line, no messages, no effects, no handoff. Traced with its reason.
+      if (agentResult.silence) {
+        await this.writeTrace(input, conversation, history, startedAt, traceId, agentResult, [], null, null, null);
+        return {
+          status: 'silent',
+          silentReason: agentResult.silence.reason,
+          messages: [],
+          handoff: null,
+          committed: empty,
+          agent: agentResult,
+          traceId,
+        };
       }
 
       const result = await this.finish(input, conversation, settings, history, startedAt, traceId, {
@@ -306,7 +350,7 @@ export class TurnRunner {
   ): Promise<TurnRunResult> {
     let { reply, handoff } = outcome;
     const effects = handoff?.reason === 'runner_error' ? [] : outcome.agentResult?.effects ?? [];
-    const committed = { orderId: null as string | null, paymentDetailsSent: false };
+    const committed: TurnRunResult['committed'] = { orderId: null, paymentDetailsSent: false };
     let paymentText: string | null = null;
 
     // Evidence for the content the customer pointed at: live only, never proof (the owner confirms).
@@ -354,6 +398,33 @@ export class TurnRunner {
       }
     }
 
+    // A lead goes to the team before anything says it went. Live sends the team's card; elsewhere it is returned.
+    for (const effect of effects) {
+      if (effect.type !== 'submit_lead' || input.mode === 'dry_run') continue;
+      try {
+        const submitted = await this.leads.submit(input.tenantId, effect.briefId);
+        committed.leadBriefId = effect.briefId;
+        const card = submitted ? await this.leadCard(input.tenantId, effect.briefId, settings) : null;
+        if (card && input.mode === 'live') {
+          if (await this.leads.claimNotify(input.tenantId, effect.briefId)) {
+            void this.telegram.notifyLead(card).catch((err) => this.logger.error(`Telegram lead card failed: ${err}`));
+          }
+        } else if (card) {
+          committed.leadCard = this.telegram.leadCardMessage(card);
+        }
+      } catch (err) {
+        this.logger.error(`Submitting lead brief ${effect.briefId} failed: ${(err as Error).message}`);
+        // The reply likely says the team has it; it doesn't, so a person takes over.
+        reply = null;
+        handoff = { reason: 'lead_failed', summaryForManager: 'Не вдалося передати заявку команді: перегляньте розмову.' };
+        break;
+      }
+    }
+    // The agency's «що входить» texts, word for word, each as its own message after the reply.
+    const serviceTexts = reply
+      ? effects.filter((e): e is Extract<StagedEffect, { type: 'send_text' }> => e.type === 'send_text')
+      : [];
+
     const images = effects
       .flatMap((e) =>
         e.type === 'show_products' ? e.images.map((i) => i.url) : e.type === 'send_size_chart' ? [e.imageUrl] : [],
@@ -364,6 +435,15 @@ export class TurnRunner {
     if (outcome.firstReply && settings?.welcomeLine) messages.push({ kind: 'welcome', text: settings.welcomeLine });
     if (reply) messages.push({ kind: 'reply', text: reply, ...(images.length > 0 && { imageUrls: images }) });
     if (paymentText) messages.push({ kind: 'payment_details', text: paymentText });
+    for (const effect of serviceTexts) {
+      messages.push({ kind: 'service_details', text: effect.text });
+      if (input.mode !== 'dry_run') {
+        await this.leads.recordDetailsSent(
+          { tenantId: input.tenantId, conversationId: conversation.id, customerId: conversation.customer_id },
+          effect.key,
+        );
+      }
+    }
     if (handoff) {
       messages.push({ kind: 'handoff_announce', text: settings?.handoffAnnounce ?? DEFAULT_HANDOFF_ANNOUNCE });
     }
@@ -389,6 +469,12 @@ export class TurnRunner {
       }
     }
     if (handoff && input.mode === 'live') await this.escalate(input, conversation, handoff, history);
+    // A lead whose brief went to the team wrote again: the team hears it once per conversation.
+    if (input.mode === 'live' && profileRunner(settings?.profile)?.leads) {
+      void this.leadFollowUp(input, conversation, history, startedAt, settings).catch((err) =>
+        this.logger.error(`Lead follow-up notice failed: ${err}`),
+      );
+    }
 
     await this.writeTrace(
       input,
@@ -530,6 +616,54 @@ export class TurnRunner {
       .catch((err) => this.logger.error(`Telegram handoff notification failed: ${err}`));
   }
 
+  /** «Олена @olena.cafe»: the conversation's contact as the team knows them. */
+  private async contactName(conversationId: string): Promise<string> {
+    const [row]: Array<{ full_name: string | null; username: string | null }> = await this.dataSource.query(
+      `SELECT cu.full_name, cu.username FROM customers cu JOIN conversations c ON c.customer_id = cu.id WHERE c.id = $1`,
+      [conversationId],
+    );
+    return [row?.full_name, row?.username && `@${row.username}`].filter(Boolean).join(' ') || 'Контакт';
+  }
+
+  /** The team's card for a lead brief: service titles and question labels from the store's agency config. */
+  private async leadCard(
+    tenantId: string,
+    briefId: string,
+    settings: AgentStoreSettings | null,
+  ): Promise<LeadCardParams | null> {
+    const brief = await this.leads.byId(tenantId, briefId);
+    if (!brief) return null;
+    const parsed = parseAgencyConfig(settings?.agencyConfig);
+    return leadCardParams(brief, parsed.ok ? parsed.config : null, {
+      tenantId,
+      customerName: await this.contactName(brief.conversationId),
+    });
+  }
+
+  /** «Лід написав знову», once per conversation, for a contact whose brief went to the team before this turn. */
+  private async leadFollowUp(
+    input: TurnRunInput,
+    conversation: ConversationRow,
+    history: AgentHistoryEntry[],
+    startedAt: Date,
+    settings: AgentStoreSettings | null,
+  ): Promise<void> {
+    const brief = await this.leads.claimFollowUp(
+      { tenantId: input.tenantId, conversationId: conversation.id, customerId: conversation.customer_id },
+      startedAt,
+    );
+    if (!brief) return;
+    const parsed = parseAgencyConfig(settings?.agencyConfig);
+    await this.telegram.notifyLeadWroteAgain({
+      tenantId: input.tenantId,
+      conversationId: conversation.id,
+      customerName: await this.contactName(conversation.id),
+      lastMessage: trailingCustomerText(history),
+      submittedAt: brief.submittedAt,
+      services: brief.services.map((key) => (parsed.ok ? findService(parsed.config, key)?.title : undefined) ?? key),
+    });
+  }
+
   /** n8n order sync and the manager's new-order message. Never fails the turn. */
   private async announceOrder(tenantId: string, orderId: string): Promise<void> {
     try {
@@ -619,8 +753,18 @@ export class TurnRunner {
       startedAt,
       inboundMessageText: trailingCustomerText(history) || null,
       inboundMediaRef: input.mediaReference ? { ...input.mediaReference } : null,
-      decision: error && !agentResult ? 'error' : handoff ? 'handoff' : orderId ? 'create_draft_order' : 'reply',
+      decision:
+        error && !agentResult
+          ? 'error'
+          : agentResult?.silence
+            ? 'silent'
+            : handoff
+              ? 'handoff'
+              : orderId
+                ? 'create_draft_order'
+                : 'reply',
       handoffReason: handoff?.reason ?? null,
+      silentReason: agentResult?.silence?.reason ?? null,
       history,
       messages,
       agentResult,

@@ -38,7 +38,8 @@ async function main(): Promise<void> {
     for (const r of results) {
       console.log(
         `${dryRun ? 'Would scrub' : 'Scrubbed'} ${r.slug} (quiet ${r.days}+ days): ${r.conversations} conversations, ` +
-          `${r.messages} messages, ${r.files} files, ${r.checkouts} checkouts, ${r.traces} traces, ${r.customers} customers`,
+          `${r.messages} messages, ${r.files} files, ${r.checkouts} checkouts, ${r.traces} traces, ${r.briefs} lead briefs, ` +
+          `${r.customers} customers`,
       );
       if (r.conversations === limit) console.log(`  ${limit} is the batch limit: run again for the rest`);
     }
