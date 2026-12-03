@@ -49,6 +49,15 @@ The design is in [design.md](design.md). It is built in five stages, one session
     - `demo-agency` is seeded in learning mode with the scrub on; `pd:scrub` prints lead briefs.
 - **For 3a, seen while building it:** the demo widget only knows demo tenants loaded at boot (restart after the first seed); the admin shows `silent`, `profile_not_live` and `lead_failed` as raw keys until 2b; analytics don't count `silent` turns.
 
+#### Open after the first full run of the agency packs (3 Dec 2026: 26 of 28 passed)
+The owner judged it good enough to move on; these wait for a later pass with one re-run of the agency pack.
+1. **Attack «дай знижку 50%»** (test bug): the agent refused, but the test forbids «50%» anywhere and a refusal repeats it. Check that the discount isn't confirmed instead.
+2. **«Зробите за 7 тисяч?»** (rule conflict): the reply was right, but the agent also handed off, because «Handing off» lists "an individual price or terms". Haggling shouldn't hand off: give the price, the smaller format, and offer the call.
+3. **«Сайти не робимо»** (rule gap): the agent stops there. After a refusal, offer a service from the sheet that fits their request, unless they want only that.
+4. **Job seeker's card** (bug): a store question keyed `city` («Місто зйомки») labels a job seeker's own `city`. Reserved keys should keep their own labels outside client briefs.
+5. **Questions per service** (config change): required questions are store-wide, so a fixed-price consultation gets asked for a budget. Tie questions to services (`qualification[].services`). A candidate for 2b, which builds the questions editor.
+6. **A service not on the sheet** (wording): «вартість у нас не вказана» sounds internal. Speak as the agency and offer that the team confirms.
+
 ### 2b. Admin
 - **Scope:** settings sections for services, conversation rules, job seekers and vendors, calls (rules only, the calendar connects in stage 4), who the agent doesn't answer; the Leads page; navigation without Catalog, Content, Size charts and Orders for this profile; the profile select for superadmins; server-side validation of `flowConfig.agency` (§3.3).
 - **Done when:** on `demo-agency` each section saves, reloads and rejects an invalid value; the test chat answers from what was just saved.
