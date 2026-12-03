@@ -93,7 +93,9 @@ export function contactDetailsIn(text: string, opts: { bareHandles?: boolean } =
   const handles = [...rest.matchAll(HANDLE)].map((m) => m[1].toLowerCase().replace(/\.+$/, ''));
   const bare = opts.bareHandles ? (rest.match(BARE_HANDLE) ?? []).map((h) => h.toLowerCase()) : [];
   // A phone starts with +, 380 or a local 0; «18 000 - 26 000» is a price range, not a number to call.
-  const phones = (rest.match(PHONE) ?? [])
+  // Typed as a plain list: on `RegExpMatchArray | never[]`, `filter`'s parameter can resolve to `never` (ts-node did).
+  const phoneLike: string[] = rest.match(PHONE) ?? [];
+  const phones = phoneLike
     .filter((p) => /^\+|^\(?0|^380/.test(p.trim()))
     .map((p) => p.replace(/\D/g, ''))
     .filter((d) => d.length >= 10 && d.length <= 13)

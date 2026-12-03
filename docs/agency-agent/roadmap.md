@@ -18,7 +18,7 @@ The design is in [design.md](design.md). It is built in five stages, one session
 ## How to start a stage
 1. Open a fresh session (or brief a sub-agent). Read [design.md](design.md), this file and [code-map.md](code-map.md), which says where the shop agent's code is and what it assumes.
 2. Plan that stage in plan mode: the design gives the structure, the plan names the exact changes.
-3. Build it, with unit tests. Paid simulator runs are started by the owner.
+3. Build it, with unit tests. Paid simulator runs are started by the owner. Before handing over, check that the simulator's entry point compiles: `npm run simulate -- --list` is free and loads every scenario pack through ts-node, which caught a type error that `tsc` and the unit tests passed (stage 2a).
 4. Update the status table here and anything the stage taught us in `design.md`; update `CLAUDE.md` when behaviour changed.
 
 ## Stages
