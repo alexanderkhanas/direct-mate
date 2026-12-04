@@ -101,7 +101,7 @@ export function leadListFilters(query: LeadListQuery): LeadListFilters {
 /** A row for the page. `config` null (missing or invalid): keys stand in for titles and labels, nothing is "missing". */
 export function toLeadListItem(row: LeadRow, config: AgencyConfig | null): LeadListItem {
   const brief = viewOf(row);
-  const label = (key: string) => (config ? labelFor(key, config) : key);
+  const label = (key: string) => (config ? labelFor(key, config, brief.kind) : key);
   const known = new Set(config ? config.qualification.map((q) => q.key) : []);
   const order = [
     ...(config?.qualification ?? []).map((q) => q.key).filter((key) => brief.answers[key]),

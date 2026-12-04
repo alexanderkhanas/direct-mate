@@ -247,8 +247,9 @@ export function agencyHandoffTool() {
       'Pass the conversation to a person from the agency. Only when: they ask for a person, or say yes after you ' +
       'offered that the team answers (customer_asked_for_human); you can\'t follow the conversation even after ' +
       'asking once what they mean (lost_context); they need what only a person can decide: a complaint, a dispute ' +
-      'about work or payment, an individual price or terms, a contract, moving or cancelling a call (needs_person). ' +
-      'Never for anything else. After this call you write your reply.',
+      'about work or payment, a contract, moving or cancelling a call (needs_person). Never for anything else: not ' +
+      'for a request for a lower price, and not for a question you have no answer to. After this call you write ' +
+      'your reply.',
     inputSchema: z.object({
       reason: z.enum(AGENCY_HANDOFF_REASONS),
       summaryForManager: z

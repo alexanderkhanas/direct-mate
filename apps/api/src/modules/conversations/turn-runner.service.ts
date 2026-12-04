@@ -609,10 +609,13 @@ export class TurnRunner {
         if (effect.type === 'lead_update') byBrief.set(effect.briefId, [...(byBrief.get(effect.briefId) ?? []), effect.changes]);
       }
       for (const [briefId, changes] of byBrief) {
+        // The brief's kind: a job seeker's city is «Місто», not a store question with the same key.
+        const kind = (await this.leads.byId(input.tenantId, briefId).catch(() => null))?.kind;
         const params = leadUpdateParams(changes, this.agencyConfig(settings), {
           tenantId: input.tenantId,
           conversationId: conversation.id,
           customerName: await this.contactName(conversation.id),
+          kind,
         });
         if (input.mode === 'live') {
           void this.telegram.notifyLeadUpdate(params).catch((err) => this.logger.error(`Lead update for ${briefId} failed: ${err}`));

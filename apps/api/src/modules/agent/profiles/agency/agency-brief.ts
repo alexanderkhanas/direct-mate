@@ -68,9 +68,14 @@ export function changesBetween(before: LeadBriefView, after: LeadBriefView): Lea
   return Object.keys(changes).length > 0 ? changes : null;
 }
 
-/** A key's short name for the team: the question's label, else a reserved key's. */
-export function labelFor(key: string, config: AgencyConfig): string {
+/**
+ * A key's short name for the team: the question's label, else a reserved key's. Outside a client's brief (`kind`) a
+ * reserved key keeps its own name: a job seeker's `city` is their city, not a store question that happens to share
+ * the key («Місто зйомки»).
+ */
+export function labelFor(key: string, config: AgencyConfig, kind?: LeadKind | null): string {
   if (key === 'contact') return CONTACT_LABEL;
+  if (kind && kind !== 'client' && RESERVED_LABELS[key]) return RESERVED_LABELS[key];
   return config.qualification.find((q) => q.key === key)?.label ?? RESERVED_LABELS[key] ?? key;
 }
 
@@ -166,11 +171,14 @@ export interface LeadUpdateParams {
   phone: string | null;
 }
 
-/** The addition for one brief, from this turn's changes merged in order: labels and titles from the config. */
+/**
+ * The addition for one brief, from this turn's changes merged in order: labels and titles from the config. `kind`:
+ * the brief's, so a job seeker's or a vendor's reserved keys keep their own labels.
+ */
 export function leadUpdateParams(
   changes: LeadChanges[],
   config: AgencyConfig | null,
-  meta: { tenantId: string; conversationId: string; customerName: string },
+  { kind, ...meta }: { tenantId: string; conversationId: string; customerName: string; kind?: LeadKind | null },
 ): LeadUpdateParams {
   const merged: LeadChanges = {};
   for (const c of changes) {
@@ -188,7 +196,7 @@ export function leadUpdateParams(
   return {
     ...meta,
     services: (merged.services ?? []).map((key) => (config ? findService(config, key)?.title : undefined) ?? key),
-    answers: order.map((key) => ({ label: config ? labelFor(key, config) : key, value: answers[key] })),
+    answers: order.map((key) => ({ label: config ? labelFor(key, config, kind) : key, value: answers[key] })),
     preferredCallTime: merged.preferredCallTime ?? null,
     telegram: merged.telegram ?? null,
     phone: merged.phone ?? null,
@@ -201,7 +209,7 @@ export function leadCardParams(
   config: AgencyConfig | null,
   meta: { tenantId: string; customerName: string },
 ): LeadCardParams {
-  const label = (key: string) => (config ? labelFor(key, config) : key);
+  const label = (key: string) => (config ? labelFor(key, config, brief.kind) : key);
   const known = new Set(config ? config.qualification.map((q) => q.key) : []);
   const ordered = [
     ...(config?.qualification ?? []).map((q) => q.key).filter((k) => brief.answers[k]),

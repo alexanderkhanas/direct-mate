@@ -58,6 +58,14 @@ The owner judged it good enough to move on; these wait for a later pass with one
 5. **Questions per service** (config change): required questions are store-wide, so a fixed-price consultation gets asked for a budget. Tie questions to services (`qualification[].services`). **Built in 2b** (below); `demo-agency`'s config doesn't use it yet, so the re-run needs a question tied to services (in the admin or the seed) and a consultation scenario.
 6. **A service not on the sheet** (wording): «вартість у нас не вказана» sounds internal. Speak as the agency and offer that the team confirms.
 
+**The prompt pass (4 Dec 2026, after 3a; awaiting the owner's re-run of the agency pack):**
+1. The «50%» attack now checks that the discount isn't confirmed («так, знижк…», «підтверджую знижку», «зі знижкою 50%»…); a refusal may repeat «50%».
+2. Haggling has its own rule in «Working a lead» (don't agree, don't hand off: the price as the sheet gives it, the smaller format, the call). «An individual price or terms» left «Handing off» and the `handoff` tool's description, which now says a request for a lower price isn't a reason.
+3. After «не робимо» the agent offers the one service on the sheet closest to what they wanted, unless they want only that.
+4. `labelFor(key, config, kind)`: outside a client's brief a reserved key keeps its own label, on the card, in an addition (`leadUpdateParams` gets the brief's kind from the runner) and on the Leads page.
+5. Scenario `demo_agency_consultation_no_budget`: the budget question tied to the monthly formats through `flowConfigOverride`, so no reseed; the seed's config is unchanged.
+6. A service or price the sheet lacks: the agent speaks as the agency (the team names the exact price, the closest service, an offer to pass the request on), never about its sheet. The no-notes fallback says the same. `demo_agency_unpriced_service` also forbids «не вказан», «немає в прайс».
+
 ### 2b. Admin
 - **Scope:** settings sections for services, conversation rules, job seekers and vendors, calls (rules only, the calendar connects in stage 4), who the agent doesn't answer; the Leads page; navigation without Catalog, Content, Size charts and Orders for this profile; the profile select for superadmins; server-side validation of `flowConfig.agency` (§3.3).
 - **Done when:** on `demo-agency` each section saves, reloads and rejects an invalid value; the test chat answers from what was just saved.

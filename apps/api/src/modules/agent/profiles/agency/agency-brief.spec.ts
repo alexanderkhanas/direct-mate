@@ -1,6 +1,6 @@
 import { DEMO_AGENCY_CONFIG } from '../../../../scripts/seed/knowledge/demo-agency';
 import type { LeadBriefView } from '../../../leads/lead-brief.service';
-import { describeBrief, leadCardParams, missingFor, requiredOpen } from './agency-brief';
+import { describeBrief, labelFor, leadCardParams, leadUpdateParams, missingFor, requiredOpen } from './agency-brief';
 import { parseAgencyConfig, type AgencyConfig } from './agency-config';
 
 /** The demo config with its budget question asked only for the monthly services, not a consultation. */
@@ -47,5 +47,30 @@ describe('missingFor with questions tied to services', () => {
     const plain = parseAgencyConfig(DEMO_AGENCY_CONFIG);
     if (!plain.ok) throw new Error(plain.errors.join('; '));
     expect(missingFor(brief(['consultation']), plain.config).beforeSubmit).toEqual(['niche', 'goal', 'budget', 'contact']);
+  });
+});
+
+describe("a reserved key's label outside a client's brief", () => {
+  // The demo store asks clients «У якому місті знімаємо?» under the key `city`, labelled «Місто зйомки».
+  it("keeps a job seeker's and a vendor's city their own, and a client's the store question's", () => {
+    expect(labelFor('city', SCOPED)).toBe('Місто зйомки');
+    expect(labelFor('city', SCOPED, 'client')).toBe('Місто зйомки');
+    expect(labelFor('city', SCOPED, 'job_seeker')).toBe('Місто');
+    expect(labelFor('city', SCOPED, 'vendor')).toBe('Місто');
+    // A store question that isn't a reserved key keeps its label whoever answers it.
+    expect(labelFor('budget', SCOPED, 'job_seeker')).toBe('Бюджет');
+  });
+
+  it('labels the card and an addition by the kind of the brief', () => {
+    const seeker: LeadBriefView = { ...brief([], { city: 'Львів' }), kind: 'job_seeker' };
+    expect(leadCardParams(seeker, SCOPED, { tenantId: 't1', customerName: 'Марко' }).answers).toEqual([{ label: 'Місто', value: 'Львів' }]);
+    const client: LeadBriefView = brief(['tiktok'], { city: 'Київ' });
+    expect(leadCardParams(client, SCOPED, { tenantId: 't1', customerName: 'Ірина' }).answers).toEqual([{ label: 'Місто зйомки', value: 'Київ' }]);
+
+    const meta = { tenantId: 't1', conversationId: 'c1', customerName: 'Марко' };
+    const update = leadUpdateParams([{ answers: { city: 'Львів' } }], SCOPED, { ...meta, kind: 'job_seeker' });
+    expect(update.answers).toEqual([{ label: 'Місто', value: 'Львів' }]);
+    expect(update).not.toHaveProperty('kind');
+    expect(leadUpdateParams([{ answers: { city: 'Київ' } }], SCOPED, meta).answers).toEqual([{ label: 'Місто зйомки', value: 'Київ' }]);
   });
 });

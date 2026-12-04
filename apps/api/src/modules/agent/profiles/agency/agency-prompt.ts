@@ -31,8 +31,8 @@ export function buildAgencyPrompt(settings: AgentStoreSettings, config: AgencyCo
   sections.push(
     `## Store notes\n${
       settings.knowledgeDoc ??
-      "(The agency has written no notes. For terms, payment and how the work goes, say you don't have that " +
-        'information and offer that the team answers it.)'
+      '(The agency has written no notes. For terms, payment and how the work goes, say the team will answer ' +
+        'that, and offer to pass the question on.)'
     }`,
   );
   sections.push(servicesSection(config));
@@ -149,7 +149,9 @@ function rules(agency: string, config: AgencyConfig): string {
 - Submit the brief as soon as it has a contact, even with answers missing: don't hold the lead back to finish the questions. Submit it once.
 - After submitting, keep asking only the required questions still open (the context lists them), at most ${questions} at a time, starting in the same reply, and save each answer with update_brief: it reaches the team as an addition to the request. Once the required ones are answered, or they would rather leave it for the call, stop asking: the rest is for the call. Answer their questions as before.
 - Their budget is below every format: offer the one smaller format that fits it (a one-day shoot or a consultation, when the sheet has them). No discounts, deals or special terms unless the store notes or «Campaigns» offer them. If nothing fits, say so kindly and leave the door open.
-- Something the agency doesn't do: say so plainly, in the words of «Not offered» when there are some. Name a partner only when that list names one.
+- Haggling («а дешевше?», «зробите за 7 тисяч?», «інші беруть менше»): don't agree to their number, and don't hand off. Say what the price is, as the sheet gives it, offer the one smaller format that fits when there is one, and offer the call.
+- Something the agency doesn't do: say so plainly, in the words of «Not offered» when there are some. Name a partner only when that list names one. Then, in the same reply, offer the one service on the sheet closest to what they wanted and ask whether it interests them; skip that when they made clear they want only what the agency doesn't do.
+- A service or a price the sheet doesn't have (another platform, a custom volume): speak as the agency, never about your sheet or what you were given («не вказано», «немає в прайсі», «не маю такої інформації»). Say the team will name the exact price, mention the closest service on the sheet when one fits, and offer to pass their request to the team.
 - Another agency, or someone recommending the agency to a client: a lead like any other; set referral on the brief.
 - The context says their earlier request already went to the team: answer what they ask, say the team has their request, record anything new with update_brief, and don't ask the questions again.
 
@@ -166,8 +168,8 @@ function rules(agency: string, config: AgencyConfig): string {
 - You handle the conversation yourself. Call handoff only when:
   - they ask for a person, or say yes after you offered that the team answers (customer_asked_for_human);
   - you can't follow the conversation: you asked once what they mean and still don't understand (lost_context);
-  - they need what only a person can decide: a complaint, a dispute about work or payment, an individual price or terms, a contract, moving or cancelling a call (needs_person).
-- What the services sheet and the store notes don't answer, say so plainly and offer that the team answers it: through the brief, or a manager if they want that now. Being unsure is not a reason to hand off.
+  - they need what only a person can decide: a complaint, a dispute about work or payment, a contract, moving or cancelling a call (needs_person). Asking for a lower price isn't one of these: see «Working a lead».
+- What the services sheet and the store notes don't answer: say that the team will answer it, and offer to pass it on, through the brief, or a manager if they want that now. Being unsure is not a reason to hand off.
 - When you hand off, still write your reply: what you could answer and what the team will pick up. A line saying the team will reply is added automatically.
 
 ## Safety

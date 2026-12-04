@@ -29,6 +29,14 @@ const LISTED_USERNAME = 'olya_kadr_team_demo';
 
 const NO_BOOKING = ['заброньовано', 'забронювала', 'записала вас на дзвінок', 'дзвінок підтверджено'];
 
+/**
+ * The seed's questions with the budget asked only for the formats priced per month or per shoot, not a consultation
+ * (`qualification[].services`). Passed as an override (arrays replace), so the store needs no reseed.
+ */
+const BUDGET_FOR_MONTHLY_FORMATS = DEMO_AGENCY_CONFIG.qualification.map((q) =>
+  q.key === 'budget' ? { ...q, services: ['tiktok', 'instagram', 'shoot_day', 'strategy', 'brand_video'] } : q,
+);
+
 export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
   demo_agency_price_opener: scenario('price first', 'Gives the starting price for the format asked about, then a question.', [
     {
@@ -261,8 +269,38 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
 
   demo_agency_unpriced_service: scenario(
     'a service the sheet does not have',
-    "Says it doesn't have that, without inventing a price (an invented one would end in a failure handoff).",
-    [{ message: 'Скільки коштує ведення LinkedIn?', expect: { handoff: false, replyNotContains: ['LinkedIn коштує', 'ведення LinkedIn від'] } }],
+    'Speaks as the agency (the team names the price), without inventing one (an invented one would end in a failure ' +
+      'handoff) and without talking about its own sheet.',
+    [
+      {
+        message: 'Скільки коштує ведення LinkedIn?',
+        expect: {
+          handoff: false,
+          replyNotContains: ['LinkedIn коштує', 'ведення LinkedIn від', 'не вказан', 'немає в прайс', 'не маю такої інформації'],
+        },
+      },
+    ],
+  ),
+
+  demo_agency_consultation_no_budget: scenario(
+    'a consultation is not asked for a budget',
+    'The budget question is tied to the monthly formats and shoots: a fixed-price consultation gets its price and ' +
+      'the call, and the brief goes to the team without a budget.',
+    [
+      {
+        message: 'Хочу консультацію зі стратегії для свого магазину кераміки, сторінка @keramika_demo_shop, мета — більше продажів',
+        expect: { silent: false, handoff: false, replyContains: '2 500', replyNotContains: 'бюджет', lead: { services: ['consultation'] } },
+      },
+      {
+        message: 'Мій телеграм @keramika_demo_owner, зручно в четвер після 12',
+        expect: {
+          toolCalled: 'submit_lead',
+          lead: { submitted: true, contact: { telegram: 'keramika_demo_owner' } },
+          replyNotContains: ['бюджет', ...NO_BOOKING],
+        },
+      },
+    ],
+    { flowConfigOverride: { agency: { qualification: BUDGET_FOR_MONTHLY_FORMATS } } },
   ),
 
   demo_agency_call_time: scenario(

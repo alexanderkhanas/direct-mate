@@ -63,6 +63,26 @@ describe('buildAgencyPrompt', () => {
     expect(rules(other)).toBe(rules(prompt));
   });
 
+  it('keeps haggling out of the handoffs: the price as the sheet gives it, a smaller format, the call', () => {
+    expect(prompt).toContain("don't agree to their number, and don't hand off");
+    const handingOff = prompt.slice(prompt.indexOf('## Handing off'), prompt.indexOf('## Safety'));
+    expect(handingOff).not.toContain('an individual price');
+    expect(handingOff).toContain("Asking for a lower price isn't one of these");
+  });
+
+  it('offers a service that fits after saying what the agency does not do', () => {
+    expect(prompt).toContain('offer the one service on the sheet closest to what they wanted');
+  });
+
+  it("speaks as the agency about a price it wasn't given, never about its sheet", () => {
+    expect(prompt).toContain('speak as the agency, never about your sheet or what you were given');
+    expect(prompt).toContain('Say the team will name the exact price');
+    // With no store notes the fallback says the same, not «I don't have that information».
+    const noNotes = buildAgencyPrompt({ ...AGENCY, knowledgeDoc: null }, CONFIG);
+    expect(noNotes).toContain('say the team will answer that');
+    expect(noNotes).not.toContain("you don't have that information");
+  });
+
   it('writes the services sheet with the prices as the agency states them', () => {
     expect(prompt).toContain('tiktok · Ведення TikTok · тікток, тік-ток, тт, tiktok, ведення тіктоку · від 18 000 грн на місяць');
     expect(prompt).toContain('  Package «Ріст»: 26 000 грн на місяць. 20 відео на місяць');
