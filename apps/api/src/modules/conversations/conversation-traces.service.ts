@@ -20,6 +20,17 @@ export interface PersistAgentTurnInput {
   handoffReason: string | null;
   /** Why a `silent` turn sent nothing. */
   silentReason?: string | null;
+  /**
+   * The agency agent's engagement decision (`EngagementService`): its rule goes to `engagement_rule`, and the rule,
+   * the screen's verdict, model and time to `guard_results.engagement`, also on a silent turn with no agent call.
+   */
+  engagement?: {
+    rule: string;
+    verdict?: string;
+    screen?: { model: string; ms: number; error?: string };
+    /** Why the agency settings don't parse (`config_invalid`). */
+    detail?: string;
+  } | null;
   history: AgentHistoryEntry[];
   messages: Array<{ kind: string; text: string; imageUrls?: string[] }>;
   agentResult: AgentTurnResult | null;
@@ -78,6 +89,14 @@ export class ConversationTracesService {
       const steps = (agent?.steps ?? []).flatMap((s) =>
         s.toolCalls.map((c) => `[${s.attempt}] ${c.toolName} ${JSON.stringify(c.input)}`),
       );
+      const engagement = input.engagement
+        ? {
+            rule: input.engagement.rule,
+            ...(input.engagement.verdict && { verdict: input.engagement.verdict }),
+            ...(input.engagement.screen && input.engagement.screen),
+            ...(input.engagement.detail && { detail: input.engagement.detail }),
+          }
+        : null;
       await this.repo.insert({
         traceId: input.traceId,
         source: input.source,
@@ -92,6 +111,7 @@ export class ConversationTracesService {
         decision: input.decision,
         handoffReason: input.handoffReason,
         silentReason: input.silentReason ?? null,
+        engagementRule: engagement?.rule ?? null,
         traceSteps: [`mode: ${input.mode}`, ...steps],
         recentMessages: input.history.map((h) => ({
           role: h.role,
@@ -102,8 +122,15 @@ export class ConversationTracesService {
         error: input.error ? ({ name: 'AgentTurnError', message: input.error } as ConversationTraceError) : null,
         agentSteps: (agent?.steps ?? null) as any,
         guardResults: agent
-          ? ({ attempts: agent.attempts, effects: agent.effects, ...(agent.silence && { silence: agent.silence }) } as any)
-          : null,
+          ? ({
+              attempts: agent.attempts,
+              effects: agent.effects,
+              ...(agent.silence && { silence: agent.silence }),
+              ...(engagement && { engagement }),
+            } as any)
+          : engagement
+            ? ({ engagement } as any)
+            : null,
         model: agent?.model ?? null,
         usage: agent
           ? ({ ...agent.usage, durationMs: agent.durationMs, ...(agent.images && { images: agent.images }) } as any)

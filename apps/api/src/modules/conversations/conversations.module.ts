@@ -21,6 +21,9 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { TurnRunner } from './turn-runner.service';
 import { HistoryBuilder } from './history.builder';
 import { MediaContextResolver } from './media-context.resolver';
+import { EngagementService } from './engagement/engagement.service';
+import { EngagementScreen } from './engagement/engagement-screen';
+import { EngagementController } from './engagement/engagement.controller';
 
 @Module({
   imports: [
@@ -41,13 +44,15 @@ import { MediaContextResolver } from './media-context.resolver';
     OrdersModule,
     NotificationsModule,
   ],
-  controllers: [ConversationsController, ConversationReplyController],
+  controllers: [ConversationsController, ConversationReplyController, EngagementController],
   providers: [
     ConversationsService,
     ConversationTracesService,
     TurnRunner,
     HistoryBuilder,
     MediaContextResolver,
+    EngagementService,
+    EngagementScreen,
   ],
   exports: [ConversationsService, ConversationTracesService, TurnRunner],
 })

@@ -9,6 +9,7 @@ import { IntegrationsService } from '../../integrations/integrations.service';
 import { ConversationsService } from '../../conversations/conversations.service';
 import { TurnRunner, TurnRunResult } from '../../conversations/turn-runner.service';
 import { AgentStoreSettingsService } from '../../agent/store-settings.service';
+import { profileRunner } from '../../agent/profiles/agent-profile';
 import { CryptoService } from '../../../common/crypto.service';
 import { withRetry } from '../../../common/retry';
 import { openAiProviderOptions } from '../../../common/openai';
@@ -113,6 +114,11 @@ export class InstagramCommentService {
       return;
     }
     const settings = await this.storeSettings.load(tenantId);
+    // Comments are the shop's: the screen and the note to the agent are written for it. The agency ignores them.
+    if (!profileRunner(settings.profile)?.comments) {
+      this.logger.debug(`Comment ignored: the agent of store ${tenantId} doesn't answer comments`);
+      return;
+    }
     if (settings.operatingMode !== 'active') {
       this.logger.debug(`Comment ignored: store ${tenantId} is ${settings.operatingMode}`);
       return;

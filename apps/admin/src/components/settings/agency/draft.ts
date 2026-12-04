@@ -220,11 +220,26 @@ function without(o: Extra, optional: string[]): Record<string, unknown> {
 
 const priceOut = (p: PriceDraft) => without(p, ['unit']);
 
-/** Usernames one per line as typed: trimmed, without @, blanks and repeats dropped (case aside). */
+/**
+ * A never-answer entry as the server reads it (`usernameKey` in
+ * apps/api/src/modules/conversations/engagement/engagement-rules.ts), in the owner's capitalisation: trimmed, a pasted
+ * profile link («https://www.instagram.com/olena.cafe/?igsh=…») reduced to its last path segment, a leading @ dropped.
+ * The server compares the result in lower case.
+ */
+export function usernameOf(entry: string): string {
+  let value = entry.trim();
+  if (value.includes('/')) {
+    const path = value.split(/[?#]/)[0].replace(/\/+$/, '');
+    value = path.slice(path.lastIndexOf('/') + 1);
+  }
+  return value.replace(/^@+/, '').trim();
+}
+
+/** Usernames one per line as typed, each reduced to the handle (`usernameOf`); blanks and repeats dropped (case aside). */
 export function normalizeUsernames(lines: string[]): string[] {
   const seen = new Map<string, string>();
   for (const line of lines) {
-    const name = line.trim().replace(/^@+/, '').trim();
+    const name = usernameOf(line);
     if (name && !seen.has(name.toLowerCase())) seen.set(name.toLowerCase(), name);
   }
   return [...seen.values()];

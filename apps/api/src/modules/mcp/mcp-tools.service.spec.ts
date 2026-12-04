@@ -241,8 +241,21 @@ describe('McpToolsService', () => {
       const { tools, storeConfig, events } = setup({ done: ['products', 'instagram'] });
       storeConfig.setOperatingMode.mockResolvedValue({ ok: false, missing: ['knowledge'] });
       const result = await tools.goLive('t1', { mode: 'active', confirmed: true });
-      expect(result.error).toMatchObject({ code: 'not_ready', details: { missing: ['knowledge'] } });
+      expect(result.error).toMatchObject({
+        code: 'not_ready',
+        message: 'The store is not ready to be turned on',
+        details: { missing: ['knowledge'] },
+      });
       expect(events.record).not.toHaveBeenCalled();
+    });
+
+    it("words an agency store's missing settings and Telegram chat, which the keys alone don't explain", async () => {
+      const { tools, storeConfig } = setup({ done: ['instagram'] });
+      storeConfig.setOperatingMode.mockResolvedValue({ ok: false, missing: ['agency_config', 'telegram'] });
+      const result = await tools.goLive('t1', { mode: 'active', confirmed: true });
+      expect(result.error).toMatchObject({ code: 'not_ready', details: { missing: ['agency_config', 'telegram'] } });
+      expect(result.error?.message).toContain('the agency settings (services and prices, what to find out) are missing or have errors');
+      expect(result.error?.message).toContain('no Telegram chat is connected, so the lead cards would reach nobody: connect_telegram');
     });
 
     it('names the permission active mode needs', async () => {

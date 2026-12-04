@@ -73,7 +73,8 @@ export const CLEAR_BRIEFS = `
  * The conversation's traces lose everything the customer or the agent wrote:
  * the history given to the agent, tool inputs and results, replies, guard
  * findings. What stays is technical: model, usage, timing, decision, handoff
- * and silent reasons, error, and each step's tool names (the analytics funnel counts them).
+ * and silent reasons, the engagement rule, error, and each step's tool names
+ * (the analytics funnel counts them).
  */
 export const CLEAR_TRACES = `
   UPDATE conversation_traces t
@@ -93,9 +94,11 @@ export const CLEAR_TRACES = `
  * Customers with nothing left to scrub: quiet for the store's number of days in
  * every conversation, each scrubbed since its last message. Their Instagram id
  * stays (replies need it); the username comes back from the profile with their
- * next message.
+ * next message. The agency agent's standing (`agent_standing`, its reason and
+ * dates) stays too: codes and dates, no personal data, so a muted contact stays
+ * muted (the never-answer list's mute outlives the username it matched).
  */
-const CLEAR_CUSTOMERS = `
+export const CLEAR_CUSTOMERS = `
   UPDATE customers cu
      SET username = NULL, full_name = NULL, phone = NULL, metadata = NULL, updated_at = now()
    WHERE cu.tenant_id = $1

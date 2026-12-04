@@ -163,10 +163,42 @@ describe('TelegramService: the agency lead card', () => {
     expect(service.leadCardMessage({ ...CARD, kind: 'job_seeker', referral: true })).toContain('🧑‍🎨 Нова заявка · Кандидат');
   });
 
-  it('sends the card to every chat the store connected', async () => {
+  it('sends the card to every chat the store connected, its request exactly as before when it has no buttons', async () => {
     const { service, calls } = setup(['111', '222']);
     await service.notifyLead(CARD);
     expect(calls.map((c) => (c.body as { chat_id: string }).chat_id)).toEqual(['111', '222']);
+    expect(calls[0]).toEqual({ method: 'sendMessage', body: { chat_id: '111', text: service.leadCardMessage(CARD) } });
+  });
+
+  it('puts «Не лід — не відповідати» under the card as one inline button', async () => {
+    const { service, calls } = setup(['111']);
+    await service.notifyLead(CARD, [{ text: 'Не лід — не відповідати', data: 'eg:m:c-1' }]);
+    expect(calls).toEqual([
+      {
+        method: 'sendMessage',
+        body: {
+          chat_id: '111',
+          text: service.leadCardMessage(CARD),
+          reply_markup: { inline_keyboard: [[{ text: 'Не лід — не відповідати', callback_data: 'eg:m:c-1' }]] },
+        },
+      },
+    ]);
+  });
+
+  it('keeps every other notice a plain message', async () => {
+    const { service, calls } = setup(['111']);
+    await service.notifyHandoff({ tenantId: 't1', customerName: 'Олена', reason: 'needs_person', conversationId: 'c1' });
+    await service.notifyLeadUpdate({
+      tenantId: 't1',
+      conversationId: 'c1',
+      customerName: 'Олена',
+      services: [],
+      answers: [],
+      preferredCallTime: null,
+      telegram: null,
+      phone: null,
+    });
+    for (const call of calls) expect(Object.keys(call.body as object).sort()).toEqual(['chat_id', 'text']);
   });
 
   it('writes «➕ Доповнення до заявки» with only what was added', () => {

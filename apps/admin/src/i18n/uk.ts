@@ -494,8 +494,10 @@ export const uk = {
     requirement_knowledge: 'заповніть «Що знає AI-агент»',
     requirement_reply_permission: 'дозвольте AI-агенту відповідати клієнтам (нижче, «Дозволи для Instagram»)',
     requirement_read_permission: 'дозвольте DirectMate читати Direct (нижче, «Дозволи для Instagram»)',
-    requirement_profile_not_live: 'дочекайтеся оновлення: AI-агент агенції поки працює лише в режимі навчання',
-    agency_active_later: 'Для агенції — пізніше: поки AI-агент вчиться і нічого не надсилає клієнтам.',
+    requirement_agency_config: 'заповніть налаштування агенції без помилок і збережіть (нижче, «Агенція»)',
+    requirement_telegram: 'підключіть Telegram, куди надходитимуть заявки (сторінка «Підключення»)',
+    requirement_profile_not_live: 'дочекайтеся оновлення: цей AI-агент ще не вміє відповідати клієнтам',
+    agency_active_note: 'Перш ніж увімкнути, додайте команду й поточних клієнтів у «Кому AI-агент не відповідає» (нижче, розділ «Агенція»).',
   },
 
   // Testing (extended)

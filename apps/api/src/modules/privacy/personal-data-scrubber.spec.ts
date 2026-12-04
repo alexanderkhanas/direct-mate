@@ -1,7 +1,7 @@
 jest.mock('fs/promises', () => ({ unlink: jest.fn(async () => undefined) }));
 
 import { unlink } from 'fs/promises';
-import { CLEAR_BRIEFS, CLEAR_TRACES, PersonalDataScrubber } from './personal-data-scrubber';
+import { CLEAR_BRIEFS, CLEAR_CUSTOMERS, CLEAR_TRACES, PersonalDataScrubber } from './personal-data-scrubber';
 import type { MessageAttachment } from '../conversations/entities/message.entity';
 
 interface Row {
@@ -114,8 +114,14 @@ describe('PersonalDataScrubber', () => {
     expect(CLEAR_BRIEFS).not.toMatch(/\b(kind|services|status|submitted_at)\s*=/);
   });
 
-  it('keeps why a turn was silent: the trace step never touches silent_reason', () => {
+  it('keeps why a turn was silent: the trace step never touches silent_reason or the engagement rule', () => {
     expect(CLEAR_TRACES).not.toContain('silent_reason');
+    expect(CLEAR_TRACES).not.toContain('engagement_rule');
+  });
+
+  it("keeps a contact's standing: codes and dates, so a muted contact stays muted after the scrub", () => {
+    for (const column of ['agent_standing', 'engage_asked_at']) expect(CLEAR_CUSTOMERS).not.toContain(column);
+    for (const field of ['username = NULL', 'full_name = NULL', 'phone = NULL', 'metadata = NULL']) expect(CLEAR_CUSTOMERS).toContain(field);
   });
 
   it('rolls back and logs a store that fails, without throwing', async () => {

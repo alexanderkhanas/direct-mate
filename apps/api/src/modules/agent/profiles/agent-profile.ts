@@ -64,14 +64,23 @@ export interface AgentProfile {
  */
 export interface ProfileRunner {
   /**
-   * May answer real contacts (`live` mode). The agency agent can't until it knows whom not to answer (stage 3a):
-   * it runs in demo (simulator, test chat) and dry runs (learning) only.
+   * May answer real contacts (`live` mode). Every profile of this build may; the gate stays for one that can't
+   * (the agency agent couldn't until stage 3a taught it whom not to answer).
    */
   live: boolean;
   /** Match customer photos and the store's content to products (`MediaContextResolver`). */
   mediaMatching: boolean;
   /** Its turns keep lead briefs: a contact who writes again after one went to the team pings the team. */
   leads: boolean;
+  /**
+   * Who gets an answer at all is decided in code before the model runs, silence by default (`EngagementService`,
+   * stage 3a), and a failure before its first reply in a conversation is silence, never a handoff line to a stranger.
+   */
+  engagement: boolean;
+  /** Answers comments under the store's posts (`InstagramCommentService`). */
+  comments: boolean;
+  /** Going active needs the store ready for this profile, even for a superadmin (`StoreConfigService.applyMode`). */
+  mustBeReady?: boolean;
   /** The first-reply note, when the shop's wording doesn't fit. */
   firstReplyNote?: string;
 }
@@ -81,8 +90,19 @@ const AGENCY_FIRST_REPLY_NOTE =
   'is sent just before it, so do not greet or introduce yourself.';
 
 const PROFILE_RUNNER = new Map<string, ProfileRunner>([
-  ['shop', { live: true, mediaMatching: true, leads: false }],
-  ['agency', { live: false, mediaMatching: false, leads: true, firstReplyNote: AGENCY_FIRST_REPLY_NOTE }],
+  ['shop', { live: true, mediaMatching: true, leads: false, engagement: false, comments: true }],
+  [
+    'agency',
+    {
+      live: true,
+      mediaMatching: false,
+      leads: true,
+      engagement: true,
+      comments: false,
+      mustBeReady: true,
+      firstReplyNote: AGENCY_FIRST_REPLY_NOTE,
+    },
+  ],
 ]);
 
 /** The runner flags of a store's profile; null for a profile this build doesn't know. */

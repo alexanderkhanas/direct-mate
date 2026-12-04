@@ -2,8 +2,8 @@ import type { StagedEffect } from '../agent/agent.types';
 import { ConversationStatus } from '@direct-mate/shared';
 import { DEFAULT_HANDOFF_ANNOUNCE, TurnMode, TurnRunner } from './turn-runner.service';
 import type { AgentTurnResult } from '../agent/agent.types';
-import * as profiles from '../agent/profiles/agent-profile';
 import type { LeadBriefView } from '../leads/lead-brief.service';
+import type { EngagementDecision } from './engagement/engagement.service';
 
 // The runner with every dependency faked: what's under test is the pipeline
 // around the agent — lease, gates, commit-by-mode, message composition.
@@ -64,6 +64,10 @@ function setup(opts: {
   focus?: unknown;
   /** `submit`: what committing a brief returns (or throws); `followUp`: a brief whose follow-up ping is claimed. */
   leads?: { submit?: boolean | Error; followUp?: LeadBriefView | null };
+  /** What the engagement rules decide (a profile with `engagement`); answered by the screen unless given. */
+  engagement?: EngagementDecision;
+  /** Rule 3's answer for the failure path: the agent has a message in the conversation. Defaults to `botReplied`. */
+  agentReplied?: boolean;
 } = {}) {
   const queries: string[] = [];
   const dataSource = {
@@ -138,6 +142,15 @@ function setup(opts: {
   const media = { resolve: jest.fn(async (..._args: unknown[]) => ({ notes: [], messageText: '', productId: null })) };
   const contentLinks = { addPick: jest.fn(async () => true) };
   const contentQuestions = { afterOrder: jest.fn(async () => undefined) };
+  const engagement = {
+    decide: jest.fn(
+      async (_turn: Record<string, unknown>): Promise<EngagementDecision> =>
+        opts.engagement ?? { answer: true, rule: 'screen', verdict: 'client' },
+    ),
+    repliedIn: jest.fn(async (_tenantId: string, _conversationId: string) => opts.agentReplied ?? opts.botReplied ?? false),
+    maybeAskTeam: jest.fn(async (_turn: Record<string, unknown>, _decision: EngagementDecision) => false),
+    noticeFailure: jest.fn(async (_failure: Record<string, unknown>) => undefined),
+  };
 
   const runner = new TurnRunner(
     dataSource as never,
@@ -157,10 +170,11 @@ function setup(opts: {
     contentQuestions as never,
     voice as never,
     leads as never,
+    engagement as never,
   );
   const run = (mode: TurnMode = 'demo', extra: Partial<Parameters<TurnRunner['run']>[0]> = {}) =>
     runner.run({ tenantId: 't1', conversationId: 'c1', mode, source: 'simulator_cli', ...extra });
-  return { run, queries, saved, conversations, agent, drafts, telegram, traces, subscriptions, contentMedia, voice, media, order, contentLinks, contentQuestions, leads };
+  return { run, queries, saved, conversations, agent, drafts, telegram, traces, subscriptions, contentMedia, voice, media, order, contentLinks, contentQuestions, leads, engagement };
 }
 
 describe('TurnRunner: evidence for content links', () => {
@@ -424,18 +438,20 @@ describe('TurnRunner', () => {
 
 describe('TurnRunner: the agency profile', () => {
   const AGENCY = { profile: 'agency' };
-  afterEach(() => jest.restoreAllMocks());
 
-  it('never sends live for a profile that cannot answer real contacts yet, nor for one this build does not know', async () => {
+  it("answers an agency store's live turn (stage 3a), and still never sends live for a profile this build doesn't know", async () => {
     const agency = setup({ settings: AGENCY });
     const result = await agency.run('live');
-    expect(result).toMatchObject({ status: 'skipped', skipReason: 'profile_not_live', messages: [] });
-    expect(agency.agent.runTurn).not.toHaveBeenCalled();
-    expect(agency.traces.persistAgentTurn).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ status: 'replied', engagement: { rule: 'screen', verdict: 'client' } });
+    expect(agency.engagement.decide).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: 't1', conversationId: 'c1', customerId: 'u1', mode: 'live' }),
+    );
+    expect(agency.agent.runTurn).toHaveBeenCalled();
 
     const unknown = setup({ settings: { profile: 'florist' } });
     expect(await unknown.run('live')).toMatchObject({ status: 'skipped', skipReason: 'profile_unavailable' });
     expect(unknown.agent.runTurn).not.toHaveBeenCalled();
+    expect(unknown.engagement.decide).not.toHaveBeenCalled();
   });
 
   it('runs the agency in demo and dry runs, without product matching and with its own first-reply note', async () => {
@@ -548,12 +564,8 @@ describe('TurnRunner: the agency profile', () => {
     expect(dry.telegram.leadUpdateMessage).not.toHaveBeenCalled();
   });
 
-  describe('once the agency answers live (stage 3a; the flags are faked here)', () => {
-    const liveAgency = () =>
-      jest.spyOn(profiles, 'profileRunner').mockReturnValue({ live: true, mediaMatching: false, leads: true });
-
-    it('sends the team card once, when the brief was claimed', async () => {
-      liveAgency();
+  describe('live', () => {
+    it('sends the team card once, when the brief was claimed, with «Не лід — не відповідати» under it', async () => {
       const t = setup({
         settings: AGENCY,
         botReplied: true,
@@ -563,12 +575,12 @@ describe('TurnRunner: the agency profile', () => {
       expect(t.leads.claimNotify).toHaveBeenCalledWith('t1', 'b1');
       expect(t.telegram.notifyLead).toHaveBeenCalledWith(
         expect.objectContaining({ tenantId: 't1', conversationId: 'c1', kind: 'client', customerName: 'Іван' }),
+        [{ text: 'Не лід — не відповідати', data: 'eg:m:u1' }],
       );
       expect(result.committed.leadCard).toBeUndefined();
     });
 
     it('tells the team once when a contact whose brief went to them writes again', async () => {
-      liveAgency();
       const t = setup({ settings: AGENCY, botReplied: true, leads: { followUp: BRIEF } });
       await t.run('live');
       await new Promise((r) => setImmediate(r));
@@ -579,7 +591,6 @@ describe('TurnRunner: the agency profile', () => {
     });
 
     it('sends the team the addition instead of returning it', async () => {
-      liveAgency();
       const effects = [{ type: 'lead_update' as const, briefId: 'b1', changes: { answers: { goal: 'продажі' } } }];
       const t = setup({ settings: AGENCY, botReplied: true, agent: agentResult({ reply: 'Записала.', effects }) });
       const result = await t.run('live');
@@ -592,5 +603,144 @@ describe('TurnRunner: the agency profile', () => {
       await t.run('live');
       expect(t.leads.claimFollowUp).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('TurnRunner: engagement (stage 3a)', () => {
+  const AGENCY = { profile: 'agency' };
+  const crash = agentResult({ reply: null, handoff: { reason: 'agent_error', summaryForManager: null } });
+
+  it("never calls EngagementService for a shop, in any mode, nor on a failure", async () => {
+    for (const mode of ['live', 'demo', 'dry_run'] as const) {
+      const t = setup();
+      expect((await t.run(mode)).status).toBe('replied');
+      const failed = setup({ agent: crash });
+      expect((await failed.run(mode)).status).toBe('handed_off');
+      for (const s of [t, failed]) {
+        expect(s.engagement.decide).not.toHaveBeenCalled();
+        expect(s.engagement.repliedIn).not.toHaveBeenCalled();
+        expect(s.engagement.noticeFailure).not.toHaveBeenCalled();
+      }
+    }
+    const result = await setup().run('live');
+    expect(result).not.toHaveProperty('engagement');
+  });
+
+  it('ends a turn the rules silence before the model: no agent call, no welcome line, a trace with the reason and the rule', async () => {
+    const t = setup({ settings: AGENCY, engagement: { answer: false, rule: 'no_words', silentReason: 'no_words' } });
+    const result = await t.run('demo');
+    expect(result).toEqual(
+      expect.objectContaining({ status: 'silent', silentReason: 'no_words', messages: [], handoff: null, agent: null, engagement: { rule: 'no_words' } }),
+    );
+    expect(t.agent.runTurn).not.toHaveBeenCalled();
+    expect(t.media.resolve).not.toHaveBeenCalled();
+    expect(t.saved).toEqual([]);
+    expect(t.conversations.escalate).not.toHaveBeenCalled();
+    expect(t.traces.persistAgentTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        decision: 'silent',
+        silentReason: 'no_words',
+        handoffReason: null,
+        agentResult: null,
+        messages: [],
+        engagement: expect.objectContaining({ rule: 'no_words' }),
+      }),
+    );
+  });
+
+  it('asks the team about a turn the screen silenced only when it is live, without waiting for it', async () => {
+    const decision: EngagementDecision = {
+      answer: false,
+      rule: 'screen',
+      verdict: 'unclear',
+      silentReason: 'unclear',
+      screen: { model: 'mini', ms: 300 },
+    };
+    const live = setup({ settings: AGENCY, engagement: decision });
+    expect(await live.run('live')).toMatchObject({ status: 'silent', silentReason: 'unclear', engagement: { rule: 'screen', verdict: 'unclear' } });
+    expect(live.engagement.maybeAskTeam).toHaveBeenCalledWith(expect.objectContaining({ customerId: 'u1', mode: 'live' }), decision);
+    expect(live.traces.persistAgentTurn).toHaveBeenCalledWith(expect.objectContaining({ engagement: decision }));
+
+    for (const mode of ['demo', 'dry_run'] as const) {
+      const t = setup({ settings: AGENCY, engagement: decision });
+      expect((await t.run(mode)).status).toBe('silent');
+      expect(t.engagement.maybeAskTeam).not.toHaveBeenCalled();
+    }
+  });
+
+  it('records the rule of a turn it lets through, on the trace and the result', async () => {
+    const t = setup({ settings: AGENCY, engagement: { answer: true, rule: 'campaign' } });
+    const result = await t.run('demo');
+    expect(result).toMatchObject({ status: 'replied', engagement: { rule: 'campaign' } });
+    expect(t.agent.runTurn).toHaveBeenCalled();
+    expect(t.traces.persistAgentTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ decision: 'reply', engagement: expect.objectContaining({ rule: 'campaign' }) }),
+    );
+  });
+
+  it('keeps a failure before the first reply silent, live and in learning, with one notice and the error on the trace', async () => {
+    for (const mode of ['live', 'dry_run'] as const) {
+      const t = setup({ settings: AGENCY, agent: crash });
+      const result = await t.run(mode);
+      expect(result).toMatchObject({ status: 'silent', silentReason: 'failed_before_reply', messages: [], handoff: null });
+      expect(t.saved).toEqual([]);
+      expect(t.conversations.escalate).not.toHaveBeenCalled();
+      expect(t.telegram.notifyHandoff).not.toHaveBeenCalled();
+      expect(t.engagement.repliedIn).toHaveBeenCalledWith('t1', 'c1');
+      expect(t.engagement.noticeFailure).toHaveBeenCalledTimes(1);
+      expect(t.engagement.noticeFailure).toHaveBeenCalledWith({ tenantId: 't1', conversationId: 'c1', reason: 'agent_error' });
+      expect(t.traces.persistAgentTurn).toHaveBeenCalledWith(
+        expect.objectContaining({ decision: 'silent', silentReason: 'failed_before_reply', handoffReason: 'agent_error', messages: [] }),
+      );
+    }
+
+    // A crash in the runner keeps its error.
+    const thrown = setup({ settings: AGENCY, agent: new Error('boom') });
+    expect(await thrown.run('live')).toMatchObject({ status: 'silent', silentReason: 'failed_before_reply' });
+    expect(thrown.traces.persistAgentTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ decision: 'silent', handoffReason: 'runner_error', error: 'boom' }),
+    );
+  });
+
+  it('hands off as before in demo mode, and once the agent has replied in the conversation', async () => {
+    const demo = setup({ settings: AGENCY, agent: crash });
+    expect(await demo.run('demo')).toMatchObject({ status: 'handed_off', handoff: { reason: 'agent_error' } });
+    expect(demo.engagement.noticeFailure).not.toHaveBeenCalled();
+
+    const replied = setup({ settings: AGENCY, agent: crash, botReplied: true });
+    const result = await replied.run('live');
+    expect(result).toMatchObject({ status: 'handed_off', handoff: { reason: 'agent_error' } });
+    expect(result.messages.map((m) => m.kind)).toEqual(['handoff_announce']);
+    expect(replied.conversations.escalate).toHaveBeenCalledWith('c1', 'agent_error');
+    expect(replied.engagement.noticeFailure).not.toHaveBeenCalled();
+  });
+
+  it('treats the rate limit the same way, without a notice to us: silent before the first reply, a handoff after it', async () => {
+    const before = setup({ settings: AGENCY, messagesLastHour: 61 });
+    expect(await before.run('live')).toMatchObject({ status: 'silent', silentReason: 'failed_before_reply' });
+    expect(before.agent.runTurn).not.toHaveBeenCalled();
+    expect(before.conversations.escalate).not.toHaveBeenCalled();
+    expect(before.traces.persistAgentTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ decision: 'silent', handoffReason: 'rate_limited' }),
+    );
+    // A contact who writes that much isn't a failure of ours.
+    expect(before.engagement.noticeFailure).not.toHaveBeenCalled();
+
+    const after = setup({ settings: AGENCY, messagesLastHour: 61, botReplied: true });
+    expect((await after.run('live')).handoff?.reason).toBe('rate_limited');
+    expect(after.conversations.escalate).toHaveBeenCalledWith('c1', 'rate_limited');
+  });
+
+  it('keeps a lead that could not be submitted silent before the first reply, and commits nothing', async () => {
+    const effects: StagedEffect[] = [
+      { type: 'submit_lead', briefId: 'b1' },
+      { type: 'send_text', purpose: 'service_details', key: 'tiktok', text: 'У ведення входить…' },
+    ];
+    const t = setup({ settings: AGENCY, leads: { submit: new Error('db down') }, agent: agentResult({ reply: 'Передала.', effects }) });
+    const result = await t.run('live');
+    expect(result).toMatchObject({ status: 'silent', silentReason: 'failed_before_reply', committed: { orderId: null, paymentDetailsSent: false } });
+    expect(t.leads.recordDetailsSent).not.toHaveBeenCalled();
+    expect(t.telegram.notifyLead).not.toHaveBeenCalled();
+    expect(t.engagement.noticeFailure).toHaveBeenCalledWith(expect.objectContaining({ reason: 'lead_failed' }));
   });
 });

@@ -71,6 +71,19 @@ function chartName(filter: ScopeFilter): string {
   return name.length > 80 ? `${name.slice(0, 79)}…` : name;
 }
 
+/** Go-live requirements Claude can't read from the key alone: the agency agent's (stage 3a). */
+const REQUIREMENT_WORDS: Record<string, string> = {
+  agency_config:
+    'the agency settings (services and prices, what to find out) are missing or have errors: the owner fixes them in DirectMate, Settings → «Агенція»',
+  telegram: 'no Telegram chat is connected, so the lead cards would reach nobody: connect_telegram, and give the owner the link',
+};
+
+/** «The store is not ready to be turned on», with what is missing in words where the key alone doesn't say it. */
+export function notReadyMessage(missing: string[]): string {
+  const words = missing.flatMap((key) => (REQUIREMENT_WORDS[key] ? [REQUIREMENT_WORDS[key]] : []));
+  return words.length > 0 ? `The store is not ready to be turned on: ${words.join('; ')}.` : 'The store is not ready to be turned on';
+}
+
 const PROMISE_WORDS: Record<string, string> = {
   discount: 'discounts',
   promo: 'promo codes',
@@ -578,7 +591,7 @@ export class McpToolsService {
           code: permission ? 'permission_needed' : 'not_ready',
           message: permission
             ? `${input.mode === 'active' ? 'Active mode' : 'Learning mode'} needs the owner's "${permission}" permission. Ask them (set_instagram_permission), then call go_live again.`
-            : 'The store is not ready to be turned on',
+            : notReadyMessage(change.missing),
           details: { missing: change.missing },
         },
         next: await this.next(tenantId, status),

@@ -122,6 +122,11 @@ export default () => ({
     // CLI scripts that boot AppModule turn it off.
     tokenRefreshWorkerEnabled: process.env.INSTAGRAM_TOKEN_REFRESH_WORKER_ENABLED !== 'false',
   },
+  // The agency agent's engagement screen (EngagementService, rule 7): a small model says whether a contact's new
+  // messages are for the agent (a client, a job seeker, a vendor) or not. The comment gate's model unless set.
+  engagement: {
+    screenModel: process.env.ENGAGEMENT_SCREEN_MODEL || process.env.INSTAGRAM_COMMENT_GATE_MODEL || 'gpt-5.4-mini',
+  },
   anthropic: {
     // For `claude-*` agent models once the Anthropic provider is installed
     // (Phase 6 model comparison).

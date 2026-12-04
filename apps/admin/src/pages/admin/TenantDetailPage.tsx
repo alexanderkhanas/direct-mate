@@ -208,8 +208,13 @@ function switchConsequences(to: Profile, s: AgentProfileState): string[] {
   const lines: string[] = [];
   if (to === 'agency') {
     lines.push("The agency agent answers from the services in the store's Settings and collects leads; it doesn't use the catalog, carts or orders.");
-    if (s.operatingMode === 'active') lines.push("The store is active, and the agency agent can't answer live contacts yet (stage 3a): the store will be paused.");
-    else if (s.operatingMode === 'learning') lines.push('Learning mode carries on: the agency agent drafts, nothing is sent.');
+    if (s.operatingMode === 'active') {
+      lines.push(
+        s.agencyConfig === 'valid'
+          ? 'The store is active: it stays active only if it is ready for the agency agent (Instagram connected, a Telegram chat for the lead cards); otherwise it is paused.'
+          : 'The store is active and has no valid agency settings: the store will be paused.',
+      );
+    } else if (s.operatingMode === 'learning') lines.push('Learning mode carries on: the agency agent drafts, nothing is sent.');
     else lines.push('The store stays paused.');
     if (s.agencyConfig === 'missing') lines.push('There are no agency settings yet: the agent stays silent, even in the test chat, until they are filled in and saved in Settings.');
     if (s.agencyConfig === 'invalid') lines.push('The saved agency settings have errors: the agent stays silent until they are fixed in Settings.');
@@ -232,7 +237,7 @@ function switchConsequences(to: Profile, s: AgentProfileState): string[] {
 
 /**
  * Which agent answers the store (`store_configs.agent_profile`), switched only here. Picking the other one shows
- * what changes first; the switch pauses an active store whose new agent can't answer live yet.
+ * what changes first; the switch pauses an active store that isn't ready for its new agent.
  */
 function AgentProfileCard({ tenantId }: { tenantId: string }) {
   const qc = useQueryClient();

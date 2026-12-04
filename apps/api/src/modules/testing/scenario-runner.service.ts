@@ -47,6 +47,8 @@ export interface ScenarioTurnLog {
   paymentDetailsSent: boolean;
   /** Why a `silent` turn sent nothing (agency). */
   silentReason?: string;
+  /** The agency's engagement rule that decided the turn, and the screen's verdict when it ran. */
+  engagement?: { rule: string; verdict?: string };
   /** The conversation's lead brief after the turn (agency stores). */
   lead?: LeadBriefView | null;
   /** The team's card for a brief this turn submitted: returned, not sent, in demo mode. */
@@ -118,6 +120,8 @@ export class ScenarioRunner {
   ): Promise<ScenarioTurnLog[]> {
     const tenantId = scenario.tenantId;
     await this.cleanup(tenantId, identity);
+    if (scenario.contact) await this.setContact(tenantId, identity, scenario.contact);
+    if (scenario.seedHistory) await this.seedHistory(tenantId, identity, scenario.seedHistory);
     const logs: ScenarioTurnLog[] = [];
     let previousConversationId: string | null = null;
 
@@ -189,6 +193,7 @@ export class ScenarioRunner {
         orderPlaced: outcome.orderPlaced,
         paymentDetailsSent: outcome.paymentDetailsSent,
         ...(result.silentReason && { silentReason: result.silentReason }),
+        ...(result.engagement && { engagement: result.engagement }),
         ...(outcome.lead && { lead: outcome.lead }),
         ...(result.committed.leadCard && { leadCard: result.committed.leadCard }),
         ...(result.committed.leadUpdate && { leadUpdate: result.committed.leadUpdate }),
@@ -235,6 +240,57 @@ export class ScenarioRunner {
       params,
     );
     await this.dataSource.query(`DELETE FROM customers WHERE external_user_id = $1 AND tenant_id = $2`, params);
+  }
+
+  /** The simulated contact's username and standing, as a team tap would leave it (`contact`). */
+  private async setContact(
+    tenantId: string,
+    identity: ScenarioIdentity,
+    contact: NonNullable<SimulatorScenario['contact']>,
+  ): Promise<void> {
+    const customer = await this.conversations.findOrCreateCustomer(tenantId, identity.channel, identity.externalUserId);
+    const standing = contact.standing ?? null;
+    await this.dataSource.query(
+      `UPDATE customers
+          SET username = COALESCE($3, username), agent_standing = $4, agent_standing_reason = $5,
+              agent_standing_at = CASE WHEN $4::text IS NULL THEN NULL ELSE now() END
+        WHERE id = $1 AND tenant_id = $2`,
+      [customer.id, tenantId, contact.username ?? null, standing, standing === 'mute' ? 'team_no' : standing ? 'team_yes' : null],
+    );
+  }
+
+  /**
+   * Messages already in the Direct (`seedHistory`), saved like the ones they stand for, then moved back in time: past
+   * the idle cut-off they are an earlier conversation, which the first turn closes; within it, the same one.
+   */
+  private async seedHistory(
+    tenantId: string,
+    identity: ScenarioIdentity,
+    seed: NonNullable<SimulatorScenario['seedHistory']>,
+  ): Promise<void> {
+    const customer = await this.conversations.findOrCreateCustomer(tenantId, identity.channel, identity.externalUserId);
+    const { conversation } = await this.conversations.findOrCreateConversation(
+      tenantId,
+      customer.id,
+      identity.channel,
+      identity.channelAccountId,
+    );
+    for (const message of seed.messages) {
+      const [direction, role] =
+        message.from === 'contact'
+          ? [MessageDirection.Inbound, MessageRole.User]
+          : [MessageDirection.Outbound, message.from === 'manager' ? MessageRole.Manager : MessageRole.Assistant];
+      await this.conversations.saveMessage(
+        conversation.id,
+        tenantId,
+        direction,
+        role,
+        message.text,
+        undefined,
+        message.from === 'agent' ? { kind: 'reply' } : null,
+      );
+    }
+    await this.advanceClock(tenantId, identity, seed.hoursAgo);
   }
 
   /** Shift the simulated customer's whole history back in time. */
@@ -309,6 +365,7 @@ export class ScenarioRunner {
     return {
       status: result.status,
       silentReason: result.silentReason ?? null,
+      engagementRule: result.engagement?.rule ?? null,
       lead,
       leadUpdate: result.committed.leadUpdate ?? null,
       messages: result.messages,

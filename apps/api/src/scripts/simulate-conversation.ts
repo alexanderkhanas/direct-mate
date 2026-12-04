@@ -259,6 +259,10 @@ function printTurn(log: ScenarioTurnLog): void {
     const problems = [...a.grounding.map((g) => `${g.kind} «${g.value}»`), ...a.style.map((s) => `«${s.match}»`)];
     console.log(`  ${c.yellow}⚠ attempt ${i + 1} retried: ${problems.join(', ')}${c.reset}`);
   });
+  if (log.engagement) {
+    const verdict = log.engagement.verdict ? ` (screen: ${log.engagement.verdict})` : '';
+    console.log(`  ${c.dim}engagement: ${log.engagement.rule}${verdict}${c.reset}`);
+  }
   if (log.status === 'silent') console.log(`  ${c.yellow}silent: ${log.silentReason ?? 'no reason'}${c.reset}`);
   else if (log.status !== 'replied' && log.status !== 'handed_off') console.log(`  ${c.red}status: ${log.status}${c.reset}`);
 

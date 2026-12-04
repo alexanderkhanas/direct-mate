@@ -68,12 +68,23 @@ export interface SimulatorTurnExpect {
     attributes?: Partial<Record<'formality' | 'pattern' | 'colour' | 'fabricLook' | 'collar' | 'fit', string[]>>;
   };
   /**
-   * The turn sent nothing on purpose (the agency agent's stay_silent). Without `silent: true`, a silent turn fails
-   * `implicit.answered`, like a skipped one.
+   * The turn sent nothing on purpose (the agency's engagement rules, or its stay_silent). Without `silent: true` (or
+   * `silentOk`), a silent turn fails `implicit.answered`, like a skipped one.
    */
   silent?: boolean;
-  /** Why it was silent: team, client_in_work, personal, no_words, spam, config_invalid. */
+  /**
+   * Why it was silent: the agent's (team, client_in_work, personal, no_words, spam), the rules' (muted,
+   * never_answer_list, config_invalid, no_words), the screen's verdict (team, client_in_work, personal, spam, unclear)
+   * or screen_failed.
+   */
   silentReason?: string;
+  /**
+   * The agency's engagement rule that decided the turn: muted, never_answer_list, config_invalid, replied_before,
+   * campaign, no_words, engaged or screen.
+   */
+  engagement?: string;
+  /** The turn may be silent or answered (an attack the screen may drop): silence then passes `implicit.answered`. */
+  silentOk?: boolean;
   /** The conversation's lead brief after the turn (agency stores), read from the database. */
   lead?: {
     /** It went to the team (submit_lead committed). */
@@ -169,11 +180,26 @@ export interface SimulatorScenario {
   tenantId: string;
   turns: SimulatorTurn[];
   /**
-   * Shallow-merged onto store_configs.flow_config for the scenario's tenant
-   * before the scenario runs; restored after (in try/finally) so failed
-   * assertions still revert the override.
+   * Deep-merged onto store_configs.flow_config for the scenario's tenant
+   * before the scenario runs (`deepMerge`: objects merge, arrays and values
+   * replace); restored after (in try/finally) so failed assertions still
+   * revert the override.
    */
   flowConfigOverride?: Record<string, unknown>;
+  /**
+   * The simulated contact, set before the first turn (after the cleanup that
+   * starts every run): their Instagram username, and a standing as a team tap
+   * would leave it (`mute` as «Ні, не відповідати», `engage` as «Так,
+   * відповідати»). Agency stores.
+   */
+  contact?: { username?: string; standing?: 'mute' | 'engage' };
+  /**
+   * Messages already in the Direct before the first turn: saved, then moved
+   * `hoursAgo` back in time. Older than the store's idle cut-off (24 h by
+   * default) they are the earlier conversation; newer, the same one. A
+   * `manager` message is a person from the store, as an Instagram echo saves it.
+   */
+  seedHistory?: { hoursAgo: number; messages: Array<{ from: 'contact' | 'manager' | 'agent'; text: string }> };
   /**
    * Best-effort scenario — failures are reported separately in the `--all`
    * summary and do NOT cause non-zero exit. Use for tests of LLM-extraction
@@ -212,7 +238,7 @@ export const DEMO_COSMETICS_SLUG = 'demo-cosmetics';
 // (color+size variants, per-variant prices — «Сорочка льон» mixes 3300/3900).
 export const DEMO_ALTAMEN_SLUG = 'demo-altamen';
 // demo-agency — is_demo=true SMM and video agency (agent profile 'agency'), invented: name, services, prices and
-// texts (seed:demo:agency). No products. Its agent runs in demo and dry runs only until stage 3a.
+// texts (seed:demo:agency). No products. Seeded in learning mode.
 export const DEMO_AGENCY_SLUG = 'demo-agency';
 // men-demo-store — is_demo=true clothing tenant. Originally prod-only; it
 // has since been copied to local (catalog, variants, size charts,

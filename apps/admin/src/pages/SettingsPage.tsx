@@ -30,7 +30,10 @@ interface StoreConfigData {
   learningStartedAt: string | null;
 }
 
-/** `agency`: the agency agent can't answer customers on its own yet (stage 3a), so «Активний» is off with a note. */
+/**
+ * `agency`: under «Активний», until it is on, a reminder to fill in «Кому AI-агент не відповідає» first. The API
+ * checks the agency's own requirements (`agency_config`, `telegram`) and the refusal names them.
+ */
 function OperatingModeSection({ agency = false }: { agency?: boolean }) {
   const { t } = useT();
   const qc = useQueryClient();
@@ -60,11 +63,10 @@ function OperatingModeSection({ agency = false }: { agency?: boolean }) {
       <p className="text-xs text-gray-500 mb-4">{t('operating_mode.subtitle')}</p>
       <div className="space-y-2">
         {modes.map((m) => {
-          const unavailable = agency && m.value === 'active' && currentMode !== 'active';
+          const agencyNote = agency && m.value === 'active' && currentMode !== 'active';
           return (
             <button
               key={m.value}
-              disabled={unavailable}
               onClick={() => {
                 if (m.value === 'active' && currentMode === 'learning') {
                   if (!window.confirm(t('operating_mode.go_live_confirm'))) return;
@@ -74,9 +76,7 @@ function OperatingModeSection({ agency = false }: { agency?: boolean }) {
               className={`w-full text-left p-3 rounded-lg border transition-colors ${
                 currentMode === m.value
                   ? 'border-amber-400 bg-amber-50'
-                  : unavailable
-                    ? 'border-gray-200 opacity-60 cursor-not-allowed'
-                    : 'border-gray-200 hover:border-gray-300'
+                  : 'border-gray-200 hover:border-gray-300'
               }`}
             >
               <div className="flex items-center justify-between">
@@ -85,7 +85,8 @@ function OperatingModeSection({ agency = false }: { agency?: boolean }) {
                   <span className="w-2 h-2 rounded-full bg-amber-400" />
                 )}
               </div>
-              <p className="text-xs text-gray-500 mt-0.5">{unavailable ? t('operating_mode.agency_active_later') : m.desc}</p>
+              <p className="text-xs text-gray-500 mt-0.5">{m.desc}</p>
+              {agencyNote && <p className="text-xs text-amber-700 mt-1">{t('operating_mode.agency_active_note')}</p>}
             </button>
           );
         })}

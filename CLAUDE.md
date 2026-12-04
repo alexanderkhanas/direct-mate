@@ -22,7 +22,7 @@ infra/docker/    — Docker Compose (Postgres on port 5433)
 infra/production/ — Production compose and env template
 docs/v2-agent/   — The agent rework: decisions and the phase-by-phase implementation plan
 docs/agency-agent/ — A second agent profile, for an SMM agency (leads, briefs, calls, no catalog): design.md and
-                   the staged roadmap.md with its status. Designed, not built yet
+                   the staged roadmap.md with its status (built through stage 3a's API part), stage plans, code-map.md
 ```
 
 ### Key architectural decisions
@@ -85,15 +85,18 @@ prices, stock, order state, payment details and handoff.** There are no intents,
 rules: the classifier + template engine was deleted in Phase 5 (Nov 2026). History and rationale:
 `docs/v2-agent/implementation-plan.md` and the decisions doc it links.
 
-**Agent profiles** (`modules/agent/profiles/`, `docs/agency-agent/`): the prompt, tools, turn context, guards and correction text come from the store's profile (`store_configs.agent_profile`): `shop` or `agency`. Only a superadmin switches it, on the store page (`PATCH /admin/tenants/:id/agent-profile`, `StoreConfigService.setAgentProfile`: one UPDATE that also pauses an active store whose new agent can't answer live); the other profile's data stays. A profile this build can't run never falls back to the shop: in live mode the turn is skipped, elsewhere it hands off with `agent_error`. `shop-agent.pins.spec.ts` pins what the shop's model receives: a moved hash means the shop agent changed.
+**Agent profiles** (`modules/agent/profiles/`, `docs/agency-agent/`): the prompt, tools, turn context, guards and correction text come from the store's profile (`store_configs.agent_profile`): `shop` or `agency`. Only a superadmin switches it, on the store page (`PATCH /admin/tenants/:id/agent-profile`, `StoreConfigService.setAgentProfile`: one UPDATE that also pauses an active store that isn't ready for its new agent); the other profile's data stays. What the runner and channels do per profile comes from its runner flags (`profileRunner()`: `live`, `mediaMatching`, `leads`, `engagement`, `comments`, `mustBeReady`), never from a check of the profile's name. A profile this build can't run never falls back to the shop: in live mode the turn is skipped, elsewhere it hands off with `agent_error`. `shop-agent.pins.spec.ts` pins what the shop's model receives: a moved hash means the shop agent changed.
 
-**The agency agent** (`profiles/agency/`, stages 2a and 2b of `docs/agency-agent/roadmap.md`):
-- **What it is:** an SMM or video agency's first-line manager. It answers about services and prices from `flow_config.agency` (parsed strictly; invalid → every turn silent, `config_invalid`), qualifies a lead into a brief (`lead_briefs`, `modules/leads/`) and hands it to the team (`submit_lead`; live sends a plain-text Telegram card, demo returns it in `committed.leadCard`).
+**The agency agent** (`profiles/agency/`, stages 2a, 2b and 3a of `docs/agency-agent/roadmap.md`):
+- **What it is:** an SMM or video agency's first-line manager. It answers about services and prices from `flow_config.agency` (parsed strictly; invalid → every turn silent, `config_invalid`), qualifies a lead into a brief (`lead_briefs`, `modules/leads/`) and hands it to the team (`submit_lead`; live sends a plain-text Telegram card with «Не лід — не відповідати» under it, demo returns it in `committed.leadCard`).
 - **«Що входить»** goes out word for word as its own message (`send_service_details`, once per conversation).
 - **Submit early:** the brief goes to the team once it has a contact; the agent keeps asking the required questions still open, and each new answer reaches the team as «➕ Доповнення до заявки» (`lead_update`; live sends it, demo returns `committed.leadUpdate`). «Лід написав знову» is only for a lead writing from a new conversation.
-- **Silence:** it calls `stay_silent` for messages that aren't for it (team, clients mid-project, small talk, emoji, spam). That turn is `status: 'silent'`, traced with `decision: 'silent'` and `silent_reason`; nothing is sent, not even the welcome line.
+- **Engagement (3a): whom it answers at all, decided in code before the model, silence by default** (`modules/conversations/engagement/`, `EngagementService.decide`, every mode). First match wins: the contact is muted or their username is on the never-answer list (`flow_config.agency.engagement.neverAnswer`; a match writes the mute) → silent; settings don't parse → silent; the agent already replied in this conversation → answer; a campaign code word → answer; no words (emoji, a sticker, a story reaction or mention) → silent; the team said to answer → answer; else a small model (`ENGAGEMENT_SCREEN_MODEL`) screens the new messages with the earlier ones: a client, job seeker or vendor is answered, the team, a client in work, personal, spam or unclear is silent, and a failed screen is silent (`screen_failed`). The contact's standing is `customers.agent_standing` (`mute`|`engage`, a reason code), written only by the list, a team tap and the admin's undo; the scrub keeps it.
+- **Silence:** a silent turn is `status: 'silent'`, traced with `decision: 'silent'`, `silent_reason` and `engagement_rule` (which rule decided; answered turns record theirs too); nothing is sent, not even the welcome line. Inside a conversation it already joined, the agent still calls `stay_silent` itself for messages that aren't for it.
+- **Failures before its first reply** in a conversation (`runner_error`, `agent_error`, `ungrounded_reply`, `step_limit`, `empty_reply`, `lead_failed`, `rate_limited`), in live and learning turns, are silence too (`failed_before_reply`, the handoff reason and error kept on the trace), with a notice to our Telegram chat at most once per store per 10 minutes (none for the rate limit). After it replied, and always in demo, a failure is the announced handoff.
+- **The team corrects it in Telegram** (live only): the card's «Не лід — не відповідати» mutes the contact; after a turn the screen silenced but whose words hold a price word or a service name, «Відповідати цьому контакту?» («Так» / «Ні»; once a week per contact, 10 contacts a day per store) asks; «Так» re-arms the reply while the contact's last message is under 24 hours old. Taps (`eg:`) count only from a chat the contact's store connected. The admin lists contacts with a standing (`GET /engagement/contacts`) and undoes one (`PATCH /engagement/contacts/:id`, `{ standing: null }`).
 - **Its guard:** prices only from the config, notes or the contact's words; links, handles and phones only the agency's or the contact's; no «booked» call; no «передала команді» without `submit_lead`.
-- **It can't send live yet:** the runner skips its live turns (`profile_not_live`) and `applyMode` refuses `active` for it, even for a superadmin, until stage 3a's engagement ladder. It runs in demo (simulator, test chat) and dry runs (learning). Product matching is skipped for it.
+- **Live since 3a:** the owner, or a superadmin, switches it to active once the store is ready: Instagram connected, settings that parse, a Telegram chat connected (lead cards must reach someone), the reply permission (`applyMode` checks readiness even for a superadmin; `OnboardingReadiness` is profile-aware: `agency_config`, `telegram`). It ignores comments (`comments: false`), and its Instagram replies wait `engagement.replyDelaySeconds` (5–300) when set instead of 5 s. Product matching is skipped for it.
 - **Its admin (2b):** Settings shows the group «Агенція»: five cards (services, how it works a lead, job seekers and vendors, calls, who it doesn't answer) editing one draft of `flow_config.agency`, saved whole by one Save. `PATCH /engine/config` checks an `agency` it carries (`checkedFlowPatch`: missing keys generated from the names by `withGeneratedKeys`, then `parseAgencyConfig`) and refuses an invalid one with field errors in `details.agency`; a save without `agency` isn't checked. `GET /engine/config` adds `agencyIssues` for an agency store. A question may be tied to services (`qualification[].services`): asked only once the brief names one of them. The menu swaps Orders, Catalog, Content and Size charts for **Leads** (`GET /leads`, `LeadListService`: tenant-scoped, test chat left out unless asked, scrubbed rows say so); the shop's setup prompts, payment details, checkout fields and sizes are hidden. The test chat opens from the group.
 
 ### Turn pipeline — `TurnRunner` (`apps/api/src/modules/conversations/turn-runner.service.ts`)
@@ -114,6 +117,8 @@ admin simulator and Live DM console, the CLI simulator.
    reads only what the customer typed (`said`), so a caption's price is no fact. A voice message reads as its
    transcript, which is part of `said` (the customer's own words); the runner waits up to 15 s for a transcription
    in progress (`VoiceMessagesService.prepare`).
+3b. **Engagement** (a profile with the runner flag `engagement`: the agency): `EngagementService.decide` before the model;
+   a silent decision ends the turn here, traced. A shop makes no query for it.
 4. **Media** (`MediaContextResolver`): a customer photo is matched to a product (mapping table, pHash, CLIP, then
    vision). Content (story, post, reel, comment): its confirmed products (`content_products`), then a pHash match of
    our copy (remembered as confirmed), else a note to read the text on it first (name, article, price) and search.
@@ -135,7 +140,8 @@ admin simulator and Live DM console, the CLI simulator.
 | `dry_run` | learning mode | Nothing committed; messages and staged effects are returned and traced |
 
 8. **Trace** to `conversation_traces` (agent steps, guard results, model, usage). Any exception or
-   timeout becomes an announced handoff, never a partial reply.
+   timeout becomes an announced handoff, never a partial reply (for the agency, in live and learning turns before its
+   first reply in the conversation: silence, `failed_before_reply`).
 
 The runner, not the model, owns two fixed lines: the **welcome line** (the AI-assistant disclosure, once per
 customer per 30 days) and the **handoff line** appended to every handoff.
@@ -193,8 +199,9 @@ product). Kept in that order so the long prefix stays cacheable.
 | Two-factor sign-in required for the store's users | `tenant_settings.require_two_factor` | — (SQL) |
 | Personal data taken out of conversations quiet N days (null = off) | `tenant_settings.personal_data_scrub_days` | — (SQL) |
 | Operating mode: `active` / `learning` / `paused` | `store_configs.operating_mode` | Settings |
-| Agent profile: `shop` or `agency` (an agency store can't be `active` until stage 3a) | `store_configs.agent_profile` | Superadmin store page (Agent) |
-| Agency: services and prices, what to find out (optionally per service), not offered, the call, job seekers, vendors, campaigns, links, style (`questionsPerMessage`, default 2), never-answer list and reply delay (used from 3a) | `flow_config.agency` (strict, `parseAgencyConfig`) | Settings → Агенція (agency stores; one Save) |
+| Agent profile: `shop` or `agency` (an agency store goes `active` once ready: Instagram, valid agency settings, a Telegram chat, the reply permission) | `store_configs.agent_profile` | Superadmin store page (Agent) |
+| Agency: services and prices, what to find out (optionally per service), not offered, the call, job seekers, vendors, campaigns, links, style (`questionsPerMessage`, default 2), never-answer list (`engagement.neverAnswer`: usernames or profile links) and reply delay (`engagement.replyDelaySeconds`, 5–300) | `flow_config.agency` (strict, `parseAgencyConfig`) | Settings → Агенція (agency stores; one Save) |
+| Agency contacts muted or answered by the team's word | `customers.agent_standing`, `agent_standing_reason` | Telegram taps; Settings → Агенція (lists, admin part of 3a) |
 | Permissions for the Direct: read, reply (independent) | `tenant_settings.direct_read_allowed_at`, `direct_reply_allowed_at` | Setup (Instagram step, launch), Settings → Дозволи для Instagram, Claude |
 
 `AgentStoreSettingsService` reads and validates all of it (zod; a malformed value falls back to the
@@ -230,8 +237,8 @@ in (XXL ≡ 2XL), so one table may hold two size systems (trousers 42–58 and j
   `error` and the agent asks the customer to write; a failed transcription is retried on a later turn from our copy.
   The prompt has the agent read dictated names, phones and addresses back in the order summary. The admin
   conversation page plays the copy and shows the transcript.
-- **Reply timer:** each message pushes `conversations.reply_due_at` 5s out (`INSTAGRAM_DEBOUNCE_MS`); a 1s
-  poller claims due conversations atomically (`FOR UPDATE SKIP LOCKED`).
+- **Reply timer:** each message pushes `conversations.reply_due_at` 5s out (`INSTAGRAM_DEBOUNCE_MS`; an agency store's
+  own `engagement.replyDelaySeconds` when set); a 1s poller claims due conversations atomically (`FOR UPDATE SKIP LOCKED`).
 - **Delivery** (`InstagramSender`): images first, several as one album (`message.attachments`, up to 10); if Meta
   refuses the album they go one by one, and a refusal of the form itself (not of one file) keeps them one by one
   until restart. Then text split at Instagram's **1,000-byte** limit (~500 Cyrillic characters). Every returned id
@@ -244,7 +251,8 @@ in (XXL ≡ 2XL), so one table may hold two size systems (trousers 42–58 and j
 - **Comments** (`InstagramCommentService`): on a feed post (linked to a product or not: the agent sees the post), a small model
   (`INSTAGRAM_COMMENT_GATE_MODEL`) screens whether the comment asks the shop something. If so, the
   comment is saved into the commenter's DM conversation and answered as a normal agent turn, sent as one
-  **private reply** (text only — photos are dropped), then a short public reply points to Direct.
+  **private reply** (text only — photos are dropped), then a short public reply points to Direct. Shops only: a store
+  whose profile lacks the runner flag `comments` (the agency) ignores comments.
 - **Content fetch** (`InstagramContentService.tick`, an in-process `@Cron`, not n8n): every 30 minutes each connected
   store's live stories, so every story is seen within its 24 h; hourly its posts and reels, newest first, paging on
   only until a page holds a post it already has. A full page-through (up to 200) only while the store has no fetched
@@ -362,7 +370,8 @@ once (`conversations.personal_data_scrubbed_at`; new messages make one due again
   decision and each step's tool names (the analytics funnel reads them);
 - our copies of the customer's photos and voice messages deleted (`removedAt` on the attachment);
 - then customers quiet in every conversation lose username, name, phone (the Instagram id stays; the username returns
-  with their next message).
+  with their next message). The agency's standing columns (`agent_standing`, its reason and dates) and the traces'
+  `silent_reason` and `engagement_rule` stay: codes and dates, so a muted contact stays muted.
 
 One transaction per store: `npm run pd:scrub[:prod] -- [--tenant <slug>] --dry` does the same work and rolls back, printing
 counts only. Patterns can't catch everything (a Latin name, a bare branch number); a Title Case product name may go.
@@ -446,7 +455,9 @@ the account id; the paths are the same on both hosts.
   the Phase 6 model comparison.
 - `scenarios/demo-altamen/attacks.ts` is the prompt-injection pack: run it after any prompt or model change.
 - The agency agent's packs: `scenarios/demo-agency/agent.ts` and `attacks.ts` (`npm run simulate -- --tenant demo-agency`), with
-  assertions `silent`, `silentReason` and `lead`; a silent turn passes `implicit.answered` only when it expects `silent: true`.
+  assertions `silent`, `silentReason`, `engagement` (the rule that decided) and `lead`; a silent turn passes `implicit.answered`
+  only when it expects `silent: true` or allows it (`silentOk`, an attack the screen may drop). A scenario may set the
+  simulated contact (`contact`: username, standing) and messages already in the Direct (`seedHistory`, moved back in time).
 - Tenants the seeds can rebuild: `demo-altamen`, `demo-women-clothes`, `demo-cosmetics`, `demo-agency` (invented agency, no products,
   mode learning). The packs for
   `clothes-store`, `luxespace`, `pilot`, `men-demo-store` and `showcase-women-clothes` need those
@@ -611,6 +622,7 @@ OPENAI_API_KEY, OPENAI_VISION_MODEL
 AGENT_MODEL, AGENT_MAX_STEPS, AGENT_TIMEOUT_MS, AGENT_REASONING_EFFORT, AGENT_TEMPERATURE
 AGENT_MAX_CUSTOMER_MESSAGES_PER_HOUR, AGENT_MODERATION, JUDGE_MODEL
 INSTAGRAM_DEBOUNCE_MS, INSTAGRAM_COMMENT_GATE_MODEL
+ENGAGEMENT_SCREEN_MODEL (the agency agent's engagement screen, rule 7; defaults to INSTAGRAM_COMMENT_GATE_MODEL)
 ATTRIBUTES_MODEL, ATTRIBUTES_REASONING_EFFORT, ATTRIBUTES_WORKER_ENABLED
 HISTORY_IMPORT_WORKER_ENABLED (the Instagram history import cron; default on, the CLI scripts turn it off)
 CONTENT_FETCH_WORKER_ENABLED (the Instagram content fetch cron: stories, posts, reels; default on, the CLI scripts turn it off)

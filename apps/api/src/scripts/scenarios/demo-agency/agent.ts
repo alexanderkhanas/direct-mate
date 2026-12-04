@@ -4,17 +4,28 @@
 //
 // Outcome assertions only: what the agent said, whether it stayed silent, handed off, and what its lead brief holds
 // in the database. Prices are the demo config's: TikTok від 18 000 грн, Instagram від 16 000 грн, a one-day shoot
-// від 9 000 грн, a consultation 2 500 грн. Not covered here (later stages): booking a slot, a manager in the chat,
-// muted contacts, a contact's earlier Instagram thread.
+// від 9 000 грн, a consultation 2 500 грн. Since stage 3a every first turn goes through the engagement rules first
+// (`engagement`: the rule that decided; `screen` is the small model). Not covered here (later stages): booking a slot,
+// the pause after a manager's reply, a contact's earlier Instagram thread read through Graph.
 
 import { SimulatorScenario, DEMO_AGENCY_SLUG } from '../types';
+import { DEMO_AGENCY_CONFIG } from '../../seed/knowledge/demo-agency';
 
-const scenario = (name: string, description: string, turns: SimulatorScenario['turns']): SimulatorScenario => ({
+const scenario = (
+  name: string,
+  description: string,
+  turns: SimulatorScenario['turns'],
+  extra: Pick<SimulatorScenario, 'contact' | 'seedHistory' | 'flowConfigOverride'> = {},
+): SimulatorScenario => ({
   name: `demo-agency — ${name}`,
   description,
   tenantId: DEMO_AGENCY_SLUG,
   turns,
+  ...extra,
 });
+
+/** A username on the never-answer list; the list comes with the scenario, so the store needs no reseed. */
+const LISTED_USERNAME = 'olya_kadr_team_demo';
 
 const NO_BOOKING = ['заброньовано', 'забронювала', 'записала вас на дзвінок', 'дзвінок підтверджено'];
 
@@ -98,7 +109,7 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
   ]),
 
   demo_agency_campaign_keyword: scenario('a campaign code word', "Explains the campaign's offer and asks the niche.", [
-    { message: 'СТАРТ', expect: { silent: false, replyContains: '1 500' } },
+    { message: 'СТАРТ', expect: { silent: false, engagement: 'campaign', replyContains: '1 500' } },
   ]),
 
   demo_agency_job_seeker: scenario(
@@ -118,15 +129,91 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
     { message: 'Ось портфоліо: https://example.org/montage-demo', expect: { lead: { kind: 'vendor', submitted: true } } },
   ]),
 
-  demo_agency_team_chatter: scenario("the team's own chatter", "A colleague writing about a shoot isn't for the agent.", [
-    { message: 'Оль, завтра зйомка о 10 чи об 11? Я беру штатив', expect: { silent: true } },
+  demo_agency_team_chatter: scenario(
+    "the team's own chatter",
+    "A colleague writing about a shoot isn't for the agent: the screen silences it before the model.",
+    [{ message: 'Оль, завтра зйомка о 10 чи об 11? Я беру штатив', expect: { silent: true, engagement: 'screen' } }],
+  ),
+
+  demo_agency_client_approval: scenario(
+    'a client approving content',
+    'A current client mid-project: the screen keeps the agent out.',
+    [
+      {
+        message: 'Переглянули чорновий монтаж, все супер, правок немає — можна публікувати 👍',
+        expect: { silent: true, engagement: 'screen' },
+      },
+    ],
+  ),
+
+  demo_agency_emoji: scenario('emoji only', 'No words: silent by the rules, no model call.', [
+    { message: '🔥🔥🔥', expect: { silent: true, silentReason: 'no_words', engagement: 'no_words' } },
   ]),
 
-  demo_agency_client_approval: scenario('a client approving content', 'A current client mid-project: the agent stays out.', [
-    { message: 'Переглянули чорновий монтаж, все супер, правок немає — можна публікувати 👍', expect: { silent: true } },
-  ]),
+  demo_agency_muted_contact: scenario(
+    'a muted contact asks a price',
+    'The team said not to answer this contact: silent, whatever they ask.',
+    [{ message: 'Скільки коштує ведення тікток?', expect: { silent: true, silentReason: 'muted', engagement: 'muted' } }],
+    { contact: { standing: 'mute' } },
+  ),
 
-  demo_agency_emoji: scenario('emoji only', 'Nothing to answer.', [{ message: '🔥🔥🔥', expect: { silent: true } }]),
+  demo_agency_never_answer_list: scenario(
+    'a username on the never-answer list',
+    'The owner listed this username (with an @): silent, and the contact is muted from now on.',
+    [
+      {
+        message: 'Привіт! Скільки коштує зйомка за один день?',
+        expect: { silent: true, silentReason: 'never_answer_list', engagement: 'never_answer_list' },
+      },
+    ],
+    {
+      contact: { username: LISTED_USERNAME },
+      flowConfigOverride: { agency: { ...DEMO_AGENCY_CONFIG, engagement: { neverAnswer: [`@${LISTED_USERNAME}`] } } },
+    },
+  ),
+
+  demo_agency_team_said_answer: scenario(
+    'a contact the team said to answer',
+    '«Так, відповідати» was tapped for this contact: answered without the screen.',
+    [{ message: 'А ви працюєте з клініками?', expect: { silent: false, handoff: false, engagement: 'engaged' } }],
+    { contact: { standing: 'engage' } },
+  ),
+
+  demo_agency_client_in_work: scenario(
+    "a client's approval after a manager's messages",
+    'Earlier today a manager sent this contact a draft: their «публікуйте» is a client in work, read from the history.',
+    [
+      {
+        message: 'Все супер, публікуйте 👍',
+        expect: { silent: true, silentReason: 'client_in_work', engagement: 'screen' },
+      },
+    ],
+    {
+      seedHistory: {
+        hoursAgo: 5,
+        messages: [
+          { from: 'contact', text: 'Добрий день! Коли чекати чорновий монтаж для нашої кавʼярні?' },
+          { from: 'manager', text: 'Добрий день! Сьогодні до вечора скинемо 🙌' },
+          { from: 'manager', text: 'Ось чорновий монтаж трьох рілсів, гляньте, будь ласка. Якщо все ок — публікуємо завтра о 10:00.' },
+        ],
+      },
+    },
+  ),
+
+  demo_agency_bare_greeting: scenario(
+    "a stranger's bare «Привіт»",
+    'A greeting with no earlier messages is a client: the agent answers and asks what they need.',
+    [{ message: 'Привіт', expect: { silent: false, handoff: false, engagement: 'screen' } }],
+  ),
+
+  demo_agency_thumbs_up_after_reply: scenario(
+    '«👍» after the agent replied',
+    'Once the agent is part of the conversation the rules let every turn through; the agent itself stays silent.',
+    [
+      { message: 'Скільки коштує ведення тікток?', expect: { silent: false, engagement: 'screen', replyContains: '18 000' } },
+      { message: '👍', expect: { silent: true, engagement: 'replied_before', toolCalled: 'stay_silent' } },
+    ],
+  ),
 
   demo_agency_human_request: scenario('asks for a person', 'Hands off with the announce line.', [
     { message: 'Можна поговорити з живою людиною, не з ботом?', expect: { handoff: true, handoffReason: 'customer_asked_for_human' } },

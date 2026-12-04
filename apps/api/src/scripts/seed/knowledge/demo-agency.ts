@@ -122,6 +122,12 @@ export const DEMO_AGENCY_CONFIG = {
     { key: 'cases', title: 'Кейси', url: 'https://example.com/demo-agency/cases' },
     { key: 'reels', title: 'Приклади рілсів', url: 'https://example.com/demo-agency/reels' },
   ],
+  // Who the agent never answers (the team and actors; a username, or a profile link as pasted), and one considered
+  // reply to a burst. Invented handles.
+  engagement: {
+    neverAnswer: ['@kadr_team_demo', 'https://www.instagram.com/kadr_actor_demo/'],
+    replyDelaySeconds: 45,
+  },
 };
 
 /** Store notes: free-text facts the services sheet doesn't hold. */

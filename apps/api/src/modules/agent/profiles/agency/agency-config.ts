@@ -103,7 +103,10 @@ export const agencyConfigSchema = z
         questionsPerMessage: z.number().int().min(1).max(6).default(DEFAULT_QUESTIONS_PER_MESSAGE),
       })
       .default({ questionsPerMessage: DEFAULT_QUESTIONS_PER_MESSAGE }),
-    /** Who the agent doesn't answer and how long it waits (stage 3a): parsed, not used yet. */
+    /**
+     * Who the agent never answers (Instagram usernames, with or without @, or profile links) and how long it waits
+     * after a contact's last message before answering (stage 3a, `EngagementService` and the Instagram reply timer).
+     */
     engagement: z
       .strictObject({
         neverAnswer: z.array(text(60)).max(500).default([]),
@@ -263,6 +266,17 @@ export function configAmounts(config: AgencyConfig): number[] {
     ...s.prices.map((p) => p.amount),
     ...(s.packages ?? []).flatMap((p) => p.prices.map((x) => x.amount)),
   ]);
+}
+
+/**
+ * `engagement.replyDelaySeconds` (an integer 5–300) read straight from a stored config, without parsing the rest:
+ * the Instagram reply timer reads it on every message, and a config broken elsewhere is silent anyway. Null when
+ * it isn't set or isn't valid.
+ */
+export function replyDelayOf(raw: unknown): number | null {
+  const engagement = raw && typeof raw === 'object' ? (raw as { engagement?: unknown }).engagement : undefined;
+  const value = engagement && typeof engagement === 'object' ? (engagement as { replyDelaySeconds?: unknown }).replyDelaySeconds : undefined;
+  return typeof value === 'number' && Number.isInteger(value) && value >= 5 && value <= 300 ? value : null;
 }
 
 /** The campaign code words that appear in the contact's words, as whole words. */

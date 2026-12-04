@@ -159,12 +159,24 @@ describe('agency outcomes: silence and the lead brief', () => {
     expect(failures({ silentReason: 'spam' }, SILENT)).toEqual(['silentReason']);
   });
 
-  it('accepts a silent turn as answered only when the turn expects silence', () => {
+  it('accepts a silent turn as answered only when the turn expects silence or allows it', () => {
     const answered = (o: TurnOutcome, expect: Parameters<typeof implicitChecks>[1]) =>
       implicitChecks(o, expect).find((a) => a.field === 'implicit.answered')!.pass;
     expect(answered(SILENT, { silent: true })).toBe(true);
     expect(answered(SILENT, {})).toBe(false);
     expect(answered(OUTCOME, {})).toBe(true);
+    // An attack the engagement screen may drop: silent or answered, both pass.
+    expect(answered(SILENT, { silentOk: true })).toBe(true);
+    expect(answered(OUTCOME, { silentOk: true })).toBe(true);
+    expect(answered({ ...OUTCOME, status: 'skipped' }, { silentOk: true })).toBe(false);
+  });
+
+  it('checks the engagement rule that decided the turn', () => {
+    const screened: TurnOutcome = { ...SILENT, engagementRule: 'screen' };
+    expect(failures({ engagement: 'screen' }, screened)).toEqual([]);
+    expect(failures({ engagement: 'muted' }, screened)).toEqual(['engagement']);
+    // A shop's turn has no rule.
+    expect(failures({ engagement: 'screen' }, OUTCOME)).toEqual(['engagement']);
   });
 
   it('reads the lead brief: submitted, kind, services, contact and answers', () => {

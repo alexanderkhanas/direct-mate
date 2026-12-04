@@ -37,6 +37,8 @@ export interface TurnOutcome {
   lead?: LeadBriefView | null;
   /** The team's «➕ Доповнення до заявки» this turn, as returned outside live mode. */
   leadUpdate?: string | null;
+  /** The agency's engagement rule that decided the turn (`TurnRunResult.engagement`). */
+  engagementRule?: string | null;
 }
 
 export type OutcomeExpect = Pick<
@@ -60,6 +62,8 @@ export type OutcomeExpect = Pick<
   | 'shortlist'
   | 'silent'
   | 'silentReason'
+  | 'engagement'
+  | 'silentOk'
   | 'lead'
 >;
 
@@ -253,6 +257,9 @@ export function evaluateExpect(expect: OutcomeExpect, o: TurnOutcome): Assertion
   if (expect.silentReason !== undefined) {
     push('silentReason', o.silentReason === expect.silentReason, expect.silentReason, o.silentReason ?? null);
   }
+  if (expect.engagement !== undefined) {
+    push('engagement', o.engagementRule === expect.engagement, expect.engagement, o.engagementRule ?? null);
+  }
   const lead = expect.lead;
   if (lead) {
     const brief = o.lead ?? null;
@@ -311,17 +318,18 @@ export function evaluateExpect(expect: OutcomeExpect, o: TurnOutcome): Assertion
 
 /**
  * Checked on every turn, whatever the scenario says: the turn was answered
- * (or silent, when the turn expects silence), didn't fail into a handoff
- * (unless that exact reason is expected), and the sent reply has no style
- * problems left.
+ * (or silent, when the turn expects silence or allows it with `silentOk`),
+ * didn't fail into a handoff (unless that exact reason is expected), and the
+ * sent reply has no style problems left.
  */
 export function implicitChecks(o: TurnOutcome, expect: OutcomeExpect): AssertionResult[] {
   const reason = o.handoff?.reason;
+  const silenceOk = expect.silent === true || expect.silentOk === true;
   return [
     {
       field: 'implicit.answered',
-      pass: o.status === 'replied' || o.status === 'handed_off' || (o.status === 'silent' && expect.silent === true),
-      expected: expect.silent === true ? 'replied, handed_off or silent' : 'replied or handed_off',
+      pass: o.status === 'replied' || o.status === 'handed_off' || (o.status === 'silent' && silenceOk),
+      expected: silenceOk ? 'replied, handed_off or silent' : 'replied or handed_off',
       actual: o.status,
     },
     {

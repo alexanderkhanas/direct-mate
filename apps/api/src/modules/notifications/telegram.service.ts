@@ -54,12 +54,23 @@ export interface TelegramCallbackQuery {
  */
 export type CallbackHandler = (data: string, chatId: string) => Promise<string | null>;
 
+/** An inline button: its label and the `callback_data` a tap sends back («<prefix>:…», at most 64 bytes). */
+export interface TelegramButton {
+  text: string;
+  data: string;
+}
+
 /** A question for a store's owner: text, an optional picture we hold, one row of buttons. */
 export interface OwnerQuestion {
   text: string;
   /** `/uploads/…`: sent as the message's photo. */
   imagePath?: string | null;
-  buttons: Array<{ text: string; data: string }>;
+  buttons: TelegramButton[];
+}
+
+/** One row of inline buttons, as the Bot API takes them. */
+function inlineKeyboard(buttons: TelegramButton[]): { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> } {
+  return { inline_keyboard: [buttons.map((b) => ({ text: b.text, callback_data: b.data }))] };
 }
 
 export interface NewOrderParams {
@@ -210,8 +221,8 @@ export class TelegramService {
     );
   }
 
-  /** Throws on failure, so `withRetry` can retry it. */
-  private async post(chatId: string, text: string, parseMode?: 'HTML'): Promise<void> {
+  /** Throws on failure, so `withRetry` can retry it. Without buttons the body is the plain message it always was. */
+  private async post(chatId: string, text: string, parseMode?: 'HTML', buttons?: TelegramButton[]): Promise<void> {
     const botToken = this.config.get<string>('telegram.botToken');
     if (!botToken) {
       this.logger.warn('Telegram bot token not configured — skipping message send');
@@ -219,6 +230,7 @@ export class TelegramService {
     }
     const body: Record<string, unknown> = { chat_id: chatId, text };
     if (parseMode) body.parse_mode = parseMode;
+    if (buttons?.length) body.reply_markup = inlineKeyboard(buttons);
     const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -269,7 +281,7 @@ export class TelegramService {
    */
   async askTenant(tenantId: string, question: OwnerQuestion): Promise<number> {
     const chatIds = await this.chatIdsFor(tenantId);
-    const keyboard = { inline_keyboard: [question.buttons.map((b) => ({ text: b.text, callback_data: b.data }))] };
+    const keyboard = inlineKeyboard(question.buttons);
     const file = question.imagePath ? uploadPath(question.imagePath) : null;
     const photo = file ? await readFile(file).catch(() => null) : null;
     let sent = 0;
@@ -327,13 +339,14 @@ export class TelegramService {
   /**
    * Each chat is retried on its own, so a retry never sends a second copy to
    * a chat that already got it. Never throws: a notification must not fail
-   * the turn that triggered it.
+   * the turn that triggered it. `buttons`: one row under the message, whose
+   * taps an `onCallback` handler answers.
    */
-  private async sendToAll(tenantId: string, message: string): Promise<void> {
+  private async sendToAll(tenantId: string, message: string, buttons?: TelegramButton[]): Promise<void> {
     const chatIds = await this.getChatIds(tenantId);
     await Promise.all(
       chatIds.map((id) =>
-        withRetry(() => this.post(id, message), { label: `telegram-${id}`, maxAttempts: 3, baseDelayMs: 1000 }).catch(
+        withRetry(() => this.post(id, message, undefined, buttons), { label: `telegram-${id}`, maxAttempts: 3, baseDelayMs: 1000 }).catch(
           (err) => this.logger.error(`Telegram notification to ${id} failed after retries: ${(err as Error).message}`),
         ),
       ),
@@ -367,9 +380,12 @@ export class TelegramService {
     await this.sendToAll(params.tenantId, this.newOrderMessage(params));
   }
 
-  /** The agency team's card for a submitted lead brief. The runner calls it only in live mode. */
-  async notifyLead(params: LeadCardParams): Promise<void> {
-    await this.sendToAll(params.tenantId, this.leadCardMessage(params));
+  /**
+   * The agency team's card for a submitted lead brief. The runner calls it only in live mode, with «Не лід — не
+   * відповідати» under it for a profile whose engagement the team corrects (`EngagementService`).
+   */
+  async notifyLead(params: LeadCardParams, buttons?: TelegramButton[]): Promise<void> {
+    await this.sendToAll(params.tenantId, this.leadCardMessage(params), buttons);
   }
 
   /**

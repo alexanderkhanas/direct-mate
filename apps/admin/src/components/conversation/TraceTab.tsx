@@ -21,8 +21,10 @@ interface ConversationTrace {
   durationMs: number | null;
   decision: 'reply' | 'handoff' | 'create_draft_order' | 'error' | 'silent';
   handoffReason: string | null;
-  /** Why a `silent` turn (the agency agent) sent nothing: team, client_in_work, …, config_invalid. */
+  /** Why a `silent` turn (the agency agent) sent nothing: team, client_in_work, …, muted, screen_failed, failed_before_reply. */
   silentReason?: string | null;
+  /** The agency agent's engagement rule that decided the turn, answered or silent (stage 3a): muted, …, engaged, screen. */
+  engagementRule?: string | null;
   traceSteps: string[];
   /** `images`: customer photos the model saw with that message (agent turns). */
   recentMessages: Array<{ role: string; text: string | null; images?: string[] }> | null;
@@ -30,7 +32,16 @@ interface ConversationTrace {
   error: { name: string; message: string; stack?: string; stage?: string } | null;
   model: string | null;
   usage: TraceUsage | null;
-  guardResults: { attempts?: GuardAttempt[] } | null;
+  guardResults: { attempts?: GuardAttempt[]; engagement?: EngagementResult } | null;
+}
+
+/** `guard_results.engagement`: the rule, and the screen's verdict, model, time and error when it ran. */
+interface EngagementResult {
+  rule: string;
+  verdict?: string;
+  model?: string;
+  ms?: number;
+  error?: string;
 }
 
 interface TraceUsage {
@@ -62,6 +73,16 @@ function guardFindings(t: ConversationTrace): string[] {
   return (t.guardResults?.attempts ?? []).flatMap((a, i) =>
     [...a.grounding, ...a.style].map((v) => `attempt ${i + 1}: ${v.kind}${v.value ? ` «${v.value}»` : ''}`),
   );
+}
+
+/** «screen → team · gpt-x 812ms»: the engagement rule, with the screen's verdict, model, time and error when it ran. */
+function engagementLine(t: ConversationTrace): string | null {
+  if (!t.engagementRule) return null;
+  const e = t.guardResults?.engagement;
+  const parts = [e?.verdict ? `${t.engagementRule} → ${e.verdict}` : t.engagementRule];
+  if (e?.model) parts.push(`${e.model} ${fmtMs(e.ms)}`);
+  if (e?.error) parts.push(`error: ${e.error}`);
+  return parts.join(' · ');
 }
 
 function decisionVariant(d: ConversationTrace['decision']): 'active' | 'closed' | 'default' {
@@ -105,6 +126,8 @@ function traceToMarkdown(t: ConversationTrace): string {
   if (usage) lines.push(`- **model**: ${usage}`);
   if (t.handoffReason) lines.push(`- **handoff_reason**: ${t.handoffReason}`);
   if (t.silentReason) lines.push(`- **silent_reason**: ${t.silentReason}`);
+  const engagement = engagementLine(t);
+  if (engagement) lines.push(`- **engagement_rule**: ${engagement}`);
   lines.push('');
 
   if (t.inboundMessageText) {
@@ -224,6 +247,12 @@ function TraceCard({ trace, selected, onToggleSelect }: TraceCardProps) {
                 <span className="text-xs text-gray-500">
                   silent:{' '}
                   <span className="font-medium text-gray-700">{trace.silentReason}</span>
+                </span>
+              )}
+              {trace.engagementRule && (
+                <span className="text-xs text-gray-500">
+                  engagement:{' '}
+                  <span className="font-medium text-gray-700">{engagementLine(trace)}</span>
                 </span>
               )}
             </div>

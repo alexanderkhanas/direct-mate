@@ -51,8 +51,24 @@ export function useTestChatWaiting(): boolean {
 
 type ChatError = 'reply' | 'limit' | 'photo' | 'reset';
 
-/** Why the agency agent sends nothing (`stay_silent`, or `config_invalid` before any model call). */
-const SILENT_REASONS = ['team', 'client_in_work', 'personal', 'no_words', 'spam', 'config_invalid'];
+/**
+ * Why the agency agent sends nothing, worded in `agency.silent_reason`: its own `stay_silent`, or before any model call
+ * the engagement rules and their screen (stage 3a), or a failure before its first reply. Any other reason gets the
+ * generic line.
+ */
+const SILENT_REASONS = [
+  'team',
+  'client_in_work',
+  'personal',
+  'no_words',
+  'spam',
+  'config_invalid',
+  'muted',
+  'never_answer_list',
+  'unclear',
+  'screen_failed',
+  'failed_before_reply',
+];
 
 /** What the test-chat API answers a message with: the bot's messages, and why there are none. */
 interface SendResult {

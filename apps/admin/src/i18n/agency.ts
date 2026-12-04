@@ -122,13 +122,34 @@ const uk = {
 
   // «Кому AI-агент не відповідає»
   quiet_title: 'Кому AI-агент не відповідає',
-  quiet_desc: 'Команда, партнери, поточні клієнти: кому AI-агент не відповідає ніколи.',
-  quiet_note: 'Запрацює, коли AI-агент почне відповідати клієнтам сам. Поки зберігається, але не використовується.',
+  quiet_desc:
+    'AI-агент не відповідає людям зі списку й тим, кому команда сказала не відповідати в Telegram. Іншим новим контактам — лише коли повідомлення схоже на звернення до агенції.',
   never_answer: 'Імена в Instagram, по одному в рядку',
   never_answer_ph: 'team.member\nclient.brand',
+  never_answer_hint: 'Можна вставити й посилання на профіль: збережеться лише ім’я.',
   reply_delay: 'Затримка перед відповіддю, секунд',
   reply_delay_ph: '5, як зараз',
   reply_delay_hint: 'На кілька коротких повідомлень поспіль AI-агент відповість одним.',
+  // The contacts with a standing, under the list: they change at once
+  quiet_contacts: {
+    muted_title: 'Не відповідає',
+    muted_hint: 'Кому команда в Telegram сказала не відповідати, і ті зі списку вище, хто вже писав. «Повернути» діє одразу, без «Зберегти».',
+    engaged_title: 'Відповідає за рішенням команди',
+    engaged_hint: 'Команда в Telegram сказала відповідати цим контактам: AI-агент відповідає, навіть коли не певен, що це клієнт. «Скинути» діє одразу.',
+    team_not_lead: 'Команда натиснула «Не лід» під заявкою',
+    team_no: 'Команда відповіла «Ні, не відповідати» в Telegram',
+    on_list: 'Ім’я в списку вище: щоб повернути, приберіть його й збережіть',
+    off_list: 'Ім’я вже прибрано зі списку: щойно контакт напише, AI-агент знову вирішуватиме сам',
+    engaged_on_list: 'Але ім’я є в списку вище, тож AI-агент не відповідає',
+    scrubbed: 'Ім’я невідоме або видалене автоматичним очищенням особистих даних',
+    conversation: 'Розмова',
+    unmute: 'Повернути',
+    reset: 'Скинути',
+    undo_on_list: 'Цей контакт у списку вище: щоб AI-агент знову відповідав, приберіть ім’я зі списку й збережіть.',
+    undo_gone: 'Цього контакту тут уже немає. Оновіть сторінку.',
+    undo_failed: 'Не вдалося змінити. Спробуйте ще раз.',
+    load_failed: 'Не вдалося завантажити контакти, яким AI-агент не відповідає. Оновіть сторінку.',
+  },
 
   // Errors next to the fields
   err: {
@@ -167,6 +188,11 @@ const uk = {
     no_words: 'тут нема на що відповідати',
     spam: 'схоже на спам',
     config_invalid: 'налаштування агенції не заповнені або мають помилки',
+    muted: 'команда сказала не відповідати цьому контакту',
+    never_answer_list: 'контакт у списку «Кому AI-агент не відповідає»',
+    unclear: 'незрозуміло, чи це звернення до агенції',
+    screen_failed: 'не вдалося перевірити, чи це звернення до агенції',
+    failed_before_reply: 'стався збій до першої відповіді',
   },
 
   // «Що знає AI-агент» for an agency
@@ -330,13 +356,33 @@ const en: typeof uk = {
   calls_note: 'The calendar connects later. For now the AI agent writes the preferred time on the card and the team confirms it.',
 
   quiet_title: 'Who the AI agent doesn’t answer',
-  quiet_desc: 'The team, partners, current clients: people the AI agent never answers.',
-  quiet_note: 'Takes effect once the AI agent answers customers on its own. Saved now, not used yet.',
+  quiet_desc:
+    "The AI agent doesn't answer people on the list or those the team told it not to answer in Telegram. Other new contacts get an answer only when their message looks like it's for the agency.",
   never_answer: 'Instagram usernames, one per line',
   never_answer_ph: 'team.member\nclient.brand',
+  never_answer_hint: 'A profile link works too: only the username is saved.',
   reply_delay: 'Delay before replying, seconds',
   reply_delay_ph: '5, as now',
   reply_delay_hint: 'Several short messages in a row get one reply.',
+  quiet_contacts: {
+    muted_title: 'Not answered',
+    muted_hint: 'Contacts the team told the AI agent in Telegram not to answer, and those on the list above who have written. «Undo» works at once, without «Save».',
+    engaged_title: 'Answered by the team’s decision',
+    engaged_hint: "The team said in Telegram to answer these contacts: the AI agent answers even when it isn't sure they are a client. «Reset» works at once.",
+    team_not_lead: 'The team tapped «Не лід» under a lead card',
+    team_no: 'The team answered «Ні, не відповідати» in Telegram',
+    on_list: 'The name is on the list above: to lift it, remove the name and save',
+    off_list: 'The name is off the list now: once they write again, the AI agent decides for itself',
+    engaged_on_list: "But the name is on the list above, so the AI agent doesn't answer",
+    scrubbed: 'Name unknown, or removed by the automatic personal data cleanup',
+    conversation: 'Conversation',
+    unmute: 'Undo',
+    reset: 'Reset',
+    undo_on_list: 'This contact is on the list above: to lift it, remove the name from the list and save.',
+    undo_gone: 'This contact is no longer here. Reload the page.',
+    undo_failed: "Couldn't change it. Please try again.",
+    load_failed: "Couldn't load the contacts the AI agent doesn't answer. Reload the page.",
+  },
 
   err: {
     required: 'Fill this in',
@@ -373,6 +419,11 @@ const en: typeof uk = {
     no_words: 'there is nothing to answer',
     spam: 'it looks like spam',
     config_invalid: 'the agency settings are missing or have errors',
+    muted: 'the team said not to answer this contact',
+    never_answer_list: 'the contact is on the «Who the AI agent doesn’t answer» list',
+    unclear: 'it isn’t clear this is for the agency',
+    screen_failed: 'it couldn’t check whether this is for the agency',
+    failed_before_reply: 'something failed before its first reply',
   },
 
   knowledge_desc: "The AI agent answers from the agency's services and these notes, and sends the fixed lines as they are.",

@@ -41,6 +41,25 @@ export class Customer {
   @Column({ type: 'timestamptz', nullable: true })
   lastSeenAt!: Date | null;
 
+  /**
+   * The agency agent (stage 3a): `mute` never answers this contact, `engage` answers without the screen, null lets
+   * the rules decide (`EngagementService`). Written only by the never-answer list, a team tap in Telegram and an undo
+   * in the admin; never by the contact's words. Codes and dates only, so the personal-data scrub keeps them.
+   */
+  @Column({ type: 'text', nullable: true })
+  agentStanding!: 'mute' | 'engage' | null;
+
+  /** `never_answer_list`, `team_not_lead`, `team_yes`, `team_no`: a code, never free text. */
+  @Column({ type: 'text', nullable: true })
+  agentStandingReason!: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  agentStandingAt!: Date | null;
+
+  /** When the team was last asked «Відповідати цьому контакту?» about them (at most once a week). */
+  @Column({ type: 'timestamptz', nullable: true })
+  engageAskedAt!: Date | null;
+
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;
 

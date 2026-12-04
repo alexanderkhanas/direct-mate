@@ -102,6 +102,10 @@ export class ConversationTrace {
   @Column({ type: 'text', nullable: true })
   silentReason!: string | null;
 
+  /** The agency agent's engagement rule that decided the turn, answered or silent (`EngagementService`). Kept by the scrub. */
+  @Column({ type: 'text', nullable: true })
+  engagementRule!: string | null;
+
   @Column({ type: 'jsonb', default: () => "'[]'::jsonb" })
   traceSteps!: string[];
 

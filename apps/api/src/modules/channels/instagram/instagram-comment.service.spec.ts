@@ -38,7 +38,7 @@ function setup(
       saveChannelMessage: jest.fn().mockResolvedValue(opts.saved === undefined ? 'msg-in' : opts.saved),
     },
     runner: { run: jest.fn().mockResolvedValue(opts.result ?? runResult()) },
-    settings: { load: jest.fn().mockResolvedValue({ operatingMode: 'active', directRead: true, directReply: true }) },
+    settings: { load: jest.fn().mockResolvedValue({ profile: 'shop', operatingMode: 'active', directRead: true, directReply: true }) },
     crypto: { decrypt: jest.fn().mockReturnValue('token') },
     sender: {
       sendText: opts.sendFails
@@ -69,9 +69,22 @@ function setup(
 }
 
 describe('InstagramCommentService', () => {
+  it("ignores comments on a store whose agent doesn't answer them (the agency), and on a profile this build doesn't know", async () => {
+    for (const profile of ['agency', 'florist']) {
+      const { service, deps, fetchMock, gate } = setup();
+      deps.settings.load.mockResolvedValue({ profile, operatingMode: 'active', directRead: true, directReply: true });
+      await service.handleComment('ig-shop', COMMENT);
+      expect(gate).not.toHaveBeenCalled();
+      expect(deps.contentMedia.capture).not.toHaveBeenCalled();
+      expect(deps.conversations.saveChannelMessage).not.toHaveBeenCalled();
+      expect(deps.runner.run).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  });
+
   it("answers no comment without the owner's reply permission", async () => {
     const { service, deps, fetchMock, gate } = setup();
-    deps.settings.load.mockResolvedValue({ operatingMode: 'active', directRead: true, directReply: false });
+    deps.settings.load.mockResolvedValue({ profile: 'shop', operatingMode: 'active', directRead: true, directReply: false });
     await service.handleComment('ig-shop', COMMENT);
     expect(gate).not.toHaveBeenCalled();
     expect(deps.conversations.saveChannelMessage).not.toHaveBeenCalled();

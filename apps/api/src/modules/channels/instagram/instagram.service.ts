@@ -8,7 +8,9 @@ import { ConversationsService } from '../../conversations/conversations.service'
 import { Conversation } from '../../conversations/entities/conversation.entity';
 import type { MessageAttachment } from '../../conversations/entities/message.entity';
 import { TurnRunner, TurnRunResult } from '../../conversations/turn-runner.service';
-import { AgentStoreSettingsService } from '../../agent/store-settings.service';
+import { AgentStoreSettingsService, type AgentStoreSettings } from '../../agent/store-settings.service';
+import { profileRunner } from '../../agent/profiles/agent-profile';
+import { replyDelayOf } from '../../agent/profiles/agency/agency-config';
 import { CustomerMediaService } from '../../customer-media/customer-media.service';
 import { ContentMediaService } from '../../content-media/content-media.service';
 import { VoiceMessagesService } from '../../customer-media/voice-messages.service';
@@ -327,11 +329,20 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
       this.learningObserver.recordCustomerMessage(conversation.id, text);
     }
 
-    const debounceMs = this.config.get<number>('instagram.debounceMs') ?? 5000;
     await this.dataSource.query(
       `UPDATE conversations SET reply_due_at = now() + make_interval(secs => $2) WHERE id = $1`,
-      [conversation.id, debounceMs / 1000],
+      [conversation.id, this.replyDelaySeconds(settings)],
     );
+  }
+
+  /**
+   * How long after a contact's last message the reply is due: `INSTAGRAM_DEBOUNCE_MS` (5 s), or for a profile with
+   * engagement (the agency) its own `engagement.replyDelaySeconds` when set: one considered reply to a burst.
+   */
+  private replyDelaySeconds(settings: AgentStoreSettings): number {
+    const debounceMs = this.config.get<number>('instagram.debounceMs') ?? 5000;
+    if (!profileRunner(settings.profile)?.engagement) return debounceMs / 1000;
+    return replyDelayOf(settings.agencyConfig) ?? debounceMs / 1000;
   }
 
   /**

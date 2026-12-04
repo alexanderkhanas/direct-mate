@@ -57,12 +57,16 @@ export class StoreConfigService {
    * (`DirectPermissionsService`): active needs `reply_permission`, learning
    * `read_permission`. Not skipped for a superadmin: it is the owner's to give.
    *
-   * A store whose agent can't answer real contacts yet (the agency agent until
-   * it knows whom not to answer) can't be active: `profile_not_live`. Not
-   * skipped for a superadmin either: the turn runner would skip every live turn.
+   * A store whose agent can't answer real contacts can't be active:
+   * `profile_not_live` (today only a profile this build doesn't know). A
+   * profile with `mustBeReady` (the agency: Instagram, valid agency settings,
+   * a Telegram chat for its lead cards) is checked for readiness even for a
+   * superadmin: without them it would answer with nowhere to send a lead.
    */
   async applyMode(config: StoreConfig, mode: OperatingMode, opts: { skipGate?: boolean } = {}): Promise<ModeChange> {
-    if (mode === 'active' && !profileRunner(config.agentProfile ?? 'shop')?.live) {
+    const profile = config.agentProfile ?? 'shop';
+    const runner = profileRunner(profile);
+    if (mode === 'active' && !runner?.live) {
       return { ok: false, missing: ['profile_not_live'] };
     }
     const wentLive = mode === 'active' && config.operatingMode !== 'active';
@@ -70,8 +74,8 @@ export class StoreConfigService {
       const missing = await this.missingPermission(config.tenantId, mode);
       if (missing) return { ok: false, missing: [missing] };
     }
-    if (wentLive && !opts.skipGate) {
-      const readiness = await this.readiness.check(config.tenantId);
+    if (wentLive && (!opts.skipGate || runner?.mustBeReady)) {
+      const readiness = await this.readiness.check(config.tenantId, profile);
       if (!readiness.ready) return { ok: false, missing: readiness.missing };
     }
     config.operatingMode = mode;
@@ -159,9 +163,9 @@ export class StoreConfigService {
 
   /**
    * Switch which agent answers for the store (superadmins only, `AdminController`). One UPDATE, which also pauses
-   * an active store whose new agent can't answer real contacts yet (the agency agent until stage 3a), so it never
-   * sits in a mode the turn runner would skip every turn of. The other profile's data stays: `flow_config.agency`,
-   * lead briefs, orders.
+   * an active store that isn't ready for its new agent (a `mustBeReady` profile: the agency without Instagram, valid
+   * settings or a Telegram chat), so it never answers live with nowhere to send a lead. The other profile's data
+   * stays: `flow_config.agency`, lead briefs, orders.
    */
   async setAgentProfile(tenantId: string, profile: string, by: string): Promise<ProfileChange> {
     const runner = profileRunner(profile);
@@ -173,6 +177,10 @@ export class StoreConfigService {
     if (!(await this.configRepo.findOne({ where: { tenantId } }))) {
       await this.configRepo.save(this.configRepo.create({ tenantId }));
     }
+    // An active store stays active only when its new agent may answer live and the store is ready for it.
+    const staysActive =
+      runner.live &&
+      (!runner.mustBeReady || before.operatingMode !== 'active' || (await this.readiness.check(tenantId, profile)).ready);
     const [row] = returnedRows<{ operating_mode: OperatingMode; was: OperatingMode }>(
       await this.configRepo.manager.query(
         `WITH prev AS (SELECT operating_mode FROM store_configs WHERE tenant_id = $1 FOR UPDATE)
@@ -183,7 +191,7 @@ export class StoreConfigService {
            FROM prev
           WHERE sc.tenant_id = $1
           RETURNING sc.operating_mode, prev.operating_mode AS was`,
-        [tenantId, profile, runner.live],
+        [tenantId, profile, staysActive],
       ),
     );
     const paused = row?.was === 'active' && row.operating_mode === 'paused';

@@ -25,6 +25,7 @@ import { ConversationsService } from './conversations.service';
 import { ConversationTracesService } from './conversation-traces.service';
 import { HistoryBuilder } from './history.builder';
 import { MediaContextResolver, MediaReference } from './media-context.resolver';
+import { EngagementService, notALeadButton, type EngagementDecision } from './engagement/engagement.service';
 import type { TraceSource } from './entities/conversation-trace.entity';
 import type { MessageAttachment } from './entities/message.entity';
 
@@ -76,10 +77,13 @@ export interface TurnHandoff {
 }
 
 export interface TurnRunResult {
-  /** `silent`: the agent chose to send nothing (the agency's stay_silent, or its invalid config); traced. */
+  /**
+   * `silent`: nothing was sent on purpose, traced: the agency's engagement rules decided so before the model, the
+   * agent chose it (stay_silent), or the turn failed before the agency agent's first reply here (`failed_before_reply`).
+   */
   status: 'replied' | 'handed_off' | 'skipped' | 'busy' | 'superseded' | 'silent';
   /**
-   * `profile_not_live`: the store's agent can't answer real contacts yet (the agency before stage 3a);
+   * `profile_not_live`: the store's agent can't answer real contacts (no profile of this build today);
    * `profile_unavailable`: this build has no agent for the store's profile. Both only in live mode.
    */
   skipReason?:
@@ -109,7 +113,25 @@ export interface TurnRunResult {
   };
   agent: AgentTurnResult | null;
   traceId: string;
+  /** The engagement rule that let the turn through or silenced it, and the screen's verdict (a profile with `engagement`). */
+  engagement?: { rule: string; verdict?: string };
 }
+
+/** Why a turn that failed before the agency agent's first reply in the conversation sent nothing. */
+export const FAILED_BEFORE_REPLY = 'failed_before_reply';
+/**
+ * Failures that, for a profile with `engagement`, are silence until the agent has replied in the conversation: the
+ * contact may not be a lead at all, so «передаю менеджеру» to them is worse than no reply.
+ */
+const SILENT_FAILURES: ReadonlySet<string> = new Set([
+  'runner_error',
+  'agent_error',
+  'ungrounded_reply',
+  'step_limit',
+  'empty_reply',
+  'lead_failed',
+  'rate_limited',
+]);
 
 const LEASE_SECONDS = 120;
 const WELCOME_AGAIN_AFTER_DAYS = 30;
@@ -147,6 +169,9 @@ interface ConversationRow {
  *     caps what a script can spend;
  *  3. history (with conversation boundaries, and the images of stories and
  *     posts the customer pointed at) and media context;
+ *  3b. for a profile with `engagement` (the agency), whom the agent answers
+ *     at all (`EngagementService`): a silent decision ends the turn here,
+ *     traced, before any model call;
  *  4. the agent;
  *  5. drop the reply if the customer wrote again meanwhile (Instagram only);
  *  6. commit staged effects for the mode, then compose and save the messages
@@ -154,7 +179,9 @@ interface ConversationRow {
  *     on a handoff;
  *  7. trace, release the lease.
  *
- * Any failure becomes an announced handoff, never a partial reply.
+ * Any failure becomes an announced handoff, never a partial reply. For a
+ * profile with `engagement`, a failure in a live or learning turn before the
+ * agent's first reply in the conversation is silence instead, with a notice to us.
  */
 @Injectable()
 export class TurnRunner {
@@ -178,6 +205,7 @@ export class TurnRunner {
     private readonly contentQuestions: ContentQuestionsService,
     private readonly voice: VoiceMessagesService,
     private readonly leads: LeadBriefService,
+    private readonly engagement: EngagementService,
   ) {}
 
   async run(input: TurnRunInput): Promise<TurnRunResult> {
@@ -194,14 +222,15 @@ export class TurnRunner {
     let history: AgentHistoryEntry[] = [];
     let firstReply = false;
     let newConversation = false;
+    let engagement: EngagementDecision | null = null;
     try {
       conversation = await this.loadConversation(input);
       settings = await this.storeSettings.load(input.tenantId);
       const live = input.mode !== 'dry_run';
       const runner = profileRunner(settings.profile);
 
-      // A profile that can't answer real contacts yet (the agency agent before it knows whom not to answer), or one
-      // this build doesn't know, never sends live: no reply, no handoff line, nothing anyone sees.
+      // A profile that can't answer real contacts, or one this build doesn't know, never sends live: no reply, no
+      // handoff line, nothing anyone sees.
       if (input.mode === 'live' && !runner?.live) {
         this.logger.warn(`Live turn skipped for tenant ${input.tenantId}: profile «${settings.profile}» doesn't answer live`);
         return this.skipped(runner ? 'profile_not_live' : 'profile_unavailable', traceId);
@@ -252,6 +281,21 @@ export class TurnRunner {
       const lastSaid = [...history].reverse().find((e) => e.role !== 'note');
       if (lastSaid?.role !== 'customer') return this.skipped('nothing_to_answer', traceId);
 
+      // Whom the agent answers at all, decided in code before the model (the agency): silence is the default.
+      if (runner?.engagement) {
+        engagement = await this.engagement.decide({
+          tenantId: input.tenantId,
+          conversationId: conversation.id,
+          customerId: conversation.customer_id,
+          mode: input.mode,
+          history,
+          settings,
+        });
+        if (!engagement.answer) {
+          return await this.silentByRules(input, conversation, settings, history, startedAt, traceId, engagement);
+        }
+      }
+
       // From the rows the history was built from, so a note never points at an image the history doesn't show.
       const fromMessages = mediaReferences(built.newAttachments);
       const given = input.mediaReference;
@@ -290,13 +334,23 @@ export class TurnRunner {
       });
 
       if (input.supersede && (await this.hasNewerInbound(conversation.id, startedAt))) {
-        await this.writeTrace(input, conversation, history, startedAt, traceId, agentResult, [], null, null, 'superseded');
-        return { status: 'superseded', messages: [], handoff: null, committed: empty, agent: agentResult, traceId };
+        await this.writeTrace(input, conversation, history, startedAt, traceId, agentResult, [], null, null, 'superseded', {
+          engagement,
+        });
+        return {
+          status: 'superseded',
+          messages: [],
+          handoff: null,
+          committed: empty,
+          agent: agentResult,
+          traceId,
+          ...engagementOf(engagement),
+        };
       }
 
       // The agent chose to send nothing: no welcome line, no messages, no effects, no handoff. Traced with its reason.
       if (agentResult.silence) {
-        await this.writeTrace(input, conversation, history, startedAt, traceId, agentResult, [], null, null, null);
+        await this.writeTrace(input, conversation, history, startedAt, traceId, agentResult, [], null, null, null, { engagement });
         return {
           status: 'silent',
           silentReason: agentResult.silence.reason,
@@ -305,6 +359,7 @@ export class TurnRunner {
           committed: empty,
           agent: agentResult,
           traceId,
+          ...engagementOf(engagement),
         };
       }
 
@@ -314,6 +369,7 @@ export class TurnRunner {
         firstReply,
         agentResult,
         focusMediaId: built.focusMediaId,
+        engagement,
       });
       // A conversation the bot took on counts toward the plan (and ends a trial at its limit).
       if (newConversation && result.messages.length > 0) {
@@ -331,10 +387,116 @@ export class TurnRunner {
         handoff: { reason: 'runner_error', summaryForManager: null },
         firstReply,
         error: message,
+        engagement,
       });
     } finally {
       await this.releaseLease(input.conversationId);
     }
+  }
+
+  /**
+   * The engagement rules silenced the turn before the model: nothing is sent and nothing committed, no welcome line,
+   * no handoff. Traced with the reason and the rule. A live turn the screen silenced may ask the team (never awaited).
+   */
+  private async silentByRules(
+    input: TurnRunInput,
+    conversation: ConversationRow,
+    settings: AgentStoreSettings,
+    history: AgentHistoryEntry[],
+    startedAt: Date,
+    traceId: string,
+    decision: EngagementDecision,
+  ): Promise<TurnRunResult> {
+    const silentReason = decision.silentReason ?? decision.rule;
+    await this.writeTrace(input, conversation, history, startedAt, traceId, null, [], null, null, null, {
+      silentReason,
+      engagement: decision,
+    });
+    if (input.mode === 'live') {
+      const turn = {
+        tenantId: input.tenantId,
+        conversationId: conversation.id,
+        customerId: conversation.customer_id,
+        mode: input.mode,
+        history,
+        settings,
+      };
+      void this.engagement
+        .maybeAskTeam(turn, decision)
+        .catch((err) => this.logger.warn(`Asking the team failed (non-fatal): ${(err as Error).message}`));
+    }
+    return {
+      status: 'silent',
+      silentReason,
+      messages: [],
+      handoff: null,
+      committed: { orderId: null, paymentDetailsSent: false },
+      agent: null,
+      traceId,
+      ...engagementOf(decision),
+    };
+  }
+
+  /**
+   * A failure that stays silent: the profile has `engagement`, the turn is real (live, or a learning draft) and the
+   * agent hasn't replied in this conversation. Demo turns always hand off, so the simulator and the test chat never
+   * hide a failure. A shop never gets past the first check that reads its profile.
+   */
+  private async failsSilently(
+    input: TurnRunInput,
+    conversation: ConversationRow,
+    settings: AgentStoreSettings | null,
+    handoff: TurnHandoff | null,
+  ): Promise<boolean> {
+    if (!handoff || !SILENT_FAILURES.has(handoff.reason)) return false;
+    if (!profileRunner(settings?.profile)?.engagement) return false;
+    if (input.mode !== 'live' && input.mode !== 'dry_run') return false;
+    // Silence is the default: a store we can't read is treated as one the agent hasn't replied in.
+    return !(await this.engagement.repliedIn(input.tenantId, conversation.id).catch(() => false));
+  }
+
+  /**
+   * Nothing sent, nothing committed; the trace keeps the error and the handoff reason, and we get a notice. Not for
+   * the rate limit: a contact who writes that much is nothing of ours to fix.
+   */
+  private async silentFailure(
+    input: TurnRunInput,
+    conversation: ConversationRow,
+    history: AgentHistoryEntry[],
+    startedAt: Date,
+    traceId: string,
+    outcome: { agentResult?: AgentTurnResult; error?: string; engagement?: EngagementDecision | null },
+    handoff: TurnHandoff,
+  ): Promise<TurnRunResult> {
+    this.logger.warn(`Turn ${traceId} failed before the agent's first reply (${handoff.reason}): silent`);
+    await this.writeTrace(
+      input,
+      conversation,
+      history,
+      startedAt,
+      traceId,
+      outcome.agentResult ?? null,
+      [],
+      handoff,
+      null,
+      outcome.error ?? null,
+      { silentReason: FAILED_BEFORE_REPLY, engagement: outcome.engagement },
+    );
+    if (handoff.reason !== 'rate_limited') {
+      void this.engagement
+        .noticeFailure({ tenantId: input.tenantId, conversationId: conversation.id, reason: handoff.reason })
+        .catch((err) => this.logger.warn(`The failure notice failed: ${(err as Error).message}`));
+    }
+    return {
+      status: 'silent',
+      silentReason: FAILED_BEFORE_REPLY,
+      messages: [],
+      handoff: null,
+      committed: { orderId: null, paymentDetailsSent: false },
+      agent: outcome.agentResult ?? null,
+      traceId,
+      ...engagementOf(outcome.engagement),
+    };
   }
 
   /** Commit effects, compose and save the messages, notify, trace. */
@@ -353,9 +515,16 @@ export class TurnRunner {
       error?: string;
       /** The shop's content the customer pointed at last: what a `content_pick` is evidence for. */
       focusMediaId?: string | null;
+      /** The engagement rule that let the turn through (a profile with `engagement`). */
+      engagement?: EngagementDecision | null;
     },
   ): Promise<TurnRunResult> {
     let { reply, handoff } = outcome;
+    // Before anything is committed: a failure before the agency agent's first reply here sends nothing at all.
+    if (await this.failsSilently(input, conversation, settings, handoff)) {
+      return this.silentFailure(input, conversation, history, startedAt, traceId, outcome, handoff!);
+    }
+    const runner = profileRunner(settings?.profile);
     const effects = handoff?.reason === 'runner_error' ? [] : outcome.agentResult?.effects ?? [];
     const committed: TurnRunResult['committed'] = { orderId: null, paymentDetailsSent: false };
     let paymentText: string | null = null;
@@ -414,7 +583,9 @@ export class TurnRunner {
         const card = submitted ? await this.leadCard(input.tenantId, effect.briefId, settings) : null;
         if (card && input.mode === 'live') {
           if (await this.leads.claimNotify(input.tenantId, effect.briefId)) {
-            void this.telegram.notifyLead(card).catch((err) => this.logger.error(`Telegram lead card failed: ${err}`));
+            // The team corrects engagement from the card: «Не лід — не відповідати» mutes the contact.
+            const buttons = runner?.engagement ? [notALeadButton(conversation.customer_id)] : undefined;
+            void this.telegram.notifyLead(card, buttons).catch((err) => this.logger.error(`Telegram lead card failed: ${err}`));
           }
         } else if (card) {
           committed.leadCard = this.telegram.leadCardMessage(card);
@@ -426,6 +597,10 @@ export class TurnRunner {
         handoff = { reason: 'lead_failed', summaryForManager: 'Не вдалося передати заявку команді: перегляньте розмову.' };
         break;
       }
+    }
+    // Nothing else was committed for the agency before its lead: a failed submit before its first reply is silence too.
+    if (handoff?.reason === 'lead_failed' && (await this.failsSilently(input, conversation, settings, handoff))) {
+      return this.silentFailure(input, conversation, history, startedAt, traceId, outcome, handoff);
     }
     // What a lead added to a brief already with the team: one addition per brief per turn. Live sends it; demo returns it.
     if (input.mode !== 'dry_run') {
@@ -496,7 +671,7 @@ export class TurnRunner {
     }
     if (handoff && input.mode === 'live') await this.escalate(input, conversation, handoff, history);
     // A lead whose brief went to the team wrote again: the team hears it once per conversation.
-    if (input.mode === 'live' && profileRunner(settings?.profile)?.leads) {
+    if (input.mode === 'live' && runner?.leads) {
       void this.leadFollowUp(input, conversation, history, startedAt, settings).catch((err) =>
         this.logger.error(`Lead follow-up notice failed: ${err}`),
       );
@@ -513,6 +688,7 @@ export class TurnRunner {
       handoff,
       committed.orderId,
       outcome.error ?? null,
+      { engagement: outcome.engagement },
     );
 
     return {
@@ -522,6 +698,7 @@ export class TurnRunner {
       committed,
       agent: outcome.agentResult ?? null,
       traceId,
+      ...engagementOf(outcome.engagement),
     };
   }
 
@@ -774,6 +951,11 @@ export class TurnRunner {
     handoff: TurnHandoff | null,
     orderId: string | null,
     error: string | null,
+    /**
+     * `silentReason`: a silence decided outside the agent (the engagement rules, a failure before the first reply);
+     * it makes the decision `silent` even with an error. `engagement`: the rule that decided, for the trace.
+     */
+    extra: { silentReason?: string; engagement?: EngagementDecision | null } = {},
   ): Promise<void> {
     await this.traces.persistAgentTurn({
       traceId,
@@ -785,8 +967,9 @@ export class TurnRunner {
       startedAt,
       inboundMessageText: trailingCustomerText(history) || null,
       inboundMediaRef: input.mediaReference ? { ...input.mediaReference } : null,
-      decision:
-        error && !agentResult
+      decision: extra.silentReason
+        ? 'silent'
+        : error && !agentResult
           ? 'error'
           : agentResult?.silence
             ? 'silent'
@@ -796,13 +979,19 @@ export class TurnRunner {
                 ? 'create_draft_order'
                 : 'reply',
       handoffReason: handoff?.reason ?? null,
-      silentReason: agentResult?.silence?.reason ?? null,
+      silentReason: extra.silentReason ?? agentResult?.silence?.reason ?? null,
+      ...(extra.engagement && { engagement: extra.engagement }),
       history,
       messages,
       agentResult,
       error,
     });
   }
+}
+
+/** The rule and verdict a turn result carries; nothing for a profile without engagement. */
+function engagementOf(decision: EngagementDecision | null | undefined): Pick<TurnRunResult, 'engagement'> {
+  return decision ? { engagement: { rule: decision.rule, ...(decision.verdict && { verdict: decision.verdict }) } } : {};
 }
 
 function orderSource(source: TraceSource): string {

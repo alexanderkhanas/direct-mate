@@ -37,6 +37,8 @@ function setup(opts: {
   appId?: string;
   albumSent?: boolean;
   loginMethod?: 'instagram' | 'unified';
+  profile?: string;
+  agencyConfig?: unknown;
 } = {}) {
   const queries: Array<{ sql: string; params: unknown[] }> = [];
   const savedMids = new Set<string>();
@@ -119,6 +121,8 @@ function setup(opts: {
     runner as never,
     {
       load: async () => ({
+        profile: opts.profile ?? 'shop',
+        agencyConfig: opts.agencyConfig ?? null,
         operatingMode: opts.operatingMode ?? 'active',
         directRead: opts.directRead ?? true,
         directReply: opts.directReply ?? true,
@@ -298,6 +302,20 @@ describe('InstagramService intake', () => {
     await t.service.handleWebhook(story);
     await t.settle();
     expect(t.contentMedia.startForMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits the agency's own reply delay after a message; a shop, and an agency without one, wait the global 5 s", async () => {
+    const delayOf = async (opts: Parameters<typeof setup>[0]) => {
+      const t = setup(opts);
+      await t.service.handleWebhook(inbound({ mid: 'm1', text: 'Привіт' }));
+      await t.settle();
+      return t.queries.find((q) => q.sql.includes('SET reply_due_at = now() + make_interval'))?.params;
+    };
+    expect(await delayOf({ profile: 'agency', agencyConfig: { engagement: { neverAnswer: [], replyDelaySeconds: 45 } } })).toEqual(['conv1', 45]);
+    expect(await delayOf({ profile: 'agency', agencyConfig: { engagement: { neverAnswer: [] } } })).toEqual(['conv1', 5]);
+    // Read without parsing the rest, but never outside 5–300 seconds.
+    expect(await delayOf({ profile: 'agency', agencyConfig: { engagement: { replyDelaySeconds: 3600 } } })).toEqual(['conv1', 5]);
+    expect(await delayOf({ profile: 'shop', agencyConfig: { engagement: { replyDelaySeconds: 45 } } })).toEqual(['conv1', 5]);
   });
 
   it('skips a message to an Instagram account no store has connected', async () => {

@@ -4,6 +4,7 @@ import { Textarea } from '../../ui/Textarea';
 import { useT } from '../../../i18n';
 import { LEN, fieldId } from './draft';
 import { AgencyCard, Hint, type CardProps } from './parts';
+import { ContactLists } from './ContactLists';
 
 /** A note about what isn't used yet. */
 function Note({ children }: { children: string }) {
@@ -90,25 +91,27 @@ export function CallsCard({ draft, update, err }: CardProps) {
 }
 
 /**
- * «Кому AI-агент не відповідає»: the never-answer usernames and the reply delay (`engagement`). Parsed and saved
- * now, used from stage 3a: the card says so.
+ * «Кому AI-агент не відповідає»: the never-answer usernames and the reply delay (`engagement`), saved with the group;
+ * then the contacts the team or the list decided about (`ContactLists`), which change at once, outside the Save.
  */
 export function QuietCard({ draft, update, err }: CardProps) {
   const { t } = useT();
   const lines = draft.engagement?.neverAnswer ?? [];
   return (
     <AgencyCard title={t('agency.quiet_title')} description={t('agency.quiet_desc')}>
-      <Note>{t('agency.quiet_note')}</Note>
-      <Textarea
-        id={fieldId('engagement.neverAnswer')}
-        label={t('agency.never_answer')}
-        placeholder={t('agency.never_answer_ph')}
-        rows={5}
-        value={lines.join('\n')}
-        aria-invalid={!!err('engagement.neverAnswer')}
-        error={err('engagement.neverAnswer')}
-        onChange={(e) => update((d) => void (d.engagement = { ...(d.engagement ?? {}), neverAnswer: e.target.value.split('\n') }))}
-      />
+      <div>
+        <Textarea
+          id={fieldId('engagement.neverAnswer')}
+          label={t('agency.never_answer')}
+          placeholder={t('agency.never_answer_ph')}
+          rows={5}
+          value={lines.join('\n')}
+          aria-invalid={!!err('engagement.neverAnswer')}
+          error={err('engagement.neverAnswer')}
+          onChange={(e) => update((d) => void (d.engagement = { ...(d.engagement ?? {}), neverAnswer: e.target.value.split('\n') }))}
+        />
+        <Hint>{t('agency.never_answer_hint')}</Hint>
+      </div>
       <div className="max-w-xs">
         <Input
           id={fieldId('engagement.replyDelaySeconds')}
@@ -133,6 +136,7 @@ export function QuietCard({ draft, update, err }: CardProps) {
         />
         <Hint>{t('agency.reply_delay_hint')}</Hint>
       </div>
+      <ContactLists />
     </AgencyCard>
   );
 }
