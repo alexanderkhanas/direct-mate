@@ -19,6 +19,9 @@ import {
 } from '../components/settings/StoreSettingsSections';
 import { SITE_URL } from '../lib/site';
 import { SecuritySection } from '../components/settings/SecuritySection';
+import { AgencySettings } from '../components/settings/agency/AgencySettings';
+import { useAgentProfile } from '../lib/agentProfile';
+import { useTenantContext } from '../contexts/TenantContext';
 
 type OperatingMode = 'learning' | 'active' | 'paused';
 
@@ -27,7 +30,8 @@ interface StoreConfigData {
   learningStartedAt: string | null;
 }
 
-function OperatingModeSection() {
+/** `agency`: the agency agent can't answer customers on its own yet (stage 3a), so «Активний» is off with a note. */
+function OperatingModeSection({ agency = false }: { agency?: boolean }) {
   const { t } = useT();
   const qc = useQueryClient();
   const { data: config } = useQuery<StoreConfigData>({
@@ -55,30 +59,36 @@ function OperatingModeSection() {
       <h2 className="text-sm font-semibold text-gray-900 mb-1">{t('operating_mode.title')}</h2>
       <p className="text-xs text-gray-500 mb-4">{t('operating_mode.subtitle')}</p>
       <div className="space-y-2">
-        {modes.map((m) => (
-          <button
-            key={m.value}
-            onClick={() => {
-              if (m.value === 'active' && currentMode === 'learning') {
-                if (!window.confirm(t('operating_mode.go_live_confirm'))) return;
-              }
-              save.mutate(m.value);
-            }}
-            className={`w-full text-left p-3 rounded-lg border transition-colors ${
-              currentMode === m.value
-                ? 'border-amber-400 bg-amber-50'
-                : 'border-gray-200 hover:border-gray-300'
-            }`}
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-medium text-gray-900">{m.label}</span>
-              {currentMode === m.value && (
-                <span className="w-2 h-2 rounded-full bg-amber-400" />
-              )}
-            </div>
-            <p className="text-xs text-gray-500 mt-0.5">{m.desc}</p>
-          </button>
-        ))}
+        {modes.map((m) => {
+          const unavailable = agency && m.value === 'active' && currentMode !== 'active';
+          return (
+            <button
+              key={m.value}
+              disabled={unavailable}
+              onClick={() => {
+                if (m.value === 'active' && currentMode === 'learning') {
+                  if (!window.confirm(t('operating_mode.go_live_confirm'))) return;
+                }
+                save.mutate(m.value);
+              }}
+              className={`w-full text-left p-3 rounded-lg border transition-colors ${
+                currentMode === m.value
+                  ? 'border-amber-400 bg-amber-50'
+                  : unavailable
+                    ? 'border-gray-200 opacity-60 cursor-not-allowed'
+                    : 'border-gray-200 hover:border-gray-300'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-medium text-gray-900">{m.label}</span>
+                {currentMode === m.value && (
+                  <span className="w-2 h-2 rounded-full bg-amber-400" />
+                )}
+              </div>
+              <p className="text-xs text-gray-500 mt-0.5">{unavailable ? t('operating_mode.agency_active_later') : m.desc}</p>
+            </button>
+          );
+        })}
       </div>
       {currentMode === 'learning' && config?.learningStartedAt && (
         <p className="text-xs text-gray-400 mt-3">
@@ -368,13 +378,17 @@ function DeleteAccountSection() {
 
 export default function SettingsPage() {
   const { t } = useT();
+  const { selectedTenantId } = useTenantContext();
   const { data, isLoading } = useQuery<TenantSettings>({
     queryKey: ['settings'],
     queryFn: () => api.get('/settings').then((r) => r.data),
   });
+  // Which sections the store has: an agency's own, or the shop's checkout fields and sizes.
+  const profile = useAgentProfile();
 
-  if (isLoading) return <LoadingState />;
+  if (isLoading || !profile) return <LoadingState />;
   if (!data) return null;
+  const agency = profile === 'agency';
 
   return (
     <div className="space-y-6 max-w-2xl">
@@ -382,13 +396,14 @@ export default function SettingsPage() {
         <h1 className="text-2xl font-semibold text-gray-900">{t('settings.title')}</h1>
         <p className="text-sm text-gray-500 mt-1">{t('settings_ext.configure_subtitle')}</p>
       </div>
-      <OperatingModeSection />
+      <OperatingModeSection agency={agency} />
       <DirectPermissionsSection />
+      {agency && <AgencySettings key={selectedTenantId ?? 'own'} />}
       <BrandToneSection settings={data} />
-      <KnowledgeSection />
+      <KnowledgeSection agency={agency} />
       <BusinessHoursSection settings={data} />
-      <CheckoutFieldsSection />
-      <SizingSection />
+      {!agency && <CheckoutFieldsSection />}
+      {!agency && <SizingSection />}
       <ExamplesSection />
       <SubscriptionSection />
       <SecuritySection />

@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { StoreConfigController } from './store-config.controller';
 import { StoreConfigService } from './store-config.service';
 import type { JwtPayload } from '../../common/decorators/current-user.decorator';
+import { DEMO_AGENCY_CONFIG } from '../../scripts/seed/knowledge/demo-agency';
 
 const OWNER: JwtPayload = { sub: 'u1', email: 'o@shop.ua', role: 'owner', tenantId: 't1' };
 const SUPERADMIN: JwtPayload = { ...OWNER, role: 'superadmin' };
@@ -86,5 +87,102 @@ describe('StoreConfigController go-live', () => {
     await controller.updateConfig(OWNER, { operatingMode: 'paused' });
     expect(readiness.check).not.toHaveBeenCalled();
     await expect(controller.updateConfig(OWNER, { operatingMode: 'live' as never })).rejects.toThrow(BadRequestException);
+  });
+});
+
+/** A store with `flow_config` siblings an agency save must leave alone. */
+function agencyStore(agentProfile: string, agency: unknown = structuredClone(DEMO_AGENCY_CONFIG)) {
+  const config = {
+    tenantId: 't1',
+    operatingMode: 'learning',
+    learningStartedAt: null,
+    agentProfile,
+    knowledgeDoc: 'Notes',
+    flowConfig: {
+      sizing: { advice: 'consult' },
+      commentHandling: { enabled: false },
+      historyImport: { conversations: 10 },
+      ...(agency !== undefined && { agency }),
+    } as Record<string, unknown>,
+  };
+  const repo = {
+    findOne: jest.fn(async () => config),
+    create: jest.fn((row) => row),
+    save: jest.fn(async (row) => row),
+    manager: { query: jest.fn() },
+  };
+  const storeConfig = new StoreConfigService(repo as never, {} as never, {} as never, {} as never, {} as never);
+  return { controller: new StoreConfigController(repo as never, storeConfig), repo, config };
+}
+
+/** The demo config as the admin sends it: a service added without a key, untrimmed text. */
+function editedDemo() {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const agency: any = structuredClone(DEMO_AGENCY_CONFIG);
+  agency.services[0].title = '  Ведення TikTok під ключ  ';
+  agency.services.push({ title: 'Ведення Threads', prices: [{ amount: 9000, currency: 'UAH', from: true }], summary: 'Пости й відповіді.' });
+  return agency;
+}
+
+describe('StoreConfigController and the agency settings', () => {
+  it('refuses an invalid agency config with each field error, and saves nothing', async () => {
+    const { controller, repo } = agencyStore('agency');
+    const agency = editedDemo();
+    agency.services[1].prices[0].currency = 'EUR';
+    agency.hiring.formUrl = 'http://example.com/form';
+    const err = await controller.updateConfig(OWNER, { flowConfig: { agency } }).catch((e) => e);
+    expect(err).toBeInstanceOf(BadRequestException);
+    const paths = (err.getResponse() as { details: { agency: Array<{ path: string }> } }).details.agency.map((i) => i.path);
+    expect(paths).toEqual(expect.arrayContaining(['services.1.prices.0.currency', 'hiring.formUrl']));
+    expect(repo.save).not.toHaveBeenCalled();
+  });
+
+  it("replaces the agency config whole, parsed and with keys, and leaves flow_config's other keys alone", async () => {
+    const { controller } = agencyStore('agency');
+    const saved = await controller.updateConfig(OWNER, { flowConfig: { agency: editedDemo() } });
+    const flow = saved.flowConfig as Record<string, unknown> & { agency: { services: Array<{ key: string; title: string }>; style: unknown } };
+    expect(flow.sizing).toEqual({ advice: 'consult' });
+    expect(flow.commentHandling).toEqual({ enabled: false });
+    expect(flow.historyImport).toEqual({ conversations: 10 });
+    expect(flow.agency.services[0]).toMatchObject({ key: 'tiktok', title: 'Ведення TikTok під ключ' });
+    expect(flow.agency.services.at(-1)).toMatchObject({ key: 'vedennia_threads', title: 'Ведення Threads' });
+    expect(flow.agency.style).toEqual({ questionsPerMessage: 2 });
+  });
+
+  it("won't clear an agency store's config; a shop may drop a leftover one", async () => {
+    const agency = agencyStore('agency');
+    const err = await agency.controller.updateConfig(OWNER, { flowConfig: { agency: null } }).catch((e) => e);
+    expect(err).toBeInstanceOf(BadRequestException);
+    expect(agency.repo.save).not.toHaveBeenCalled();
+
+    const shop = agencyStore('shop');
+    const saved = await shop.controller.updateConfig(OWNER, { flowConfig: { agency: null } });
+    expect(saved.flowConfig).not.toHaveProperty('agency');
+    expect(saved.flowConfig).toHaveProperty('sizing');
+  });
+
+  it("doesn't check the agency config when a save doesn't carry it, and never takes the profile from the body", async () => {
+    const { controller, repo } = agencyStore('agency', { services: [] });
+    const saved = await controller.updateConfig(OWNER, {
+      knowledgeDoc: 'New notes',
+      flowConfig: { conversationIdleHours: 12 },
+      agentProfile: 'shop',
+    } as never);
+    expect(repo.save).toHaveBeenCalledTimes(1);
+    expect(saved.knowledgeDoc).toBe('New notes');
+    expect(saved.agentProfile).toBe('agency');
+    expect((saved.flowConfig as Record<string, unknown>).agency).toEqual({ services: [] });
+  });
+
+  it("marks a broken stored config for an agency store's admin, and adds nothing for a shop", async () => {
+    const broken = await agencyStore('agency', { services: [] }).controller.getConfig(OWNER);
+    expect(broken).toHaveProperty('agencyIssues');
+    expect((broken as { agencyIssues: Array<{ path: string }> }).agencyIssues.map((i) => i.path)).toContain('services');
+
+    const valid = await agencyStore('agency').controller.getConfig(OWNER);
+    expect(valid).toHaveProperty('agencyIssues', []);
+
+    const shop = await agencyStore('shop').controller.getConfig(OWNER);
+    expect(shop).not.toHaveProperty('agencyIssues');
   });
 });

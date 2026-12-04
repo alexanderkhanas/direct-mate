@@ -9,12 +9,14 @@ import connect from './setup/connect';
 import twoFactor from './two-factor';
 import sizes from './setup/sizes';
 import history from './setup/history';
+import agency from './agency';
 
 export const en = {
   // Navigation
   nav: {
     dashboard: 'Dashboard',
     orders: 'Orders',
+    leads: 'Leads',
     conversations: 'Conversations',
     catalog: 'Catalog',
     connections: 'Connections',
@@ -492,6 +494,8 @@ export const en = {
     requirement_knowledge: 'fill in «What the AI agent knows»',
     requirement_reply_permission: 'allow the AI agent to reply to customers (below, «Instagram permissions»)',
     requirement_read_permission: 'allow DirectMate to read your Direct (below, «Instagram permissions»)',
+    requirement_profile_not_live: 'wait for an update: the agency AI agent works in learning mode only for now',
+    agency_active_later: 'For an agency, later: for now the AI agent learns and sends customers nothing.',
   },
 
   // Testing (extended)
@@ -596,4 +600,5 @@ export const en = {
   two_factor: twoFactor.en,
   setup_sizes: sizes.en,
   setup_history: history.en,
+  agency: agency.en,
 };

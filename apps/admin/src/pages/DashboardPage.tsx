@@ -7,6 +7,8 @@ import {
   PieChart, Pie,
 } from 'recharts';
 import { api } from '../lib/api';
+import { cn } from '../lib/cn';
+import { useAgentProfile } from '../lib/agentProfile';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
 import { LoadingState } from '../components/ui/Spinner';
@@ -82,6 +84,8 @@ export default function DashboardPage() {
     queryFn: () => api.get('/onboarding/status').then((r) => r.data),
     staleTime: 30_000,
   });
+  // An agency store has no catalog, orders or shop setup: those blocks aren't shown for it.
+  const agency = useAgentProfile() === 'agency';
 
   return (
     <div className="space-y-6">
@@ -91,14 +95,14 @@ export default function DashboardPage() {
       </div>
 
       {/* Setup unfinished: the way back into it. After go-live: what was skipped. */}
-      {status && (status.completed ? <ImproveBotCard status={status} /> : <SetupCard status={status} />)}
+      {status && !agency && (status.completed ? <ImproveBotCard status={status} /> : <SetupCard status={status} />)}
 
-      <DashboardStats />
+      <DashboardStats agency={agency} />
     </div>
   );
 }
 
-function DashboardStats() {
+function DashboardStats({ agency }: { agency: boolean }) {
   const { t } = useT();
   const REASON_LABELS: Record<string, string> = {
     product_not_found: t('dashboard.reason_product_not_found'),
@@ -127,7 +131,7 @@ function DashboardStats() {
   return (
     <>
       {/* Summary cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className={cn('grid grid-cols-2 gap-4', agency ? 'lg:grid-cols-2' : 'lg:grid-cols-4')}>
         <StatCard
           label={t('dashboard.conversations')}
           value={summary.totalConversations}
@@ -142,20 +146,24 @@ function DashboardStats() {
           color="text-emerald-500"
           bg="bg-emerald-50"
         />
-        <StatCard
-          label={t('dashboard.orders')}
-          value={summary.totalOrders}
-          icon={ShoppingBag}
-          color="text-violet-500"
-          bg="bg-violet-50"
-        />
-        <StatCard
-          label={t('dashboard.revenue')}
-          value={formatCurrency(summary.totalRevenue, summary.currency)}
-          icon={TrendingUp}
-          color="text-amber-500"
-          bg="bg-amber-50"
-        />
+        {!agency && (
+          <StatCard
+            label={t('dashboard.orders')}
+            value={summary.totalOrders}
+            icon={ShoppingBag}
+            color="text-violet-500"
+            bg="bg-violet-50"
+          />
+        )}
+        {!agency && (
+          <StatCard
+            label={t('dashboard.revenue')}
+            value={formatCurrency(summary.totalRevenue, summary.currency)}
+            icon={TrendingUp}
+            color="text-amber-500"
+            bg="bg-amber-50"
+          />
+        )}
       </div>
 
       {/* Charts row */}
@@ -221,7 +229,8 @@ function DashboardStats() {
 
       {/* Funnel + response time row */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Conversion funnel */}
+        {/* Conversion funnel: the shop's (products shown, variants, orders) */}
+        {!agency && (
         <Card className="lg:col-span-2">
           <p className="text-sm font-semibold text-gray-700 mb-4">{t('dashboard.conversion_funnel')}</p>
           <ResponsiveContainer width="100%" height={200}>
@@ -245,6 +254,7 @@ function DashboardStats() {
             </BarChart>
           </ResponsiveContainer>
         </Card>
+        )}
 
         {/* Avg response time */}
         <Card>
@@ -262,6 +272,7 @@ function DashboardStats() {
       </div>
 
       {/* Recent orders */}
+      {!agency && (
       <div>
         <h2 className="text-sm font-semibold text-gray-700 uppercase tracking-wide mb-3">
           {t('dashboard.recent_orders')}
@@ -307,6 +318,7 @@ function DashboardStats() {
           )}
         </Card>
       </div>
+      )}
     </>
   );
 }

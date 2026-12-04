@@ -21,6 +21,8 @@ import ms_check_circle from '@material-symbols/svg-300/rounded/check_circle.svg?
 import ms_chevron_left from '@material-symbols/svg-300/rounded/chevron_left.svg?react';
 import ms_chevron_right from '@material-symbols/svg-300/rounded/chevron_right.svg?react';
 import ms_close from '@material-symbols/svg-300/rounded/close.svg?react';
+import ms_contact_page from '@material-symbols/svg-300/rounded/contact_page.svg?react';
+import ms_contact_page_fill from '@material-symbols/svg-300/rounded/contact_page-fill.svg?react';
 import ms_content_copy from '@material-symbols/svg-300/rounded/content_copy.svg?react';
 import ms_crown from '@material-symbols/svg-300/rounded/crown.svg?react';
 import ms_dashboard from '@material-symbols/svg-300/rounded/dashboard.svg?react';
@@ -166,6 +168,8 @@ export const ChevronLeft = material(ms_chevron_left);
 export const ChevronRight = material(ms_chevron_right);
 export const ChevronUp = material(ms_keyboard_arrow_up);
 export const Clock = material(ms_schedule);
+/** A contact card: the agency's Leads page. */
+export const ContactPage = material(ms_contact_page, ms_contact_page_fill);
 export const Copy = material(ms_content_copy);
 export const Crown = material(ms_crown);
 export const Download = material(ms_download);

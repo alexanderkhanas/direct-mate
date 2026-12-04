@@ -117,7 +117,7 @@ Parsed strictly by `parseAgencyConfig()` (zod), on save and on load. Invalid con
 ```ts
 { services: [{ key, title, aliases, prices: [{ amount, currency: 'UAH'|'USD', from?, unit? }], summary, includesText?, packages? }],
   notOffered: [{ what, reply?, referral?: { name, url } }], cities,
-  qualification: [{ key, label, ask, required }],
+  qualification: [{ key, label, ask, required, services? }],
   call: { with, minutes, days?, from?, to?, minNoticeHours?, daysAhead?, perDay?, afterBooking? },
   hiring: { reply, formUrl }, vendor: { reply },
   campaigns: [{ keywords, instruction }], links: [{ key, title, url }],
@@ -131,6 +131,11 @@ Every object is strict (an unknown key is an error), keys are unique, links are 
 - `style.allowRules` may only name banned phrases, never a russism.
 - `call`'s slot fields wait for the calendar (stage 4); `engagement` is parsed and unused until 3a.
 - An invalid or missing config ends every turn silent before any model call (`config_invalid`, the errors in the trace's guard results).
+
+As built in 2b:
+- A failed parse also returns `issues` for the admin: the field's dotted path, zod's code and its limits. A duplicate is reported on the item that repeats it («services.2.aliases.1»), call hours that end before they start on `call.to`.
+- `qualification[].services` ties a question to services (keys, checked against `services`): `missingFor` counts it only once the brief names one of them, so a fixed-price consultation isn't asked for a budget. With no service named yet, only the questions for every service count. «What to find out» marks the scope only when a store uses it.
+- Keys are never typed by the owner: a service, question or link saved without one gets a key transliterated from its name (`withGeneratedKeys`, `agency-keys.ts`; «Ведення TikTok» → `vedennia_tiktok`), unique in its list, never a reserved answer key. A key once given never changes, because briefs store service and question keys.
 
 Free-text facts stay in the store notes. Real prices and texts of a tenant live only in its config, never in the repo.
 
@@ -146,6 +151,15 @@ For a store with the agency profile (`apps/admin`):
 - **Profile select** on the superadmin store page.
 - Saved through the existing `PATCH /engine/config`; the server validates `flowConfig.agency` and returns field errors.
 - Existing sections stay: notes, welcome line, handoff line, voice, examples, working hours, operating mode, permissions.
+
+As built in 2b (plan: [stage-2b-plan.md](stage-2b-plan.md)):
+- **Settings shows only what is used now.** «Дзвінки» has who the call is with and its length (the calendar and its slot rules come in stage 4, and slot fields already stored are kept on save); «Кому AI-агент не відповідає» has the never-answer usernames and the reply delay, with a note that they are used from 3a (muted contacts come with 3a). Questions can be tied to services.
+- **One draft, one Save.** The five cards edit one draft of `flow_config.agency`, built on the stored object so fields the form doesn't show survive, and a sticky bar at the end of the group saves it whole: the config is one strict object and a new store needs every required part at once. The API replaces `agency` inside its one-level merge, so the rest of `flow_config` is untouched; a save without `agency` isn't checked. The admin runs the same rules for quick feedback; the server's issues land on the same fields by path, and those without a field are listed in the bar. A stored config that doesn't parse is marked on load (`agencyIssues` on `GET /engine/config`, agency stores only).
+- **A new agency store starts with an empty form** (one blank service, one blank question) and no starter texts of ours.
+- **Hidden for this profile:** checkout fields, sizes, payment details, «Активний» (disabled with a note until 3a), the shop's setup entry points, the Dashboard's order, revenue and funnel blocks, Shopify on Connections. No raw JSON editor for `flow_config`: its other keys stay SQL for agency stores.
+- **Leads page** (`/leads`, `GET /leads`): status tabs, a kind filter, the owner's test chat hidden unless asked; a row shows kind, who, services, status, created and passed-on dates, the call time and a link to the conversation, and opens to the contact, answers, what wasn't found out and the summary. After the personal-data scrub it says the data was removed instead of showing an empty brief.
+- **Profile select:** a card on the superadmin store page (`PATCH /admin/tenants/:id/agent-profile`) lists what a switch changes before it happens; switching an active store to the agency profile pauses it in the same UPDATE, and the other profile's data stays.
+- **Test chat:** opens from the group in a sheet, with agency suggestions and a note when the agent stays silent (with the reason, `config_invalid` included).
 
 **Mock data first:** `demo-agency` is a fictional agency in the repo. A real agency's store is prefilled by us in the admin, with placeholder prices marked for them to check.
 
@@ -249,7 +263,7 @@ Reuses the primitives of `grounding.guard.ts`.
 
 ## 4. Files
 - **New (API):** `modules/agent/profiles/` (`agent-profile.ts`, `profile-registry.ts`, `shop.profile.ts`, `agency/{agency-config,agency-prompt,agency.tools,agency.guard,agency.profile}.ts`), `modules/leads/` (entity, `lead-brief.service.ts`, controller), `modules/conversations/engagement/engagement.service.ts`, `modules/conversations/catch-up/`, `modules/calendar/` (service, Google client, connect controller), migrations, `scripts/seed/builders/agency-builder.ts`, `scripts/seed-demo-agency.ts`, `scripts/scenarios/demo-agency/`, `scripts/agency-report.ts`.
-- **New (admin):** `components/settings/AgencySettingsSections.tsx`, `pages/LeadsPage.tsx`, `pages/CatchUpPage.tsx`, i18n strings.
+- **New (admin):** `components/settings/agency/` (built in 2b as a folder of cards, not one file), `pages/LeadsPage.tsx`, `pages/CatchUpPage.tsx`, i18n strings.
 - **Changed:** `agent.service.ts` (runTurn uses the plan; `evaluate` learns silence), `agent.types.ts` (effects, handoff reasons, violation kinds), `store-settings.service.ts` (profile, takeover, agency passthrough), `store-config.controller.ts` (validation), `turn-runner.service.ts` (engagement call, silent result, new effect commits, failure-to-silence, committing a stored draft), `instagram.service.ts` (per-store delay, resume time, ownership question), `graph-history.client.ts` (`conversationWith`), `telegram.service.ts` (`notifyLead`, callbacks), `style.guard.ts` (optional cap and rules), `personal-data-scrubber.ts` (briefs, summary), `onboarding-readiness.service.ts`, `scenario-assertions.ts` and `scenario-runner.service.ts` (`silent`, `lead`, `seedHistory`, cleanup), admin `SettingsPage.tsx`, `Layout.tsx`, `TenantDetailPage.tsx`, `packages/shared` enums, `CLAUDE.md`.
 - **Reused as is:** the tool loop and guards skeleton, `serialQueue`/`inOrder` for state tools, the order-draft locking pattern, `askTenant` + `onCallback`, `redact.ts`, `handoff_tokens` connect links, `CryptoService`, the comment gate's small-model pattern, the settings section components.
 

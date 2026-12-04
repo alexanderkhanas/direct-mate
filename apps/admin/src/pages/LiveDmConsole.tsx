@@ -25,6 +25,8 @@ interface LiveResult {
   photoError?: string;
   classification: Record<string, unknown> | null;
   decision: string;
+  /** Why a `silent` turn (the agency agent) sent nothing. */
+  silentReason?: string;
   scenario: string | null;
   replyText: string | null;
   extraReplies: Array<{ text: string; imageUrls?: string[] }>;
@@ -83,7 +85,7 @@ function BotMeta({ meta }: { meta: NonNullable<Bubble['meta']> }) {
   return (
     <div className="mt-1.5">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant={meta.decision === 'handoff' ? 'handoff' : 'active'}>
+        <Badge variant={meta.decision === 'handoff' ? 'handoff' : meta.decision === 'silent' ? 'closed' : 'active'}>
           {meta.decision}
         </Badge>
         {meta.scenario && <Badge variant="default">{meta.scenario}</Badge>}
@@ -254,7 +256,11 @@ export default function LiveDmConsole() {
       if (botBubbles.length === 0) {
         botBubbles.push({
           from: 'bot',
-          text: `(${data.decision}, no reply text)`,
+          // The agency agent's silence names its reason (team, client_in_work, …, config_invalid).
+          text:
+            data.decision === 'silent'
+              ? `(silent${data.silentReason ? `: ${data.silentReason}` : ''})`
+              : `(${data.decision}, no reply text)`,
           meta: {
             decision: data.decision,
             scenario: data.scenario,

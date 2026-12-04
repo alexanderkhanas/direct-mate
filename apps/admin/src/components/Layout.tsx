@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { LayoutDashboard, MessageSquare, Plug, Settings, ScrollText, Package, LogOut, GraduationCap, Play, ShoppingCart, ImagePlus, Store, BarChart3, Globe, Ruler, Menu, X, AlertCircle, Power } from './icons';
+import { LayoutDashboard, MessageSquare, Plug, Settings, ScrollText, Package, LogOut, GraduationCap, Play, ShoppingCart, ImagePlus, Store, BarChart3, Globe, Ruler, Menu, X, AlertCircle, Power, ContactPage, type IconComponent } from './icons';
 import { api } from '../lib/api';
 import { cn } from '../lib/cn';
 import { usePlural } from '../lib/plural';
 import { useMediaQuery } from '../lib/useMediaQuery';
+import { useAgentProfile, type AgentProfile } from '../lib/agentProfile';
 import { useT } from '../i18n';
 import { useTenantContext } from '../contexts/TenantContext';
 import { IconButton } from './setup/ui';
@@ -13,17 +14,28 @@ import { ProgressRing } from './dashboard/ProgressRing';
 import { storeInitial } from '../pages/onboarding/SetupShell';
 import { doneCount, ownerSteps, type OnboardingStatus } from '../pages/onboarding/steps';
 
-const navItems = [
+interface NavItem {
+  to: string;
+  key: string;
+  icon: IconComponent;
+  exact?: boolean;
+  superadminOnly?: boolean;
+  /** Only for stores whose agent is this one: the catalog's pages for a shop, Leads for an agency. */
+  profile?: AgentProfile;
+}
+
+const navItems: NavItem[] = [
   { to: '/', key: 'nav.dashboard', icon: LayoutDashboard, exact: true },
-  { to: '/orders', key: 'nav.orders', icon: ShoppingCart },
+  { to: '/orders', key: 'nav.orders', icon: ShoppingCart, profile: 'shop' },
+  { to: '/leads', key: 'nav.leads', icon: ContactPage, profile: 'agency' },
   { to: '/conversations', key: 'nav.conversations', icon: MessageSquare },
-  { to: '/catalog', key: 'nav.catalog', icon: Package },
+  { to: '/catalog', key: 'nav.catalog', icon: Package, profile: 'shop' },
   { to: '/connections', key: 'nav.connections', icon: Plug },
   { to: '/training', key: 'nav.training', icon: GraduationCap },
   // Scenario packs run paid model calls; owners get their own test chat in the setup flow.
   { to: '/simulator', key: 'nav.simulator', icon: Play, superadminOnly: true },
-  { to: '/content-linking', key: 'nav.content', icon: ImagePlus },
-  { to: '/size-charts', key: 'nav.size_charts', icon: Ruler },
+  { to: '/content-linking', key: 'nav.content', icon: ImagePlus, profile: 'shop' },
+  { to: '/size-charts', key: 'nav.size_charts', icon: Ruler, profile: 'shop' },
   { to: '/settings', key: 'nav.settings', icon: Settings },
   { to: '/logs', key: 'nav.logs', icon: ScrollText },
 ];
@@ -67,6 +79,10 @@ export default function Layout() {
   });
 
   const isSuperadmin = user?.role === 'superadmin';
+  // The shop's menu until the store's profile is known, so a shop's admin never changes.
+  const profile = useAgentProfile() ?? 'shop';
+  // The setup flow is the shop's (products, sizes): an agency store is set up from Settings, so it isn't offered.
+  const setup = profile === 'agency' ? undefined : status;
 
   // The drawer closes on navigation (back/forward included) and when the window grows to desktop.
   useEffect(() => setMenuOpen(false), [location.pathname, location.search]);
@@ -84,7 +100,7 @@ export default function Layout() {
       <div className="flex flex-1 overflow-hidden">
         <aside className="hidden w-56 flex-none bg-white border-r border-gray-200 md:flex md:flex-col">
           <Logo className="px-5 py-4 border-b border-gray-100" />
-          <SidebarBody status={status} user={user} isSuperadmin={isSuperadmin} />
+          <SidebarBody status={setup} user={user} isSuperadmin={isSuperadmin} profile={profile} />
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col">
@@ -109,7 +125,7 @@ export default function Layout() {
           </header>
 
           <main className="flex-1 overflow-y-auto">
-            <GlobalBanner status={status} />
+            <GlobalBanner status={setup} />
             <div className="max-w-5xl mx-auto px-4 py-5 md:px-8 md:py-8">
               <Outlet />
             </div>
@@ -118,7 +134,7 @@ export default function Layout() {
       </div>
 
       <MenuDrawer open={menuOpen} onClose={() => setMenuOpen(false)}>
-        <SidebarBody status={status} user={user} isSuperadmin={isSuperadmin} onNavigate={() => setMenuOpen(false)} />
+        <SidebarBody status={setup} user={user} isSuperadmin={isSuperadmin} profile={profile} onNavigate={() => setMenuOpen(false)} />
       </MenuDrawer>
     </div>
   );
@@ -138,11 +154,13 @@ function SidebarBody({
   status,
   user,
   isSuperadmin,
+  profile,
   onNavigate,
 }: {
   status?: OnboardingStatus;
   user?: { email: string };
   isSuperadmin: boolean;
+  profile: AgentProfile;
   onNavigate?: () => void;
 }) {
   const location = useLocation();
@@ -163,7 +181,7 @@ function SidebarBody({
       <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-0.5">
         {status && !status.completed && <SetupEntry status={status} onNavigate={onNavigate} />}
 
-        {navItems.filter((item) => !item.superadminOnly || isSuperadmin).map((item) => {
+        {navItems.filter((item) => (!item.superadminOnly || isSuperadmin) && (!item.profile || item.profile === profile)).map((item) => {
           const active = isActivePath(location.pathname, item);
           return (
             <Link

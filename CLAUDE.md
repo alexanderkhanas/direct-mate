@@ -85,15 +85,16 @@ prices, stock, order state, payment details and handoff.** There are no intents,
 rules: the classifier + template engine was deleted in Phase 5 (Nov 2026). History and rationale:
 `docs/v2-agent/implementation-plan.md` and the decisions doc it links.
 
-**Agent profiles** (`modules/agent/profiles/`, `docs/agency-agent/`): the prompt, tools, turn context, guards and correction text come from the store's profile (`store_configs.agent_profile`): `shop` or `agency`. A profile this build can't run never falls back to the shop: in live mode the turn is skipped, elsewhere it hands off with `agent_error`. `shop-agent.pins.spec.ts` pins what the shop's model receives: a moved hash means the shop agent changed.
+**Agent profiles** (`modules/agent/profiles/`, `docs/agency-agent/`): the prompt, tools, turn context, guards and correction text come from the store's profile (`store_configs.agent_profile`): `shop` or `agency`. Only a superadmin switches it, on the store page (`PATCH /admin/tenants/:id/agent-profile`, `StoreConfigService.setAgentProfile`: one UPDATE that also pauses an active store whose new agent can't answer live); the other profile's data stays. A profile this build can't run never falls back to the shop: in live mode the turn is skipped, elsewhere it hands off with `agent_error`. `shop-agent.pins.spec.ts` pins what the shop's model receives: a moved hash means the shop agent changed.
 
-**The agency agent** (`profiles/agency/`, stage 2a of `docs/agency-agent/roadmap.md`):
+**The agency agent** (`profiles/agency/`, stages 2a and 2b of `docs/agency-agent/roadmap.md`):
 - **What it is:** an SMM or video agency's first-line manager. It answers about services and prices from `flow_config.agency` (parsed strictly; invalid → every turn silent, `config_invalid`), qualifies a lead into a brief (`lead_briefs`, `modules/leads/`) and hands it to the team (`submit_lead`; live sends a plain-text Telegram card, demo returns it in `committed.leadCard`).
 - **«Що входить»** goes out word for word as its own message (`send_service_details`, once per conversation).
 - **Submit early:** the brief goes to the team once it has a contact; the agent keeps asking the required questions still open, and each new answer reaches the team as «➕ Доповнення до заявки» (`lead_update`; live sends it, demo returns `committed.leadUpdate`). «Лід написав знову» is only for a lead writing from a new conversation.
 - **Silence:** it calls `stay_silent` for messages that aren't for it (team, clients mid-project, small talk, emoji, spam). That turn is `status: 'silent'`, traced with `decision: 'silent'` and `silent_reason`; nothing is sent, not even the welcome line.
 - **Its guard:** prices only from the config, notes or the contact's words; links, handles and phones only the agency's or the contact's; no «booked» call; no «передала команді» without `submit_lead`.
 - **It can't send live yet:** the runner skips its live turns (`profile_not_live`) and `applyMode` refuses `active` for it, even for a superadmin, until stage 3a's engagement ladder. It runs in demo (simulator, test chat) and dry runs (learning). Product matching is skipped for it.
+- **Its admin (2b):** Settings shows the group «Агенція»: five cards (services, how it works a lead, job seekers and vendors, calls, who it doesn't answer) editing one draft of `flow_config.agency`, saved whole by one Save. `PATCH /engine/config` checks an `agency` it carries (`checkedFlowPatch`: missing keys generated from the names by `withGeneratedKeys`, then `parseAgencyConfig`) and refuses an invalid one with field errors in `details.agency`; a save without `agency` isn't checked. `GET /engine/config` adds `agencyIssues` for an agency store. A question may be tied to services (`qualification[].services`): asked only once the brief names one of them. The menu swaps Orders, Catalog, Content and Size charts for **Leads** (`GET /leads`, `LeadListService`: tenant-scoped, test chat left out unless asked, scrubbed rows say so); the shop's setup prompts, payment details, checkout fields and sizes are hidden. The test chat opens from the group.
 
 ### Turn pipeline — `TurnRunner` (`apps/api/src/modules/conversations/turn-runner.service.ts`)
 Every caller goes through it: Instagram DMs and comments, the demo widget, the manual reply API, the
@@ -192,8 +193,8 @@ product). Kept in that order so the long prefix stays cacheable.
 | Two-factor sign-in required for the store's users | `tenant_settings.require_two_factor` | — (SQL) |
 | Personal data taken out of conversations quiet N days (null = off) | `tenant_settings.personal_data_scrub_days` | — (SQL) |
 | Operating mode: `active` / `learning` / `paused` | `store_configs.operating_mode` | Settings |
-| Agent profile: `shop` or `agency` (an agency store can't be `active` until stage 3a) | `store_configs.agent_profile` | — (SQL) |
-| Agency: services and prices, what to find out, not offered, the call, job seekers, vendors, campaigns, links, style (`questionsPerMessage`, default 2) | `flow_config.agency` (strict, `parseAgencyConfig`) | — (SQL; admin in 2b) |
+| Agent profile: `shop` or `agency` (an agency store can't be `active` until stage 3a) | `store_configs.agent_profile` | Superadmin store page (Agent) |
+| Agency: services and prices, what to find out (optionally per service), not offered, the call, job seekers, vendors, campaigns, links, style (`questionsPerMessage`, default 2), never-answer list and reply delay (used from 3a) | `flow_config.agency` (strict, `parseAgencyConfig`) | Settings → Агенція (agency stores; one Save) |
 | Permissions for the Direct: read, reply (independent) | `tenant_settings.direct_read_allowed_at`, `direct_reply_allowed_at` | Setup (Instagram step, launch), Settings → Дозволи для Instagram, Claude |
 
 `AgentStoreSettingsService` reads and validates all of it (zod; a malformed value falls back to the

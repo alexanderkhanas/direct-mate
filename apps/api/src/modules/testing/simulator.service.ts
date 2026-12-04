@@ -6,6 +6,7 @@ import { OutgoingMessage, TurnRunner } from '../conversations/turn-runner.servic
 import type { MessageAttachment } from '../conversations/entities/message.entity';
 import { CustomerMediaService } from '../customer-media/customer-media.service';
 import { OrderDraftService } from '../orders/order-draft.service';
+import { LeadBriefService } from '../leads/lead-brief.service';
 import { AgentStoreSettingsService } from '../agent/store-settings.service';
 import { draftForModel } from '../agent/tools/order.tools';
 import { deepMerge } from '../../common/deep-merge';
@@ -28,7 +29,8 @@ const LIVE_IDENTITY: ScenarioIdentity = {
 
 // The response shapes below predate the agent; the admin Simulator page reads
 // them. Agent turns fill them as follows: `classification` is null, `scenario`
-// lists the tools called, `state` carries the order draft, and `trace` has one
+// lists the tools called, `state` carries the order draft (an agency store's:
+// the lead brief and, in the console, the team's card), and `trace` has one
 // line per tool call and retry.
 
 export interface LiveTurnResult {
@@ -41,6 +43,8 @@ export interface LiveTurnResult {
   photoError?: MessageAttachment['error'];
   classification: Record<string, unknown> | null;
   decision: string;
+  /** Why a `silent` turn (the agency agent) sent nothing. */
+  silentReason?: string;
   scenario: string | null;
   replyText: string | null;
   extraReplies: Array<{ text: string; imageUrls?: string[] }>;
@@ -80,6 +84,7 @@ export class SimulatorService {
     private readonly drafts: OrderDraftService,
     private readonly storeSettings: AgentStoreSettingsService,
     private readonly media: CustomerMediaService,
+    private readonly briefs: LeadBriefService,
   ) {}
 
   async runScenario(scenario: SimulatorScenario): Promise<SimulatorTurnLog[]> {
@@ -157,11 +162,12 @@ export class SimulatorService {
             : result.committed.orderId
               ? 'create_draft_order'
               : 'reply',
+      ...(result.silentReason && { silentReason: result.silentReason }),
       scenario: tools.length ? tools.join(', ') : null,
       replyText: first?.text ?? null,
       extraReplies: rest.map(bubble),
       imageUrls: first?.imageUrls,
-      state: await this.liveState(tenantId, conversation.id, customer.id, result.handoff),
+      state: await this.liveState(tenantId, conversation.id, customer.id, result.handoff, result.committed),
       trace: [
         ...(result.agent?.steps ?? []).flatMap((s) =>
           s.toolCalls.map((c) => `[${s.attempt}] ${c.toolName} ${JSON.stringify(c.input)}`),
@@ -226,13 +232,27 @@ export class SimulatorService {
       .sort((a, b) => a.productTitle.localeCompare(b.productTitle) || a.mediaType.localeCompare(b.mediaType));
   }
 
+  /**
+   * The console's state panel: the order draft, or for an agency store the lead brief and the team's card or
+   * addition this turn would have sent (demo mode returns them instead of sending).
+   */
   private async liveState(
     tenantId: string,
     conversationId: string,
     customerId: string,
     handoff: { reason: string; summaryForManager: string | null } | null,
+    committed?: { leadCard?: string; leadUpdate?: string },
   ): Promise<Record<string, unknown>> {
     const settings = await this.storeSettings.load(tenantId);
+    if (settings.profile === 'agency') {
+      const brief = await this.briefs.current({ tenantId, conversationId, customerId });
+      return {
+        leadBrief: brief,
+        ...(committed?.leadCard && { leadCard: committed.leadCard }),
+        ...(committed?.leadUpdate && { leadUpdate: committed.leadUpdate }),
+        ...(handoff && { handoff }),
+      };
+    }
     const draft = await this.drafts.getCurrentDraft({ tenantId, conversationId, customerId }, settings.checkoutFields);
     return { orderDraft: draftForModel(draft), ...(handoff && { handoff }) };
   }

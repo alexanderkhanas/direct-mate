@@ -21,7 +21,11 @@ describe('parseAgencyConfig', () => {
   });
 
   it('is invalid when missing, and names each broken field', () => {
-    expect(parseAgencyConfig(null)).toEqual({ ok: false, errors: ['flow_config.agency is missing'] });
+    expect(parseAgencyConfig(null)).toEqual({
+      ok: false,
+      errors: ['flow_config.agency is missing'],
+      issues: [{ path: '', code: 'missing', message: 'flow_config.agency is missing' }],
+    });
     const config = copy();
     config.services[1].prices[0].currency = 'EUR';
     config.links[0].url = 'http://example.com/plain';
@@ -46,6 +50,52 @@ describe('parseAgencyConfig', () => {
     expect(errors.some((e) => e.includes('Service key «tiktok» appears twice'))).toBe(true);
     expect(errors.some((e) => e.includes('appears twice') && e.toLowerCase().includes('тікток'))).toBe(true);
     expect(errors.some((e) => e.includes('Campaign code word'))).toBe(true);
+  });
+
+  it('gives the admin each problem with its field path, code and limit', () => {
+    const config = copy();
+    config.services[0].title = '  ';
+    config.services[1].prices[0].currency = 'EUR';
+    config.links[0].url = 'http://example.com/plain';
+    config.cities = [];
+    config.servises = [];
+    const result = parseAgencyConfig(config);
+    if (result.ok) throw new Error('expected the config to be refused');
+    const at = (path: string) => result.issues.find((i) => i.path === path);
+    expect(at('services.0.title')).toMatchObject({ code: 'too_small', minimum: 1, origin: 'string' });
+    expect(at('services.1.prices.0.currency')).toMatchObject({ code: 'invalid_value' });
+    expect(at('links.0.url')).toMatchObject({ code: 'invalid_format', message: 'an https:// link' });
+    expect(at('cities')).toMatchObject({ code: 'too_small', minimum: 1, origin: 'array' });
+    expect(at('')).toMatchObject({ code: 'unrecognized_keys', keys: ['servises'] });
+  });
+
+  it('reports a duplicate on the item that repeats it, and call hours that end before they start on call.to', () => {
+    const config = copy();
+    config.services[1].key = 'tiktok';
+    config.services[2].aliases.push('ТікТок');
+    config.campaigns.push({ keywords: ['старт'], instruction: 'Ще одна акція.' });
+    config.call = { ...config.call, from: '18:00', to: '10:00' };
+    const result = parseAgencyConfig(config);
+    if (result.ok) throw new Error('expected the config to be refused');
+    const paths = result.issues.map((i) => i.path);
+    expect(result.issues.find((i) => i.path === 'services.1.key')).toMatchObject({ code: 'custom', params: { duplicate: 'tiktok' } });
+    expect(paths).toContain(`services.2.aliases.${config.services[2].aliases.length - 1}`);
+    expect(paths).toContain('campaigns.1.keywords.0');
+    expect(paths).toContain('call.to');
+  });
+
+  it('ties a question to services by key, and refuses a service the config does not have', () => {
+    const config = copy();
+    const budget = config.qualification.findIndex((q: { key: string }) => q.key === 'budget');
+    config.qualification[budget].services = ['tiktok', 'instagram'];
+    expect(errorsOf(config)).toEqual([]);
+
+    config.qualification[budget].services = ['tiktok', 'websites'];
+    const result = parseAgencyConfig(config);
+    if (result.ok) throw new Error('expected the config to be refused');
+    expect(result.issues).toContainEqual(
+      expect.objectContaining({ path: `qualification.${budget}.services.1`, code: 'custom', params: { unknownService: 'websites' } }),
+    );
   });
 
   it('takes 1 to 6 questions per message', () => {

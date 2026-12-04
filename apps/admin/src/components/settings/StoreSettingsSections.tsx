@@ -51,8 +51,10 @@ export function BrandToneSection({ settings }: { settings: TenantSettings }) {
 /**
  * What the agent answers from besides the catalog, and the fixed lines it
  * sends. Each is stored on the store config; an empty field clears it.
+ * `agency`: an agency store's notes, without the shop's payment details (left
+ * as stored: not sent at all).
  */
-export function KnowledgeSection() {
+export function KnowledgeSection({ agency = false }: { agency?: boolean } = {}) {
   const { t } = useT();
   const qc = useQueryClient();
 
@@ -79,7 +81,7 @@ export function KnowledgeSection() {
     mutationFn: () =>
       api.patch('/engine/config', {
         knowledgeDoc: notes,
-        checkoutConfig: { paymentDetails: paymentDetails.trim() || null },
+        ...(!agency && { checkoutConfig: { paymentDetails: paymentDetails.trim() || null } }),
         brandConfig: { welcomeLine: welcomeLine.trim() || null },
         handoffConfig: { announceText: handoffLine.trim() || null },
       }),
@@ -89,27 +91,29 @@ export function KnowledgeSection() {
   return (
     <Card>
       <h2 className="text-sm font-semibold text-gray-900 mb-1">{t('settings_ext.knowledge_title')}</h2>
-      <p className="text-xs text-gray-500 mb-4">{t('settings_ext.knowledge_desc')}</p>
+      <p className="text-xs text-gray-500 mb-4">{t(agency ? 'agency.knowledge_desc' : 'settings_ext.knowledge_desc')}</p>
       <div className="space-y-4">
         <div>
           <Textarea
-            label={t('settings_ext.store_notes')}
+            label={t(agency ? 'agency.store_notes' : 'settings_ext.store_notes')}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             rows={12}
-            placeholder={t('settings_ext.store_notes_placeholder')}
+            placeholder={t(agency ? 'agency.store_notes_placeholder' : 'settings_ext.store_notes_placeholder')}
           />
-          <p className="text-xs text-gray-400 mt-1">{t('settings_ext.store_notes_desc')}</p>
+          <p className="text-xs text-gray-400 mt-1">{t(agency ? 'agency.store_notes_desc' : 'settings_ext.store_notes_desc')}</p>
         </div>
-        <div>
-          <Textarea
-            label={t('settings_ext.payment_details')}
-            value={paymentDetails}
-            onChange={(e) => setPaymentDetails(e.target.value)}
-            rows={4}
-          />
-          <p className="text-xs text-gray-400 mt-1">{t('settings_ext.payment_details_desc')}</p>
-        </div>
+        {!agency && (
+          <div>
+            <Textarea
+              label={t('settings_ext.payment_details')}
+              value={paymentDetails}
+              onChange={(e) => setPaymentDetails(e.target.value)}
+              rows={4}
+            />
+            <p className="text-xs text-gray-400 mt-1">{t('settings_ext.payment_details_desc')}</p>
+          </div>
+        )}
         <div>
           <Input
             label={t('settings_ext.welcome_line')}
@@ -146,8 +150,12 @@ interface SizeRangeRow {
   weightMax: string;
 }
 
-/** flow_config keys the form models. Everything else round-trips via the advanced editor. */
-const KNOWN_FLOW_KEYS = ['sizing', 'sizeChart'];
+/**
+ * flow_config keys the form models. Everything else round-trips via the advanced editor, except `agency`: an
+ * agency store's settings are saved whole from their own cards (and validated by the API), so this editor neither
+ * shows nor sends them, and the API's merge keeps them.
+ */
+const KNOWN_FLOW_KEYS = ['sizing', 'sizeChart', 'agency'];
 
 function sizeChartToRows(chart: unknown): SizeRangeRow[] {
   if (!chart || typeof chart !== 'object') return [];

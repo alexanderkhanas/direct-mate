@@ -53,8 +53,9 @@ export class StoreConfig {
   operatingMode!: 'learning' | 'active' | 'paused';
 
   /**
-   * Which agent answers for the store: 'shop', the only profile so far (the column's CHECK). Read by
-   * `AgentStoreSettingsService`, run through `AgentProfileRegistry`; set by SQL, never by the admin's PATCH.
+   * Which agent answers for the store: 'shop' or 'agency' (the column's CHECK). Read by `AgentStoreSettingsService`,
+   * run through `AgentProfileRegistry`. Set only by a superadmin (`PATCH /admin/tenants/:id/agent-profile`,
+   * `StoreConfigService.setAgentProfile`), never by the admin's `PATCH /engine/config`.
    */
   @Column({ type: 'text', default: 'shop' })
   agentProfile!: string;

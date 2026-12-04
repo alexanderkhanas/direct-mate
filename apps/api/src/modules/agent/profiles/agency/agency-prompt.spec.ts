@@ -77,6 +77,21 @@ describe('buildAgencyPrompt', () => {
     expect(prompt).toContain('1. niche* (Ніша і сторінка): Чим займається ваш бізнес і яке посилання на сторінку?');
     expect(prompt).toContain('2. account (Акаунт зараз)');
     expect(prompt).toContain('7. budget* (Бюджет)');
+    expect(prompt).not.toContain('(only for:');
+    expect(prompt).not.toContain('marked «only for»');
+  });
+
+  it('marks a question tied to services, and says what that means, only when one is', () => {
+    const scoped: AgencyConfig = {
+      ...CONFIG,
+      qualification: CONFIG.qualification.map((q) => (q.key === 'budget' ? { ...q, services: ['tiktok', 'instagram'] } : q)),
+    };
+    const withScope = buildAgencyPrompt(AGENCY, scoped);
+    expect(withScope).toContain('7. budget* (Бюджет): На який бюджет на місяць орієнтуєтесь? (only for: tiktok, instagram)');
+    expect(withScope).toContain('A question marked «only for» is asked only once the brief has one of those services');
+    // The rules before the store's sections don't move: the cached prefix stays the same.
+    const rules = (p: string) => p.slice(0, p.indexOf("## This agency's voice"));
+    expect(rules(withScope)).toBe(rules(prompt));
   });
 
   it('names the partner only where the config does, and the cities', () => {

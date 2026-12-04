@@ -12,6 +12,7 @@ import CatalogPage from './pages/CatalogPage';
 import TrainingPage from './pages/TrainingPage';
 import SimulatorPage from './pages/SimulatorPage';
 import OrdersPage from './pages/OrdersPage';
+import LeadsPage from './pages/LeadsPage';
 import ContentLinkingPage from './pages/ContentLinkingPage';
 import SizeChartsPage from './pages/SizeChartsPage';
 import TenantsPage from './pages/admin/TenantsPage';
@@ -79,6 +80,7 @@ export default function App() {
         >
           <Route index element={<DashboardPage />} />
           <Route path="orders" element={<OrdersPage />} />
+          <Route path="leads" element={<LeadsPage />} />
           <Route path="conversations" element={<ConversationsPage />} />
           <Route path="conversations/:id" element={<ConversationDetailPage />} />
           <Route path="catalog" element={<CatalogPage />} />

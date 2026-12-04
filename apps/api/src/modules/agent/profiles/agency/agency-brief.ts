@@ -1,7 +1,7 @@
 import type { LeadChanges } from '../../agent.types';
 import type { LeadKind } from '../../../leads/entities/lead-brief.entity';
 import type { LeadBriefView } from '../../../leads/lead-brief.service';
-import { findService, type AgencyConfig } from './agency-config';
+import { findService, questionApplies, type AgencyConfig } from './agency-config';
 
 /** Answer keys every brief may use besides the store's questions: a job seeker's city, a vendor's portfolio, anything else. */
 export const RESERVED_ANSWER_KEYS = ['city', 'portfolio', 'details'] as const;
@@ -18,7 +18,8 @@ export function hasContact(brief: LeadBriefView | null): boolean {
 /**
  * What the brief still lacks, as keys: `stillToAsk` is every unanswered question in the store's order (for a job
  * seeker their city, for a vendor their portfolio); `beforeSubmit` the required ones, plus `contact` where a
- * contact is needed (not for a vendor, whom the team answers here).
+ * contact is needed (not for a vendor, whom the team answers here). A question tied to services
+ * (`qualification[].services`) counts only once the brief names one of them.
  */
 export function missingFor(
   brief: LeadBriefView | null,
@@ -34,7 +35,8 @@ export function missingFor(
       return { stillToAsk: [...city, ...contact], beforeSubmit: contact };
     }
     default: {
-      const open = config.qualification.filter((q) => !answers[q.key]);
+      const services = brief?.services ?? [];
+      const open = config.qualification.filter((q) => !answers[q.key] && questionApplies(q, services));
       return {
         stillToAsk: [...open.map((q) => q.key), ...contact],
         beforeSubmit: [...open.filter((q) => q.required).map((q) => q.key), ...contact],

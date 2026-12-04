@@ -9,12 +9,14 @@ import connect from './setup/connect';
 import twoFactor from './two-factor';
 import sizes from './setup/sizes';
 import history from './setup/history';
+import agency from './agency';
 
 export const uk = {
   // Navigation
   nav: {
     dashboard: 'Дашборд',
     orders: 'Замовлення',
+    leads: 'Ліди',
     conversations: 'Розмови',
     catalog: 'Каталог',
     connections: 'Підключення',
@@ -492,6 +494,8 @@ export const uk = {
     requirement_knowledge: 'заповніть «Що знає AI-агент»',
     requirement_reply_permission: 'дозвольте AI-агенту відповідати клієнтам (нижче, «Дозволи для Instagram»)',
     requirement_read_permission: 'дозвольте DirectMate читати Direct (нижче, «Дозволи для Instagram»)',
+    requirement_profile_not_live: 'дочекайтеся оновлення: AI-агент агенції поки працює лише в режимі навчання',
+    agency_active_later: 'Для агенції — пізніше: поки AI-агент вчиться і нічого не надсилає клієнтам.',
   },
 
   // Testing (extended)
@@ -596,4 +600,6 @@ export const uk = {
   two_factor: twoFactor.uk,
   setup_sizes: sizes.uk,
   setup_history: history.uk,
+  // An agency store: its settings, the Leads page, its test chat (i18n/agency.ts)
+  agency: agency.uk,
 };

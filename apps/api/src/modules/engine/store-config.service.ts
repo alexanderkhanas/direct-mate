@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { StoreConfig } from './entities/store-config.entity';
@@ -7,12 +7,29 @@ import { OnboardingService } from '../onboarding/onboarding.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { TelegramService } from '../notifications/telegram.service';
 import { profileRunner } from '../agent/profiles/agent-profile';
+import { parseAgencyConfig } from '../agent/profiles/agency/agency-config';
+import { returnedRows } from '../../common/db';
 
 export const OPERATING_MODES = ['learning', 'active', 'paused'] as const;
 export type OperatingMode = (typeof OPERATING_MODES)[number];
 
 /** What a mode change did, or why it didn't happen. */
 export type ModeChange = { ok: true; wentLive: boolean } | { ok: false; missing: string[] };
+
+/** Which agent answers for a store, and what a superadmin needs to know before switching it. */
+export interface AgentProfileState {
+  agentProfile: string;
+  operatingMode: OperatingMode;
+  /** `flow_config.agency`: missing, or whether the agency agent could run on it. */
+  agencyConfig: 'valid' | 'invalid' | 'missing';
+  /** Conversations outside the owner's test chat, lead briefs, active products. */
+  counts: { conversations: number; leads: number; products: number };
+}
+
+/** What a profile switch did, or why it didn't happen. `paused`: the store was active and its new agent can't be. */
+export type ProfileChange =
+  | { ok: true; changed: boolean; paused: boolean; state: AgentProfileState }
+  | { ok: false; reason: 'unknown_profile' | 'not_found' };
 
 /**
  * The store's operating mode: `paused`, `learning` (drafts next to the
@@ -21,6 +38,8 @@ export type ModeChange = { ok: true; wentLive: boolean } | { ok: false; missing:
  */
 @Injectable()
 export class StoreConfigService {
+  private readonly logger = new Logger(StoreConfigService.name);
+
   constructor(
     @InjectRepository(StoreConfig) private readonly configRepo: Repository<StoreConfig>,
     private readonly readiness: OnboardingReadiness,
@@ -108,6 +127,71 @@ export class StoreConfigService {
         WHERE tenant_id = $1`,
       [tenantId, advice],
     );
+  }
+
+  /** The store's agent profile with what a switch would touch; null for a tenant that doesn't exist. */
+  async agentProfileState(tenantId: string): Promise<AgentProfileState | null> {
+    const [row]: Array<{
+      agent_profile: string | null;
+      operating_mode: OperatingMode | null;
+      agency: unknown;
+      conversations: number;
+      leads: number;
+      products: number;
+    }> = await this.configRepo.manager.query(
+      `SELECT sc.agent_profile, sc.operating_mode, sc.flow_config->'agency' AS agency,
+              (SELECT count(*)::int FROM conversations c WHERE c.tenant_id = t.id AND c.channel <> 'test') AS conversations,
+              (SELECT count(*)::int FROM lead_briefs lb WHERE lb.tenant_id = t.id) AS leads,
+              (SELECT count(*)::int FROM products p WHERE p.tenant_id = t.id AND p.status = 'active') AS products
+         FROM tenants t
+         LEFT JOIN store_configs sc ON sc.tenant_id = t.id
+        WHERE t.id = $1`,
+      [tenantId],
+    );
+    if (!row) return null;
+    return {
+      agentProfile: row.agent_profile ?? 'shop',
+      operatingMode: row.operating_mode ?? 'active',
+      agencyConfig: row.agency == null ? 'missing' : parseAgencyConfig(row.agency).ok ? 'valid' : 'invalid',
+      counts: { conversations: row.conversations ?? 0, leads: row.leads ?? 0, products: row.products ?? 0 },
+    };
+  }
+
+  /**
+   * Switch which agent answers for the store (superadmins only, `AdminController`). One UPDATE, which also pauses
+   * an active store whose new agent can't answer real contacts yet (the agency agent until stage 3a), so it never
+   * sits in a mode the turn runner would skip every turn of. The other profile's data stays: `flow_config.agency`,
+   * lead briefs, orders.
+   */
+  async setAgentProfile(tenantId: string, profile: string, by: string): Promise<ProfileChange> {
+    const runner = profileRunner(profile);
+    if (!runner) return { ok: false, reason: 'unknown_profile' };
+    const before = await this.agentProfileState(tenantId);
+    if (!before) return { ok: false, reason: 'not_found' };
+    if (before.agentProfile === profile) return { ok: true, changed: false, paused: false, state: before };
+
+    if (!(await this.configRepo.findOne({ where: { tenantId } }))) {
+      await this.configRepo.save(this.configRepo.create({ tenantId }));
+    }
+    const [row] = returnedRows<{ operating_mode: OperatingMode; was: OperatingMode }>(
+      await this.configRepo.manager.query(
+        `WITH prev AS (SELECT operating_mode FROM store_configs WHERE tenant_id = $1 FOR UPDATE)
+         UPDATE store_configs sc
+            SET agent_profile = $2,
+                operating_mode = CASE WHEN NOT $3::boolean AND prev.operating_mode = 'active' THEN 'paused' ELSE prev.operating_mode END,
+                updated_at = now()
+           FROM prev
+          WHERE sc.tenant_id = $1
+          RETURNING sc.operating_mode, prev.operating_mode AS was`,
+        [tenantId, profile, runner.live],
+      ),
+    );
+    const paused = row?.was === 'active' && row.operating_mode === 'paused';
+    this.logger.log(
+      `Agent profile of tenant ${tenantId}: ${before.agentProfile} → ${profile}${paused ? ', paused' : ''} (by ${by})`,
+    );
+    const state = (await this.agentProfileState(tenantId)) ?? { ...before, agentProfile: profile };
+    return { ok: true, changed: true, paused, state };
   }
 
   private async announceGoLive(tenantId: string): Promise<void> {

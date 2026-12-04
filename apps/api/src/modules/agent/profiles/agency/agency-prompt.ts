@@ -74,11 +74,21 @@ function servicesSection(config: AgencyConfig): string {
   return lines.join('\n');
 }
 
+/** A store whose questions are all for every service gets exactly the lines it always got. */
 function questionsSection(config: AgencyConfig): string {
+  const scoped = config.qualification.some((q) => q.services?.length);
   return [
     '## What to find out',
     'In this order; * = needed before the call. The keys are for update_brief.',
-    ...config.qualification.map((q, i) => `${i + 1}. ${q.key}${q.required ? '*' : ''} (${q.label}): ${q.ask}`),
+    ...(scoped
+      ? ['A question marked «only for» is asked only once the brief has one of those services; the context lists what is still open.']
+      : []),
+    ...config.qualification.map(
+      (q, i) =>
+        `${i + 1}. ${q.key}${q.required ? '*' : ''} (${q.label}): ${q.ask}${
+          q.services?.length ? ` (only for: ${q.services.join(', ')})` : ''
+        }`,
+    ),
   ].join('\n');
 }
 

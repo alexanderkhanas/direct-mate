@@ -51,6 +51,16 @@ export function useTestChatWaiting(): boolean {
 
 type ChatError = 'reply' | 'limit' | 'photo' | 'reset';
 
+/** Why the agency agent sends nothing (`stay_silent`, or `config_invalid` before any model call). */
+const SILENT_REASONS = ['team', 'client_in_work', 'personal', 'no_words', 'spam', 'config_invalid'];
+
+/** What the test-chat API answers a message with: the bot's messages, and why there are none. */
+interface SendResult {
+  messages: ChatMessage[];
+  status?: string;
+  silentReason?: string;
+}
+
 // Keeps focus (and the phone keyboard) in the composer when a send button or chip is tapped.
 const keepFocus = (e: MouseEvent) => e.preventDefault();
 
@@ -67,6 +77,7 @@ export function TestChat({
   headerAction,
   threadNote,
   onComposerFocus,
+  agency = false,
   className,
 }: {
   /** `full`: the test step (roomier, «Надіслати» on desktop). `compact`: the panel and the sheets. */
@@ -81,6 +92,8 @@ export function TestChat({
   threadNote?: ReactNode;
   /** The composer gained or lost focus: the test step hides the footer while the phone keyboard is open. */
   onComposerFocus?: (focused: boolean) => void;
+  /** An agency store's chat (Settings): its own empty text and suggestions. */
+  agency?: boolean;
   className?: string;
 }) {
   const { t, lang } = useT();
@@ -89,6 +102,8 @@ export function TestChat({
   const [text, setText] = useState('');
   const [photo, setPhoto] = useState<string | null>(null);
   const [error, setError] = useState<ChatError | null>(null);
+  /** The agent chose to say nothing to the last message (the agency's silence): why, shown in the thread. */
+  const [silence, setSilence] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -107,7 +122,7 @@ export function TestChat({
   const send = useMutation({
     mutationKey: SEND_KEY,
     mutationFn: (body: { text: string; photoUrl?: string }) =>
-      api.post<{ messages: ChatMessage[] }>('/onboarding/test-chat/message', body).then((r) => r.data),
+      api.post<SendResult>('/onboarding/test-chat/message', body).then((r) => r.data),
     onMutate: async (body) => {
       await qc.cancelQueries({ queryKey: CHAT_KEY });
       // Show the customer's message straight away; the reply takes 5–10 s. Like the API, a photo is its own message.
@@ -122,8 +137,10 @@ export function TestChat({
       setText('');
       setPhoto(null);
       setError(null);
+      setSilence(null);
     },
     onSuccess: (reply) => {
+      if (reply.status === 'silent') setSilence(reply.silentReason ?? '');
       qc.setQueryData<ChatData>(CHAT_KEY, (old) => ({ messages: [...(old?.messages ?? []), ...reply.messages] }));
       void qc.invalidateQueries({ queryKey: CHAT_KEY });
       // The first message marks the store as tested.
@@ -153,8 +170,13 @@ export function TestChat({
   const resetChat = () => {
     setError(null);
     setPhoto(null);
+    setSilence(null);
     reset.mutate(undefined, { onError: () => setError('reset') });
   };
+  // The sheet's own header resets the chat too: the silence note goes with the messages.
+  useEffect(() => {
+    if (messages.length === 0) setSilence(null);
+  }, [messages.length]);
 
   const scrollToBottom = (smooth: boolean) => {
     const el = threadRef.current;
@@ -177,7 +199,8 @@ export function TestChat({
 
   const firstAt = messages[0]?.createdAt ? Date.parse(messages[0].createdAt) : startedAt;
   const time = firstAt && messages.length > 0 ? chatTime(firstAt, lang, t) : null;
-  const suggestions = [t('setup_bot.try_1'), t('setup_bot.try_2'), t('setup_bot.try_3')];
+  const copy = agency ? 'agency.test_chat' : 'setup_bot';
+  const suggestions = [t(`${copy}.try_1`), t(`${copy}.try_2`), t(`${copy}.try_3`)];
   const bubbleWidth = full ? 'max-w-[80%] lg:max-w-[60%]' : 'max-w-[80%]';
 
   return (
@@ -229,7 +252,7 @@ export function TestChat({
                 <span className="mt-1.5 text-[17px] font-semibold leading-tight text-dm-ink">{storeName}</span>
               </>
             )}
-            <p className="max-w-[280px] text-sm text-dm-muted">{t('setup_bot.empty')}</p>
+            <p className="max-w-[280px] text-sm text-dm-muted">{t(`${copy}.empty`)}</p>
             <div className="mt-3.5 flex flex-wrap justify-center gap-2">
               {suggestions.map((s) => (
                 <Suggest key={s} onMouseDown={keepFocus} onClick={() => submit(s)} disabled={upload.isPending}>
@@ -251,6 +274,13 @@ export function TestChat({
                 {[0, 150, 300].map((delay) => (
                   <i key={delay} className="block h-[7px] w-[7px] animate-pulse rounded-full bg-dm-faint" style={{ animationDelay: `${delay}ms` }} />
                 ))}
+              </span>
+            )}
+            {silence !== null && !waiting && (
+              <span className="my-1 flex-none self-center text-center text-xs text-dm-muted">
+                {SILENT_REASONS.includes(silence)
+                  ? t('agency.test_chat.silent', { reason: t(`agency.silent_reason.${silence}`) })
+                  : t('agency.test_chat.silent_generic')}
               </span>
             )}
             {threadNote}

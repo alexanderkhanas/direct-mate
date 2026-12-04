@@ -9,6 +9,32 @@ import {
 } from '../../common/decorators/current-user.decorator';
 import { StoreConfig } from './entities/store-config.entity';
 import { OPERATING_MODES, StoreConfigService } from './store-config.service';
+import { parseAgencyConfig } from '../agent/profiles/agency/agency-config';
+import { withGeneratedKeys } from '../agent/profiles/agency/agency-keys';
+
+/**
+ * A `flowConfig` patch that carries `agency` replaces the stored agency config whole, so it is checked whole first:
+ * missing keys are generated (`withGeneratedKeys`), then `parseAgencyConfig` runs, and an invalid value is refused
+ * with its field errors in `details.agency`. What gets stored is the parsed config (trimmed, defaults written out),
+ * so a saved agency config always parses. Clearing it is refused on an agency store, whose agent would go silent.
+ * A patch without `agency` isn't checked: a notes save works even while the stored config is broken.
+ */
+export function checkedFlowPatch(patch: unknown, profile: string | null | undefined): unknown {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !('agency' in patch)) return patch;
+  const { agency } = patch as { agency: unknown };
+  if (agency === null) {
+    if (profile !== 'agency') return patch;
+    throw new BadRequestException({
+      message: 'An agency store needs its agency settings',
+      details: { agency: [{ path: '', code: 'required', message: "flow_config.agency can't be cleared on an agency store" }] },
+    });
+  }
+  const parsed = parseAgencyConfig(withGeneratedKeys(agency));
+  if (!parsed.ok) {
+    throw new BadRequestException({ message: 'The agency settings have errors', details: { agency: parsed.issues } });
+  }
+  return { ...(patch as Record<string, unknown>), agency: parsed.config };
+}
 
 @ApiTags('engine')
 @UseGuards(JwtAuthGuard)
@@ -32,7 +58,10 @@ export class StoreConfigController {
       config = this.configRepo.create({ tenantId: user.tenantId });
       config = await this.configRepo.save(config);
     }
-    return config;
+    if (config.agentProfile !== 'agency') return config;
+    // An agency store's agent is silent while its config doesn't parse: the admin marks the fields on load.
+    const parsed = parseAgencyConfig(config.flowConfig?.agency);
+    return { ...config, agencyIssues: parsed.ok ? [] : parsed.issues };
   }
 
   @Patch('config')
@@ -74,7 +103,7 @@ export class StoreConfigController {
     if (body.brandConfig !== undefined)
       config.brandConfig = mergeJsonb(config.brandConfig, body.brandConfig) as any;
     if (body.flowConfig !== undefined)
-      config.flowConfig = mergeJsonb(config.flowConfig, body.flowConfig) as any;
+      config.flowConfig = mergeJsonb(config.flowConfig, checkedFlowPatch(body.flowConfig, config.agentProfile)) as any;
     if (body.checkoutConfig !== undefined)
       config.checkoutConfig = mergeJsonb(config.checkoutConfig, body.checkoutConfig) as any;
     if (body.escalationConfig !== undefined)

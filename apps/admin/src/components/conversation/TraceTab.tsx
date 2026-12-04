@@ -19,8 +19,10 @@ interface ConversationTrace {
   startedAt: string;
   completedAt: string | null;
   durationMs: number | null;
-  decision: 'reply' | 'handoff' | 'create_draft_order' | 'error';
+  decision: 'reply' | 'handoff' | 'create_draft_order' | 'error' | 'silent';
   handoffReason: string | null;
+  /** Why a `silent` turn (the agency agent) sent nothing: team, client_in_work, …, config_invalid. */
+  silentReason?: string | null;
   traceSteps: string[];
   /** `images`: customer photos the model saw with that message (agent turns). */
   recentMessages: Array<{ role: string; text: string | null; images?: string[] }> | null;
@@ -102,6 +104,7 @@ function traceToMarkdown(t: ConversationTrace): string {
   const usage = usageLine(t);
   if (usage) lines.push(`- **model**: ${usage}`);
   if (t.handoffReason) lines.push(`- **handoff_reason**: ${t.handoffReason}`);
+  if (t.silentReason) lines.push(`- **silent_reason**: ${t.silentReason}`);
   lines.push('');
 
   if (t.inboundMessageText) {
@@ -215,6 +218,12 @@ function TraceCard({ trace, selected, onToggleSelect }: TraceCardProps) {
                 <span className="text-xs text-gray-500">
                   handoff:{' '}
                   <span className="font-medium text-gray-700">{trace.handoffReason}</span>
+                </span>
+              )}
+              {trace.silentReason && (
+                <span className="text-xs text-gray-500">
+                  silent:{' '}
+                  <span className="font-medium text-gray-700">{trace.silentReason}</span>
                 </span>
               )}
             </div>

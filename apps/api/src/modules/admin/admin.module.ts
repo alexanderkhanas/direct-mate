@@ -13,6 +13,7 @@ import { Connection } from '../integrations/entities/connection.entity';
 import { Message } from '../conversations/entities/message.entity';
 import { SubscriptionPlan } from '../subscriptions/entities/subscription-plan.entity';
 import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
+import { EngineModule } from '../engine/engine.module';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
       SubscriptionPlan,
     ]),
     SubscriptionsModule,
+    EngineModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],

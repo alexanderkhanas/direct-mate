@@ -1,8 +1,10 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -16,6 +18,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser, JwtPayload } from '../../common/decorators/current-user.decorator';
 import { AdminService } from './admin.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import { StoreConfigService } from '../engine/store-config.service';
 
 const IMPERSONATION_SECONDS = 2 * 3600;
 
@@ -27,6 +30,7 @@ export class AdminController {
     private readonly adminService: AdminService,
     private readonly subscriptionsService: SubscriptionsService,
     private readonly jwtService: JwtService,
+    private readonly storeConfig: StoreConfigService,
   ) {}
 
   @Get('tenants')
@@ -65,6 +69,31 @@ export class AdminController {
   @Get('stats')
   getGlobalStats() {
     return this.adminService.getGlobalStats();
+  }
+
+  // ─── Agent profile: which agent answers for the store ───────────
+
+  /** The store's profile, mode, agency config state and counts: what the switch's confirmation lists. */
+  @Get('tenants/:id/agent-profile')
+  async getAgentProfile(@Param('id', ParseUUIDPipe) tenantId: string) {
+    const state = await this.storeConfig.agentProfileState(tenantId);
+    if (!state) throw new NotFoundException(`Tenant ${tenantId} not found`);
+    return state;
+  }
+
+  /** Switch the store's agent (`shop` | `agency`). An active store moving to an agent that can't go live is paused. */
+  @Patch('tenants/:id/agent-profile')
+  async setAgentProfile(
+    @Param('id', ParseUUIDPipe) tenantId: string,
+    @Body() body: { profile?: string },
+    @CurrentUser() admin: JwtPayload,
+  ) {
+    const change = await this.storeConfig.setAgentProfile(tenantId, String(body?.profile ?? ''), admin.email);
+    if (!change.ok && change.reason === 'not_found') throw new NotFoundException(`Tenant ${tenantId} not found`);
+    if (!change.ok) {
+      throw new BadRequestException({ message: `Unknown agent profile «${body?.profile}»`, details: { reason: change.reason } });
+    }
+    return { ...change.state, changed: change.changed, paused: change.paused };
   }
 
   // ─── Subscription management ────────────────────────────────────

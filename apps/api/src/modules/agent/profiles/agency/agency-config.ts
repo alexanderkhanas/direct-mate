@@ -5,9 +5,10 @@ import { BANNED_PHRASES } from '../../guards/style-guide.uk';
  * An agency store's configuration, `flow_config.agency` (docs/agency-agent/design.md §3.2): its services and price
  * anchors, what to find out, what it doesn't do, the call, job seekers and vendors, campaigns, links and style.
  *
- * Parsed strictly, on every turn (and by the admin on save, stage 2b): an unknown key or a malformed value makes
- * the config invalid, and an invalid config makes every turn silent (`config_invalid`). Nothing falls back to a
- * default the owner didn't write. Free-text facts (terms, payment, how the work goes) stay in the store notes.
+ * Parsed strictly, on every turn and by `PATCH /engine/config` on save (which refuses an invalid one with its
+ * `issues`): an unknown key or a malformed value makes the config invalid, and an invalid config makes every turn
+ * silent (`config_invalid`). Nothing falls back to a default the owner didn't write. Free-text facts (terms,
+ * payment, how the work goes) stay in the store notes.
  */
 
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -59,9 +60,20 @@ export const agencyConfigSchema = z
       .default([]),
     /** Where the agency shoots. */
     cities: z.array(text(40)).min(1).max(10),
-    /** What to find out from a prospective client, in this order. `label` is the short name on the team's card. */
+    /**
+     * What to find out from a prospective client, in this order. `label` is the short name on the team's card.
+     * `services`: asked only once the brief names one of these services (keys); absent or empty, for every service.
+     */
     qualification: z
-      .array(z.strictObject({ key: KEY, label: text(40), ask: text(200), required: z.boolean() }))
+      .array(
+        z.strictObject({
+          key: KEY,
+          label: text(40),
+          ask: text(200),
+          required: z.boolean(),
+          services: z.array(KEY).max(12).optional(),
+        }),
+      )
       .min(1)
       .max(12),
     call: z.strictObject({
@@ -100,38 +112,108 @@ export const agencyConfigSchema = z
       .optional(),
   })
   .superRefine((config, ctx) => {
-    const once = (values: string[], path: string, what: string) => {
+    // Reported on the second of the two, so the admin can show it next to that field.
+    const once = (entries: Array<{ value: string; path: Array<string | number> }>, what: string) => {
       const seen = new Set<string>();
-      for (const value of values) {
+      for (const { value, path } of entries) {
         const key = value.trim().toLowerCase();
-        if (seen.has(key)) ctx.addIssue({ code: 'custom', path: [path], message: `${what} «${value}» appears twice` });
+        if (seen.has(key)) {
+          ctx.addIssue({ code: 'custom', path, message: `${what} «${value}» appears twice`, params: { duplicate: value } });
+        }
         seen.add(key);
       }
     };
-    once(config.services.map((s) => s.key), 'services', 'Service key');
-    once(config.services.flatMap((s) => [s.title, ...s.aliases]), 'services', 'Service name');
-    once(config.qualification.map((q) => q.key), 'qualification', 'Question key');
-    once(config.links.map((l) => l.key), 'links', 'Link key');
-    once(config.campaigns.flatMap((c) => c.keywords), 'campaigns', 'Campaign code word');
+    once(config.services.map((s, i) => ({ value: s.key, path: ['services', i, 'key'] })), 'Service key');
+    once(
+      config.services.flatMap((s, i) => [
+        { value: s.title, path: ['services', i, 'title'] },
+        ...s.aliases.map((alias, j) => ({ value: alias, path: ['services', i, 'aliases', j] })),
+      ]),
+      'Service name',
+    );
+    once(config.qualification.map((q, i) => ({ value: q.key, path: ['qualification', i, 'key'] })), 'Question key');
+    once(config.links.map((l, i) => ({ value: l.key, path: ['links', i, 'key'] })), 'Link key');
+    once(
+      config.campaigns.flatMap((c, i) => c.keywords.map((k, j) => ({ value: k, path: ['campaigns', i, 'keywords', j] }))),
+      'Campaign code word',
+    );
     if (config.call.from && config.call.to && config.call.from >= config.call.to) {
-      ctx.addIssue({ code: 'custom', path: ['call'], message: 'call.from must be before call.to' });
+      ctx.addIssue({ code: 'custom', path: ['call', 'to'], message: 'call.from must be before call.to', params: { order: true } });
     }
+    const serviceKeys = new Set(config.services.map((s) => s.key));
+    config.qualification.forEach((q, i) =>
+      (q.services ?? []).forEach((key, j) => {
+        if (!serviceKeys.has(key)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['qualification', i, 'services', j],
+            message: `Question «${q.key}» is tied to a service that doesn't exist: «${key}»`,
+            params: { unknownService: key },
+          });
+        }
+      }),
+    );
   });
+
+/** A question tied to services counts once the brief names one of them; one for every service always counts. */
+export function questionApplies(question: { services?: string[] }, briefServices: readonly string[]): boolean {
+  return !question.services?.length || question.services.some((key) => briefServices.includes(key));
+}
 
 export type AgencyConfig = z.infer<typeof agencyConfigSchema>;
 export type AgencyService = AgencyConfig['services'][number];
 export type AgencyPrice = AgencyService['prices'][number];
 
-export type AgencyConfigResult = { ok: true; config: AgencyConfig } | { ok: false; errors: string[] };
+/**
+ * One problem with a config, for the admin to show next to its field: the path dotted («services.2.prices.0.amount»,
+ * '' for the config itself), zod's code («too_small», «invalid_format», «custom»…) and the limits it names.
+ * `params.duplicate` marks a name, key or code word used twice.
+ */
+export interface AgencyConfigIssue {
+  path: string;
+  code: string;
+  message: string;
+  minimum?: number;
+  maximum?: number;
+  /** What the limit counts: «string» (characters), «array» (items), «number». */
+  origin?: string;
+  /** An unknown key's name (`unrecognized_keys`). */
+  keys?: string[];
+  params?: Record<string, unknown>;
+}
+
+export type AgencyConfigResult =
+  | { ok: true; config: AgencyConfig }
+  | { ok: false; errors: string[]; issues: AgencyConfigIssue[] };
+
+const MISSING = 'flow_config.agency is missing';
+
+function issueOf(issue: z.core.$ZodIssue): AgencyConfigIssue {
+  const fields = issue as unknown as Record<string, unknown>;
+  const number = (key: string) => (typeof fields[key] === 'number' ? (fields[key] as number) : undefined);
+  const keys = Array.isArray(fields.keys) ? fields.keys.map(String) : undefined;
+  const params = fields.params && typeof fields.params === 'object' ? (fields.params as Record<string, unknown>) : undefined;
+  return {
+    path: issue.path.map(String).join('.'),
+    code: issue.code,
+    message: issue.message,
+    ...(number('minimum') !== undefined && { minimum: number('minimum') }),
+    ...(number('maximum') !== undefined && { maximum: number('maximum') }),
+    ...(typeof fields.origin === 'string' && { origin: fields.origin }),
+    ...(keys && { keys }),
+    ...(params && { params }),
+  };
+}
 
 /** `flow_config.agency`, validated; the errors name the field («services.2.prices.0.currency: …»). */
 export function parseAgencyConfig(raw: unknown): AgencyConfigResult {
-  if (raw == null) return { ok: false, errors: ['flow_config.agency is missing'] };
+  if (raw == null) return { ok: false, errors: [MISSING], issues: [{ path: '', code: 'missing', message: MISSING }] };
   const parsed = agencyConfigSchema.safeParse(raw);
   if (parsed.success) return { ok: true, config: parsed.data };
   return {
     ok: false,
     errors: parsed.error.issues.map((issue) => `${issue.path.map(String).join('.') || '(config)'}: ${issue.message}`),
+    issues: parsed.error.issues.map(issueOf),
   };
 }
 

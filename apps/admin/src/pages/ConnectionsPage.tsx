@@ -9,6 +9,7 @@ import { Input } from '../components/ui/Input';
 import { LoadingState } from '../components/ui/Spinner';
 import { EmptyState } from '../components/ui/EmptyState';
 import { useT } from '../i18n';
+import { useAgentProfile } from '../lib/agentProfile';
 import { TelegramConnectSection } from '../components/connections/TelegramConnectSection';
 import { ClaudeConnectSection } from '../components/connections/ClaudeConnectSection';
 import { InstagramConnectButton, useInstagramOAuthResult } from '../components/connections/InstagramConnect';
@@ -115,6 +116,8 @@ export default function ConnectionsPage() {
   const qc = useQueryClient();
   const [showForm, setShowForm] = useState<'instagram' | 'shopify' | null>(null);
   const [oauthMessage, setOauthMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  // An agency store sells services: no product source to connect.
+  const agency = useAgentProfile() === 'agency';
 
   // After Meta sends the owner back: a plain-language result instead of a reason code.
   const oauthResult = useInstagramOAuthResult();
@@ -168,21 +171,23 @@ export default function ConnectionsPage() {
             <Instagram className="h-4 w-4" />
             {t('connections.instagram')}
           </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setShowForm(showForm === 'shopify' ? null : 'shopify')}
-          >
-            <Shopify className="h-4 w-4" />
-            {t('connections.shopify')}
-          </Button>
+          {!agency && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowForm(showForm === 'shopify' ? null : 'shopify')}
+            >
+              <Shopify className="h-4 w-4" />
+              {t('connections.shopify')}
+            </Button>
+          )}
         </div>
       </div>
 
       {showForm === 'instagram' && (
         <ConnectInstagramForm onSuccess={handleSuccess} onCancel={() => setShowForm(null)} />
       )}
-      {showForm === 'shopify' && (
+      {showForm === 'shopify' && !agency && (
         <ConnectShopifyForm onSuccess={handleSuccess} onCancel={() => setShowForm(null)} />
       )}
 

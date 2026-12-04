@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, MessageSquare, ShoppingCart, Store, ExternalLink, Crown } from '../../components/icons';
+import type { AxiosError } from 'axios';
+import { ArrowLeft, MessageSquare, ShoppingCart, Store, ExternalLink, Crown, Bot } from '../../components/icons';
 import { api } from '../../lib/api';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
@@ -86,6 +87,9 @@ export default function TenantDetailPage() {
       <div className="flex gap-3">
         <ImpersonateButton tenantId={id!} />
       </div>
+
+      {/* Which agent answers the store */}
+      <AgentProfileCard tenantId={id!} />
 
       {/* Subscription management */}
       <SubscriptionManager tenantId={id!} />
@@ -175,6 +179,142 @@ function ImpersonateButton({ tenantId }: { tenantId: string }) {
       <ExternalLink className="h-3.5 w-3.5" />
       Open as tenant
     </Button>
+  );
+}
+
+// ─── Agent profile ─────────────────────────────────────────────
+
+type Profile = 'shop' | 'agency';
+
+/** Mirrors `AgentProfileState` in apps/api/src/modules/engine/store-config.service.ts. */
+interface AgentProfileState {
+  agentProfile: string;
+  operatingMode: 'learning' | 'active' | 'paused';
+  agencyConfig: 'valid' | 'invalid' | 'missing';
+  counts: { conversations: number; leads: number; products: number };
+  /** Only in the switch's answer. */
+  changed?: boolean;
+  paused?: boolean;
+}
+
+const PROFILE_LABEL: Record<Profile, string> = {
+  shop: 'Shop: catalog, sizes, orders',
+  agency: 'Agency: services and leads',
+};
+
+/** What switching to `to` changes for this store: the confirmation's list. */
+function switchConsequences(to: Profile, s: AgentProfileState): string[] {
+  const conversations = s.counts.conversations;
+  const lines: string[] = [];
+  if (to === 'agency') {
+    lines.push("The agency agent answers from the services in the store's Settings and collects leads; it doesn't use the catalog, carts or orders.");
+    if (s.operatingMode === 'active') lines.push("The store is active, and the agency agent can't answer live contacts yet (stage 3a): the store will be paused.");
+    else if (s.operatingMode === 'learning') lines.push('Learning mode carries on: the agency agent drafts, nothing is sent.');
+    else lines.push('The store stays paused.');
+    if (s.agencyConfig === 'missing') lines.push('There are no agency settings yet: the agent stays silent, even in the test chat, until they are filled in and saved in Settings.');
+    if (s.agencyConfig === 'invalid') lines.push('The saved agency settings have errors: the agent stays silent until they are fixed in Settings.');
+    lines.push("The owner's menu loses Catalog, Content, Size charts and Orders, and gains Leads.");
+  } else {
+    lines.push(
+      s.counts.products > 0
+        ? `The shop agent answers from the catalog (${s.counts.products} active products).`
+        : 'The shop agent answers from the catalog, and this store has no active products: it has nothing to sell.',
+    );
+    lines.push(`The agency settings and ${s.counts.leads} lead briefs stay saved but unused; the Leads page is hidden.`);
+    if (s.operatingMode === 'learning') lines.push('Learning mode carries on: the shop agent drafts, nothing is sent.');
+    lines.push("The owner's menu gets Catalog, Content, Size charts and Orders back, and loses Leads.");
+  }
+  if (conversations > 0) {
+    lines.push(`${conversations} conversations: from their next message on, the ${to === 'agency' ? 'agency' : 'shop'} agent answers in them.`);
+  }
+  return lines;
+}
+
+/**
+ * Which agent answers the store (`store_configs.agent_profile`), switched only here. Picking the other one shows
+ * what changes first; the switch pauses an active store whose new agent can't answer live yet.
+ */
+function AgentProfileCard({ tenantId }: { tenantId: string }) {
+  const qc = useQueryClient();
+  const [pending, setPending] = useState<Profile | null>(null);
+  const { data: state, isError } = useQuery<AgentProfileState>({
+    queryKey: ['admin-tenant-profile', tenantId],
+    queryFn: () => api.get(`/admin/tenants/${tenantId}/agent-profile`).then((r) => r.data),
+  });
+
+  const change = useMutation<AgentProfileState, AxiosError<{ error?: { message?: string } }>, Profile>({
+    mutationFn: (profile) => api.patch(`/admin/tenants/${tenantId}/agent-profile`, { profile }).then((r) => r.data),
+    onSuccess: (next) => {
+      qc.setQueryData(['admin-tenant-profile', tenantId], next);
+      setPending(null);
+      // The store's own pages read the profile from its config: refresh them in case this store is the one in view.
+      void qc.invalidateQueries({ queryKey: ['store-config'] });
+      void qc.invalidateQueries({ queryKey: ['engine-config'] });
+      void qc.invalidateQueries({ queryKey: ['onboarding-status'] });
+    },
+  });
+
+  if (isError) return <Card><p className="text-sm text-red-600">Couldn't load the store's agent profile.</p></Card>;
+  if (!state) return null;
+  const current = state.agentProfile;
+
+  return (
+    <Card>
+      <div className="flex items-center gap-2 mb-1">
+        <Bot className="h-4 w-4 text-indigo-500" />
+        <h2 className="text-sm font-semibold text-gray-900">Agent</h2>
+        <span className="ml-auto rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600">
+          {current} · {state.operatingMode}
+          {current === 'agency' && ` · settings ${state.agencyConfig}`}
+        </span>
+      </div>
+      <p className="text-xs text-gray-500 mb-3">Which agent answers this store's Direct. Only a superadmin can switch it.</p>
+      <select
+        aria-label="Agent profile"
+        value={pending ?? current}
+        disabled={change.isPending}
+        onChange={(e) => {
+          const next = e.target.value as Profile;
+          change.reset();
+          setPending(next === current ? null : next);
+        }}
+        className="w-full max-w-sm px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-900"
+      >
+        {(Object.keys(PROFILE_LABEL) as Profile[]).map((p) => (
+          <option key={p} value={p}>
+            {PROFILE_LABEL[p]}
+          </option>
+        ))}
+        {!(current in PROFILE_LABEL) && <option value={current}>{current}</option>}
+      </select>
+
+      {pending && (
+        <div className="mt-3 space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4">
+          <p className="text-sm font-medium text-amber-900">Switch to the {pending} agent?</p>
+          <ul className="list-disc space-y-1 pl-5 text-sm text-amber-900">
+            {switchConsequences(pending, state).map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          <div className="flex gap-2">
+            <Button size="sm" onClick={() => change.mutate(pending)} loading={change.isPending}>
+              Switch to {pending}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setPending(null)} disabled={change.isPending}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+      {change.isError && (
+        <p className="mt-2 text-xs text-red-600">Couldn't switch: {change.error.response?.data?.error?.message ?? change.error.message}</p>
+      )}
+      {change.isSuccess && change.data.changed && (
+        <p className="mt-2 text-xs text-emerald-600">
+          Switched to {change.data.agentProfile}.{change.data.paused ? ' The store was active and is now paused.' : ''}
+        </p>
+      )}
+    </Card>
   );
 }
 
