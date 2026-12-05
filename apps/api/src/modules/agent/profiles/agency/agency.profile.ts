@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { hasToolCall } from 'ai';
 import { LeadBriefService } from '../../../leads/lead-brief.service';
+import { TeamQuestionsService } from '../../../team-questions/team-questions.service';
 import type { AgentTurnInput } from '../../agent.types';
 import { allCustomerWords, trailingCustomerWords } from '../../customer-text';
 import { checkStyle } from '../../guards/style.guard';
@@ -19,15 +20,19 @@ export const AGENCY_MANAGER_MARKER = "The next message was written by a person f
 
 /**
  * An SMM or video-production agency's first-line manager (docs/agency-agent): answers about services and prices,
- * qualifies a lead into a brief, hands it to the team, and stays silent when a message isn't for it. Its store's
- * `flow_config.agency` is parsed strictly on every turn; an invalid one ends the turn silent before any model call.
+ * qualifies a lead into a brief, hands it to the team, asks the team what it can't answer (stage 3c), and stays
+ * silent when a message isn't for it. Its store's `flow_config.agency` is parsed strictly on every turn; an invalid one
+ * ends the turn silent before any model call.
  */
 @Injectable()
 export class AgencyProfile implements AgentProfile {
   readonly id = 'agency';
   private readonly logger = new Logger(AgencyProfile.name);
 
-  constructor(private readonly briefs: LeadBriefService) {}
+  constructor(
+    private readonly briefs: LeadBriefService,
+    private readonly team: TeamQuestionsService,
+  ) {}
 
   async prepare(input: AgentTurnInput, settings: AgentStoreSettings, scope: ToolScope): Promise<TurnPlan | SilentBeforeModel> {
     const parsed = parseAgencyConfig(settings.agencyConfig);
@@ -38,14 +43,19 @@ export class AgencyProfile implements AgentProfile {
       return { silentBeforeModel: { reason: 'config_invalid', detail: parsed.errors.slice(0, 10).join('; ') } };
     }
     const config = parsed.config;
-    const [brief, earlier] = await Promise.all([this.briefs.current(scope), this.briefs.earlierSubmitted(scope)]);
+    const [brief, earlier, team] = await Promise.all([
+      this.briefs.current(scope),
+      this.briefs.earlierSubmitted(scope),
+      this.team.forTurn(scope),
+    ]);
     const contactWords = allCustomerWords(input.history);
     const trailingWords = trailingCustomerWords(input.history);
     const submittedBefore = brief?.status === 'submitted';
+    const canAskTeam = input.canAskTeam === true;
 
     return {
-      instructions: buildAgencyPrompt(settings, config),
-      tools: buildAgencyTools({ briefs: this.briefs }, { scope, config, contactWords }),
+      instructions: buildAgencyPrompt(settings, config, team.storeFacts),
+      tools: buildAgencyTools({ briefs: this.briefs, team: this.team }, { scope, config, contactWords, canAskTeam }),
       turnContext: buildAgencyTurnContext({
         now: input.now ?? new Date(),
         timezone: settings.timezone,
@@ -54,6 +64,12 @@ export class AgencyProfile implements AgentProfile {
         config,
         notes: input.notes ?? [],
         trailingWords,
+        team: {
+          canAsk: canAskTeam,
+          open: team.open,
+          answers: team.answers.map((a) => ({ question: a.question, answer: a.answer })),
+          contactFacts: team.contactFacts,
+        },
       }),
       check: (text, steps) => ({
         grounding: checkAgencyGrounding(text, steps, {
@@ -62,6 +78,8 @@ export class AgencyProfile implements AgentProfile {
           contactWords,
           trailingWords,
           submittedBefore,
+          teamTexts: [...team.answers.map((a) => a.answer), ...team.storeFacts, ...team.contactFacts],
+          teamAsked: !!team.open || team.answers.length > 0,
         }),
         style: checkStyle(text, {
           disallowedPhrases: settings.disallowedPhrases,

@@ -14,10 +14,49 @@ function dayOf(d: Date | null, timezone: string): string {
   }
 }
 
+/** What the turn context says about the team (stage 3c): the open question, new answers, this contact's facts. */
+export interface TeamContext {
+  /** The team can be asked this turn. */
+  canAsk: boolean;
+  open: { about: 'agency' | 'contact'; question: string } | null;
+  /** The team's answers not yet passed on to the contact. */
+  answers: Array<{ question: string; answer: string }>;
+  /** What the team told the agent about this contact, in any of their conversations. */
+  contactFacts: string[];
+}
+
+/** The team's part of the context, in lines. Question numbers stay out: they are the team's, not the contact's. */
+function teamLines(team: TeamContext): string[] {
+  const lines: string[] = [];
+  if (team.open) {
+    lines.push(
+      `- You asked the team (about ${team.open.about === 'contact' ? 'this contact' : 'the agency'}): «${team.open.question}». ` +
+        "No answer yet: don't ask again; if they ask about it, say you're still waiting for the team.",
+    );
+  }
+  for (const a of team.answers) {
+    lines.push(
+      `- The team answered your question «${a.question}»: «${a.answer}». Tell the contact now, in your own words, exactly ` +
+        'what the answer says, then carry on.',
+    );
+  }
+  if (team.contactFacts.length > 0) {
+    lines.push(`- What the team told you about this contact: ${team.contactFacts.map((f) => `«${f}»`).join('; ')}.`);
+  }
+  if (!team.canAsk && !team.open) {
+    lines.push(
+      "- You can't ask the team now: for what the sheet, the notes and the team's facts don't answer, say the team " +
+        'will answer it and offer to pass it on.',
+    );
+  }
+  return lines;
+}
+
 /**
  * The agency's per-turn context, appended after the history as a system message: the brief so far and what is
- * missing, whether it (or an earlier one) already went to the team, the «що входить» texts already sent, and a
- * campaign code word in their message. Kept out of the prompt so the prompt stays cacheable.
+ * missing, whether it (or an earlier one) already went to the team, the «що входить» texts already sent, a campaign
+ * code word in their message, and the team's question, answers and facts about this contact. Kept out of the prompt
+ * so the prompt stays cacheable.
  */
 export function buildAgencyTurnContext(opts: {
   now: Date;
@@ -28,6 +67,7 @@ export function buildAgencyTurnContext(opts: {
   notes: string[];
   /** What the contact wrote since the last reply. */
   trailingWords: string;
+  team?: TeamContext;
 }): string {
   const { brief, earlier, config } = opts;
   const date = (d: Date | null) => dayOf(d, opts.timezone);
@@ -58,6 +98,7 @@ export function buildAgencyTurnContext(opts: {
   for (const code of campaignCodesIn(opts.trailingWords, config)) {
     lines.push(`- Their message contains the campaign code word «${code}»: explain that campaign's offer.`);
   }
+  if (opts.team) lines.push(...teamLines(opts.team));
   for (const note of opts.notes) lines.push(`- ${note}`);
   return lines.join('\n');
 }

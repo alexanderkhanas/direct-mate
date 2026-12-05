@@ -73,12 +73,13 @@ export interface EngagementDecision {
 
 /**
  * For a contact the team said to answer (`engage`: «Так, відповідати», or «Ні, AI-агент може відповідати» after a
- * manager wrote). Without it the agent's prompt sends it silent wherever a manager is working with the contact.
+ * manager wrote). Without it the agent's prompt sends it silent wherever a manager is working with the contact. What a
+ * manager arranged the agent doesn't confirm itself: since stage 3c it asks the team.
  */
 export const ENGAGED_NOTE =
   "The agency's team asked you to answer this contact, also in a chat where a manager has written: don't call " +
-  "stay_silent as client_in_work. What a manager arranged (dates, prices, anything extra) you still don't confirm or " +
-  'change: say the manager will confirm it.';
+  "stay_silent as client_in_work. What a manager arranged (dates, prices, anything extra) you don't confirm or " +
+  "change yourself: ask the team (ask_team, about the contact) and tell the contact you're checking.";
 
 /** A contact with a standing, for the admin's lists («Кому AI-агент не відповідає»). */
 export interface EngagementContact {

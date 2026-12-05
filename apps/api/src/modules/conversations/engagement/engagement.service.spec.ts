@@ -113,6 +113,9 @@ describe('EngagementService.decide', () => {
     const repliedBefore = setup({ facts: { agent_standing: 'engage', agent_standing_reason: 'team_yes', replied: true } });
     expect(await repliedBefore.service.decide(turn())).toEqual({ answer: true, rule: 'replied_before', note: ENGAGED_NOTE });
     expect(ENGAGED_NOTE).toContain("don't call stay_silent as client_in_work");
+    // Since 3c what a manager arranged is checked with the team, not left for the manager to confirm.
+    expect(ENGAGED_NOTE).toContain('ask the team (ask_team, about the contact)');
+    expect(ENGAGED_NOTE).not.toContain('say the manager will confirm');
 
     const plain = setup({ facts: { replied: true } });
     expect((await plain.service.decide(turn())).note).toBeUndefined();

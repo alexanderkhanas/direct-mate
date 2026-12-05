@@ -254,10 +254,15 @@ const KIND_COLOR: Record<string, string> = {
 function printTurn(log: ScenarioTurnLog): void {
   const media = log.mediaReference ? ` ${c.magenta}[${log.mediaReference.type}]${c.reset}` : '';
   const later = log.advanceHours ? ` ${c.yellow}[+${log.advanceHours}h]${c.reset}` : '';
+  const who = log.team ? ` ${c.magenta}[team, Telegram]${c.reset}` : log.secondContact ? ` ${c.magenta}[second contact]${c.reset}` : '';
   console.log('');
   console.log(`${c.cyan}${'─'.repeat(65)}${c.reset}`);
-  console.log(`${c.bold}${c.cyan} Turn ${log.turnIndex + 1}: "${log.message}"${c.reset}${media}${later}`);
+  console.log(`${c.bold}${c.cyan} Turn ${log.turnIndex + 1}: "${log.message}"${c.reset}${who}${media}${later}`);
   console.log(`${c.cyan}${'─'.repeat(65)}${c.reset}`);
+  if (log.team) {
+    for (const line of log.team.reply.split('\n')) console.log(`  ${c.dim}bot  │ ${line}${c.reset}`);
+    console.log(`  ${c.dim}team answer: ${log.team.action}${log.team.followUp ? ', follow-up turn below' : ', no follow-up turn'}${c.reset}`);
+  }
 
   for (const call of log.toolCalls) {
     console.log(`  ${c.dim}[${call.attempt}]${c.reset} → ${call.toolName}${c.dim}(${truncate(JSON.stringify(call.input), 160)})${c.reset}`);
@@ -304,6 +309,10 @@ function printTurn(log: ScenarioTurnLog): void {
   if (log.leadUpdate) {
     for (const line of log.leadUpdate.split('\n')) console.log(`  ${c.dim}adds │ ${line}${c.reset}`);
   }
+  if (log.teamQuestion) {
+    for (const line of log.teamQuestion.text.split('\n')) console.log(`  ${c.dim}asks │ ${line}${c.reset}`);
+  }
+  if (log.relayed?.length) console.log(`  ${c.yellow}passed on the team's answer: ${log.relayed.map((n) => `№${n}`).join(', ')}${c.reset}`);
   for (const item of log.shortlist) {
     const look = describeLook(item.attributes, { withColour: true }) ?? 'no look yet';
     console.log(`  ${c.dim}offered: ${item.title} [${look}] (${item.via})${c.reset}`);

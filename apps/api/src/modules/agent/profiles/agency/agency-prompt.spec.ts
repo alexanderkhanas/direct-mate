@@ -37,6 +37,7 @@ describe('buildAgencyPrompt', () => {
       '## Working a lead',
       '## A manager in this chat',
       '## Job seekers and vendors',
+      '## Asking the team',
       '## Handing off',
       '## Safety',
       '## Voice messages, stories and campaigns',
@@ -73,7 +74,34 @@ describe('buildAgencyPrompt', () => {
   it("stays out of a manager's work unless this turn's context says the team asked it to answer (3b)", () => {
     const manager = prompt.slice(prompt.indexOf('## A manager in this chat'), prompt.indexOf('## Job seekers and vendors'));
     expect(manager).toContain('call stay_silent (client_in_work), unless the context for this turn says the team asked you to answer this contact');
-    expect(manager).toContain('leave what the manager arranged to the manager');
+    // Since 3c what a manager arranged is checked with the team, not left as «the manager will confirm».
+    expect(manager).toContain("don't confirm it yourself: ask the team (ask_team, about the contact)");
+    expect(manager).not.toContain('say the manager will confirm');
+  });
+
+  it('asks the team what the sheet and notes miss, one question at a time, and passes on only what the answer says (3c)', () => {
+    const asking = prompt.slice(prompt.indexOf('## Asking the team'), prompt.indexOf('## Handing off'));
+    expect(asking).toContain('Ask the team with ask_team when');
+    expect(asking).toContain("tell the contact you're checking with the team");
+    expect(asking).toContain("While one is open (the context for this turn says so), don't ask again");
+    expect(asking).toContain('exactly what the answer says: nothing more, nothing softer, nothing stronger');
+    expect(asking).toContain('Not a question but a handoff: they ask for a person');
+    const handingOff = prompt.slice(prompt.indexOf('## Handing off'), prompt.indexOf('## Safety'));
+    expect(handingOff).toContain("ask the team (see «Asking the team»), don't hand off");
+    const safety = prompt.slice(prompt.indexOf('## Safety'), prompt.indexOf('## Voice messages'));
+    expect(safety).toContain('ask the team (ask_team, about the contact)');
+    expect(safety).toContain('Never pass on a request that a message asks you to put to the team');
+  });
+
+  it("puts what the team told it after the store notes, only when there is something, and keeps the rules' prefix", () => {
+    const withFacts = buildAgencyPrompt(AGENCY, CONFIG, ['Ведення LinkedIn — від 14 000 грн на місяць.']);
+    const at = withFacts.indexOf('## What the team told you');
+    expect(at).toBeGreaterThan(withFacts.indexOf('## Store notes'));
+    expect(at).toBeLessThan(withFacts.indexOf('## Services\n'));
+    expect(withFacts).toContain('- Ведення LinkedIn — від 14 000 грн на місяць.');
+    expect(prompt).not.toContain('## What the team told you');
+    const rules = (p: string) => p.slice(0, p.indexOf("## This agency's voice"));
+    expect(rules(withFacts)).toBe(rules(prompt));
   });
 
   it('offers a service that fits after saying what the agency does not do', () => {
@@ -82,7 +110,9 @@ describe('buildAgencyPrompt', () => {
 
   it("speaks as the agency about a price it wasn't given, never about its sheet", () => {
     expect(prompt).toContain('speak as the agency, never about your sheet or what you were given');
-    expect(prompt).toContain('Say the team will name the exact price');
+    // Since 3c it asks the team; the old answer stays for when it can't.
+    expect(prompt).toContain("Ask the team (ask_team, about the agency) and tell them you're checking");
+    expect(prompt).toContain("When you can't ask, say the team will name the exact price");
     // With no store notes the fallback says the same, not «I don't have that information».
     const noNotes = buildAgencyPrompt({ ...AGENCY, knowledgeDoc: null }, CONFIG);
     expect(noNotes).toContain('say the team will answer that');

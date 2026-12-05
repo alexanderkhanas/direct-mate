@@ -29,6 +29,12 @@ export interface AgentTurnInput {
   modelOverride?: string;
   /** Catalog in the prompt for this turn only (simulator `--catalog-prompt`); beats AGENT_CATALOG_PROMPT. */
   catalogPrompt?: 'list' | 'overview';
+  /**
+   * The agency agent may ask its team this turn (`ask_team`, stage 3c). The turn runner decides it per mode: a live
+   * question needs a connected Telegram chat, demo and dry runs need none. Absent or false: the tool refuses, and the
+   * agent answers as it did before 3c. Only the agency profile reads it.
+   */
+  canAskTeam?: boolean;
   now?: Date;
 }
 
@@ -52,7 +58,13 @@ export type StagedEffect =
    * What update_brief added to a brief already with the team: only the fields that changed. The runner sends the
    * team «➕ Доповнення до заявки» (live) or returns it (demo).
    */
-  | { type: 'lead_update'; briefId: string; changes: LeadChanges };
+  | { type: 'lead_update'; briefId: string; changes: LeadChanges }
+  /**
+   * A question for the agency's team (ask_team, stage 3c): `about` the agency (an answer may hold for every client)
+   * or this contact. The runner sends it to the store's Telegram chats (live), records it (demo), or only traces it
+   * (dry run).
+   */
+  | { type: 'ask_team'; about: 'agency' | 'contact'; question: string };
 
 /** New or changed details of a brief already with the team. */
 export interface LeadChanges {
@@ -94,8 +106,9 @@ export interface GroundingViolation {
    * `link`: a link, @handle, phone or email that isn't the agency's own or the contact's.
    * `call`: the reply says a call is booked; the agent can't book one.
    * `lead`: the reply says the request went to the team, but it didn't.
+   * `team`: the reply says the agent is checking with the team, but it asked nothing and no question is open.
    */
-  kind: 'price' | 'size' | 'color' | 'order' | 'draft' | 'promise' | 'leak' | 'unsafe' | 'link' | 'call' | 'lead';
+  kind: 'price' | 'size' | 'color' | 'order' | 'draft' | 'promise' | 'leak' | 'unsafe' | 'link' | 'call' | 'lead' | 'team';
   value: string;
 }
 

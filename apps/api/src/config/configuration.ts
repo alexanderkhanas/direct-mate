@@ -127,6 +127,14 @@ export default () => ({
   engagement: {
     screenModel: process.env.ENGAGEMENT_SCREEN_MODEL || process.env.INSTAGRAM_COMMENT_GATE_MODEL || 'gpt-5.4-mini',
   },
+  // The agency agent asks its team (TeamQuestionsService, stage 3c). `answerModel` reads the team's «/answer …» in
+  // Telegram: which question it answers, the reply for the contact, what to keep. The agent's model unless set.
+  // The worker checks open questions every 10 minutes (the reminder at 20 h, the expiry at 24 h) and registers the
+  // bot's command menu at startup; on for the API, the CLI scripts turn it off.
+  teamQuestions: {
+    answerModel: process.env.TEAM_ANSWER_MODEL || process.env.AGENT_MODEL || 'gpt-5.4-mini',
+    workerEnabled: process.env.TEAM_QUESTIONS_WORKER_ENABLED !== 'false',
+  },
   anthropic: {
     // For `claude-*` agent models once the Anthropic provider is installed
     // (Phase 6 model comparison).

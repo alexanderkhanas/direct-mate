@@ -59,6 +59,8 @@ export class TestChatService {
     skipReason?: TurnRunResult['skipReason'];
     /** Why a `silent` turn (the agency agent) sent nothing. */
     silentReason?: string;
+    /** The agency agent asked its team (stage 3c): recorded here, never sent from the test chat. */
+    teamQuestion?: { number: number; question: string };
   }> {
     const text = (input.text ?? '').trim().slice(0, 1000);
     if (!text && !input.photoUrl) throw new BadRequestException('Write a message or attach a photo');
@@ -96,6 +98,9 @@ export class TestChatService {
       status: result.status,
       ...(result.skipReason && { skipReason: result.skipReason }),
       ...(result.silentReason && { silentReason: result.silentReason }),
+      ...(result.committed?.teamQuestion && {
+        teamQuestion: { number: result.committed.teamQuestion.number, question: result.committed.teamQuestion.question },
+      }),
     };
   }
 

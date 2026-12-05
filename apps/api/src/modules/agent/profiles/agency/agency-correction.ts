@@ -24,6 +24,11 @@ function problem(v: GroundingViolation): string {
         `It says something was saved («${v.value}»), but no update_brief succeeded this turn. Call update_brief with ` +
         "what they told you now, or don't say it."
       );
+    case 'team':
+      return (
+        `It says you are checking with the team («${v.value}»), but ask_team was not called and no question to the ` +
+        "team is open. Call ask_team first, or, when it refuses, say the team will answer and offer to pass it on."
+      );
     case 'promise':
       return (
         `It promises or confirms «${v.value}»: a discount, gift, bonus, something free or a percentage that the store ` +
@@ -45,7 +50,7 @@ export function agencyCorrectionMessage(report: AttemptReport): string {
   return [
     'Your reply was not sent. Problems:',
     ...problems.map((p) => `- ${p}`),
-    'Fix the wording and write the reply again, stating only what the services sheet, the store notes and the brief ' +
-      'say. If you cannot, call handoff.',
+    'Fix the wording and write the reply again, stating only what the services sheet, the store notes, the brief and ' +
+      'the team say. If you cannot, call handoff.',
   ].join('\n');
 }

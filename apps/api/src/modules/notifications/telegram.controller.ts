@@ -77,6 +77,10 @@ export class TelegramController {
           const chatId = String(message.chat?.id);
           await this.telegramService.handleStart(token, chatId);
         }
+      } else if (text.startsWith('/')) {
+        // A command another module registered (`onCommand`): the team's «/answer …» to the AI agent's question.
+        // Plain talk in a group is never read.
+        await this.telegramService.handleCommand(message);
       }
     }
 

@@ -10,6 +10,7 @@ import twoFactor from './two-factor';
 import sizes from './setup/sizes';
 import history from './setup/history';
 import agency from './agency';
+import teamQuestions from './team-questions';
 
 export const uk = {
   // Navigation
@@ -608,4 +609,6 @@ export const uk = {
   setup_history: history.uk,
   // An agency store: its settings, the Leads page, its test chat (i18n/agency.ts)
   agency: agency.uk,
+  // The agency agent asking its team, as the test chat shows it (i18n/team-questions.ts)
+  team_questions: teamQuestions.uk,
 };

@@ -15,13 +15,14 @@ import { AgentModule } from '../agent/agent.module';
 import { CustomerMediaModule } from '../customer-media/customer-media.module';
 import { ContentMediaModule } from '../content-media/content-media.module';
 import { InstagramSender } from './instagram/instagram-sender.service';
+import { TeamQuestionsModule } from '../team-questions/team-questions.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([Conversation, StoreConfig]),
     ConversationsModule, IntegrationsModule, NotificationsModule,
     InstagramContentModule, ScreenshotTrainingModule,
-    AgentModule, CustomerMediaModule, ContentMediaModule,
+    AgentModule, CustomerMediaModule, ContentMediaModule, TeamQuestionsModule,
   ],
   controllers: [InstagramController],
   providers: [InstagramService, InstagramCommentService, InstagramSender, CryptoService],

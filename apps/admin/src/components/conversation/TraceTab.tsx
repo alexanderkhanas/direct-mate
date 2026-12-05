@@ -32,7 +32,16 @@ interface ConversationTrace {
   error: { name: string; message: string; stack?: string; stage?: string } | null;
   model: string | null;
   usage: TraceUsage | null;
-  guardResults: { attempts?: GuardAttempt[]; engagement?: EngagementResult } | null;
+  guardResults: { attempts?: GuardAttempt[]; engagement?: EngagementResult; teamQuestions?: TeamQuestionsResult } | null;
+}
+
+/**
+ * `guard_results.teamQuestions` (the agency agent, stage 3c): the question this turn put to the team (`number` null in
+ * a learning draft, which records none) and the team's answers it passed on.
+ */
+interface TeamQuestionsResult {
+  asked?: { number: number | null; about: string; question: string };
+  relayed?: number[];
 }
 
 /** `guard_results.engagement`: the rule, and the screen's verdict, model, time and error when it ran. */
@@ -85,6 +94,19 @@ function engagementLine(t: ConversationTrace): string | null {
   return parts.join(' · ');
 }
 
+/** «asked №12 (agency): «…»», «would ask (contact): «…»» in a learning draft, «passed on №12»: the team's part. */
+function teamLine(t: ConversationTrace): string | null {
+  const team = t.guardResults?.teamQuestions;
+  if (!team?.asked && !team?.relayed?.length) return null;
+  const parts: string[] = [];
+  if (team.asked) {
+    const who = team.asked.number != null ? `asked №${team.asked.number}` : 'would ask';
+    parts.push(`${who} (${team.asked.about}): «${team.asked.question}»`);
+  }
+  if (team.relayed?.length) parts.push(`passed on ${team.relayed.map((n) => `№${n}`).join(', ')}`);
+  return parts.join(' · ');
+}
+
 function decisionVariant(d: ConversationTrace['decision']): 'active' | 'closed' | 'default' {
   if (d === 'error') return 'default';
   if (d === 'reply') return 'active';
@@ -128,6 +150,8 @@ function traceToMarkdown(t: ConversationTrace): string {
   if (t.silentReason) lines.push(`- **silent_reason**: ${t.silentReason}`);
   const engagement = engagementLine(t);
   if (engagement) lines.push(`- **engagement_rule**: ${engagement}`);
+  const team = teamLine(t);
+  if (team) lines.push(`- **team**: ${team}`);
   lines.push('');
 
   if (t.inboundMessageText) {
@@ -253,6 +277,12 @@ function TraceCard({ trace, selected, onToggleSelect }: TraceCardProps) {
                 <span className="text-xs text-gray-500">
                   engagement:{' '}
                   <span className="font-medium text-gray-700">{engagementLine(trace)}</span>
+                </span>
+              )}
+              {teamLine(trace) && (
+                <span className="text-xs text-gray-500">
+                  team:{' '}
+                  <span className="font-medium text-gray-700">{teamLine(trace)}</span>
                 </span>
               )}
             </div>

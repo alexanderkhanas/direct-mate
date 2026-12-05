@@ -79,6 +79,11 @@ export interface ProfileRunner {
   engagement: boolean;
   /** Answers comments under the store's posts (`InstagramCommentService`). */
   comments: boolean;
+  /**
+   * Asks the store's team in Telegram what it can't answer (`ask_team`, `TeamQuestionsService`, stage 3c): the runner
+   * commits the question, runs the turn that passes the answer on, and a manager's message closes an open question.
+   */
+  teamQuestions: boolean;
   /** Going active needs the store ready for this profile, even for a superadmin (`StoreConfigService.applyMode`). */
   mustBeReady?: boolean;
   /** The first-reply note, when the shop's wording doesn't fit. */
@@ -90,7 +95,7 @@ const AGENCY_FIRST_REPLY_NOTE =
   'is sent just before it, so do not greet or introduce yourself.';
 
 const PROFILE_RUNNER = new Map<string, ProfileRunner>([
-  ['shop', { live: true, mediaMatching: true, leads: false, engagement: false, comments: true }],
+  ['shop', { live: true, mediaMatching: true, leads: false, engagement: false, comments: true, teamQuestions: false }],
   [
     'agency',
     {
@@ -99,6 +104,7 @@ const PROFILE_RUNNER = new Map<string, ProfileRunner>([
       leads: true,
       engagement: true,
       comments: false,
+      teamQuestions: true,
       mustBeReady: true,
       firstReplyNote: AGENCY_FIRST_REPLY_NOTE,
     },

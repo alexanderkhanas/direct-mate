@@ -31,6 +31,11 @@ export interface PersistAgentTurnInput {
     /** Why the agency settings don't parse (`config_invalid`). */
     detail?: string;
   } | null;
+  /**
+   * The agency agent's question to its team this turn (`number` null in a dry run, which records none) and the
+   * team's answers it passed on (stage 3c): to `guard_results.teamQuestions`. The scrub clears guard results.
+   */
+  teamQuestions?: { asked?: { number: number | null; about: string; question: string }; relayed?: number[] } | null;
   history: AgentHistoryEntry[];
   messages: Array<{ kind: string; text: string; imageUrls?: string[] }>;
   agentResult: AgentTurnResult | null;
@@ -127,6 +132,7 @@ export class ConversationTracesService {
               effects: agent.effects,
               ...(agent.silence && { silence: agent.silence }),
               ...(engagement && { engagement }),
+              ...(input.teamQuestions && { teamQuestions: input.teamQuestions }),
             } as any)
           : engagement
             ? ({ engagement } as any)

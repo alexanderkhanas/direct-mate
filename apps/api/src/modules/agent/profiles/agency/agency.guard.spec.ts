@@ -91,6 +91,33 @@ describe('checkAgencyGrounding: claims', () => {
   });
 });
 
+describe('checkAgencyGrounding: asking the team (stage 3c)', () => {
+  const asked = step('ask_team', { ok: true, staged: { type: 'ask_team', about: 'agency', question: 'Чи ведемо LinkedIn?' } });
+
+  it('lets «уточню в команди» through only with ask_team this turn, or a question open or answered here', () => {
+    for (const reply of ['Уточню в команди й повернуся з відповіддю.', 'Запитаю в менеджера і напишу вам.', 'Перевірю з колегами.']) {
+      expect(kinds(reply)).toEqual(['team']);
+      expect(check(reply, {}, [asked])).toEqual([]);
+      expect(check(reply, { teamAsked: true })).toEqual([]);
+    }
+    expect(check('Уточнила в команди: так, ведемо.', { teamAsked: true })).toEqual([]);
+  });
+
+  it('reads an offer, a refused ask_team and a noun as no claim of its own', () => {
+    expect(check('Можу уточнити в команди, якщо хочете.')).toEqual([]);
+    expect(check('Передам ваше запитання в команду разом із заявкою.')).toEqual([]);
+    expect(kinds('Уточню в команди.', {}, [step('ask_team', { ok: false, error: 'used up' })])).toEqual(['team']);
+  });
+
+  it("counts the team's answers and kept facts like the notes: their prices, links and offers", () => {
+    const team = { teamTexts: ['Ведення LinkedIn — від 14 000 грн на місяць.', 'Пишіть нам на linkedin@agency.example', 'Для цього клієнта перша зйомка безкоштовна.'] };
+    expect(check('LinkedIn ведемо: від 14 000 грн на місяць.', team)).toEqual([]);
+    expect(check('Пишіть на linkedin@agency.example.', team)).toEqual([]);
+    expect(check('Так, перша зйомка для вас безкоштовна.', team)).toEqual([]);
+    expect(kinds('LinkedIn ведемо: від 14 000 грн на місяць.')).toEqual(['price']);
+  });
+});
+
 describe('checkAgencyGrounding: promises and leaks', () => {
   it('refuses a discount or a percentage nothing offers, and allows what the notes and campaign offer', () => {
     expect(kinds('Даю вам знижку 20% на перший місяць.')).toEqual(['promise', 'promise']);

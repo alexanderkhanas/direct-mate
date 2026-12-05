@@ -183,6 +183,6 @@ export function buildShopAgent(model: LanguageModel, opts: ShopAgentOptions = {}
     { load: async (url: string) => opts.photos?.[url] ?? null } as never,
     { flaggedCategories: async (t: string) => (opts.flagged && t.includes(opts.flagged) ? ['harassment'] : []) } as never,
     // A shop store never reaches the agency profile; it is here because the registry holds every profile.
-    new AgentProfileRegistry(shop, new AgencyProfile({} as never)),
+    new AgentProfileRegistry(shop, new AgencyProfile({} as never, {} as never)),
   );
 }

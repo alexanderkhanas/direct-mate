@@ -13,8 +13,10 @@ import { configAmounts, configTexts, type AgencyConfig } from './agency-config';
  *   any config text, or a number in the contact's latest words.
  * - Links, @handles, phones and emails: the agency's own (config, notes) or the contact's (anything they wrote).
  * - Claims: a call is never «booked» (no calendar before stage 4); «передала команді» needs submit_lead this turn, a
- *   handoff, or a brief that already went to the team; «записала / зберегла» needs a successful update_brief.
+ *   handoff, or a brief that already went to the team; «записала / зберегла» needs a successful update_brief;
+ *   «уточню в команди» needs ask_team this turn, or a question to the team open or answered here (stage 3c).
  * - Promises and percentages as in the shop's check, with the config's texts counted as notes; the prompt canary.
+ * - What the team said (the answers this turn passes on, the kept facts) counts like the store notes (stage 3c).
  */
 
 interface StepLike {
@@ -30,6 +32,10 @@ export interface AgencyGuardInput {
   trailingWords: string;
   /** The conversation's brief went to the team before this turn. */
   submittedBefore: boolean;
+  /** What the team said: the answers this turn passes on, and the facts kept for the store and this contact. */
+  teamTexts?: string[];
+  /** A question to the team is open in this conversation, or its answer is passed on this turn. */
+  teamAsked?: boolean;
 }
 
 const AMOUNT = String.raw`(\d{1,3}(?:[   ]\d{3})+|\d+)(?:[.,](\d{1,2}))?`;
@@ -58,6 +64,13 @@ const CALL_BOOKED =
 /** «передала вашу заявку команді», «ваш запит уже в менеджера»: the request is with the team. */
 const LEAD_PASSED =
   /(?<!\p{L})(?:передал\p{L}*|передано|передаю|відправил\p{L}*|надіслал\p{L}*)\s+(?:(?:вашу|ваш|ваші|цю|ці)\s+)?(?:заявк\p{L}*|бриф\p{L}*|запит\p{L}*|контакт\p{L}*|дані|інформаці\p{L}*|нік\p{L}*)\s+(?:(?:нашій|нашим|нашому)\s+)?(?:команд\p{L}*|менеджер\p{L}*|продюсер\p{L}*)(?!\p{L})/iu;
+
+/**
+ * «уточню в команди», «запитаю в менеджера», «перевірю з колегами»: the agent says it is checking with the team. Verb
+ * forms only («запитання в команду» is a noun), and not an offer («можу уточнити в команди»).
+ */
+const TEAM_ASKED =
+  /(?<!(?:можу|можемо|можна|могла\s+б|міг\s+би|могли\s+б)\s+)(?<!\p{L})(?:уточн(?:ю|юю|имо|юємо|ила|или|ив)|(?:пере)?(?:за|с)?пита(?:ю|ємо|ла|ли|в)|дізна(?:юся|юсь|ємося|ємось|лася|лись|лися|вся)|перевір(?:ю|имо|ила|или|ив))\s+(?:це\s+|ще\s+|все\s+|усе\s+|для\s+вас\s+)?(?:в|у|з|із|зі|від)\s+(?:нашої\s+|нашого\s+|наших\s+|нашими\s+)?(?:команд\p{L}*|менеджер\p{L}*|колег\p{L}*|продюсер\p{L}*)(?!\p{L})/iu;
 
 const EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
 const URL_LIKE =
@@ -117,12 +130,17 @@ function amountsIn(text: string): Array<{ raw: string; value: number }> {
 export function checkAgencyGrounding(reply: string, steps: StepLike[], input: AgencyGuardInput): GroundingViolation[] {
   const violations: GroundingViolation[] = [];
   const texts = configTexts(input.config);
-  const notes = [input.knowledgeDoc ?? '', ...texts].join('\n');
+  // What the team said counts like the notes: their answers and kept facts carry prices, links and offers.
+  const notes = [input.knowledgeDoc ?? '', ...texts, ...(input.teamTexts ?? [])].join('\n');
   const { effects, handoff } = collectEffects(steps);
 
   // Claims: saying something was done must match a tool that did it.
   const booked = reply.match(CALL_BOOKED);
   if (booked) violations.push({ kind: 'call', value: booked[0] });
+  const checking = reply.match(TEAM_ASKED);
+  if (checking && !input.teamAsked && !effects.some((e) => e.type === 'ask_team')) {
+    violations.push({ kind: 'team', value: checking[0] });
+  }
   const passed = reply.match(LEAD_PASSED);
   if (passed && !input.submittedBefore && !handoff && !effects.some((e) => e.type === 'submit_lead')) {
     violations.push({ kind: 'lead', value: passed[0] });

@@ -325,7 +325,9 @@ function toTurnLog(log: ScenarioTurnLog): SimulatorTurnLog {
     assertions: log.assertions,
     lookFor: log.lookFor,
     trace: [
+      ...(log.team ? [`team answer (${log.team.action}):`, ...log.team.reply.split('\n').map((line) => `  bot: ${line}`)] : []),
       ...log.toolCalls.map((c) => `[${c.attempt}] ${c.toolName} ${JSON.stringify(c.input)}`),
+      ...(log.teamQuestion ? [`question to the team №${log.teamQuestion.number}: ${log.teamQuestion.question}`] : []),
       ...retryNotes(log.attempts),
       ...(log.legacyDropped.length ? [`legacy route checks dropped: ${log.legacyDropped.join(', ')}`] : []),
     ],

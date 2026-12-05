@@ -1,13 +1,21 @@
-import { TelegramService } from './telegram.service';
+import { parseCommand, TelegramService } from './telegram.service';
 
-function setup(chatIds: string[] = ['111']) {
+function setup(chatIds: string[] = ['111'], opts: { messageIds?: boolean; token?: boolean; failFor?: string } = {}) {
   const calls: Array<{ method: string; body: unknown }> = [];
+  let nextId = 500;
   global.fetch = jest.fn(async (url: string, init: RequestInit) => {
     const method = String(url).split('/').pop()!;
-    calls.push({ method, body: init.body instanceof FormData ? init.body : JSON.parse(String(init.body)) });
-    return { ok: true, status: 200, text: async () => '' };
+    const body = init.body instanceof FormData ? init.body : JSON.parse(String(init.body));
+    calls.push({ method, body });
+    if (opts.failFor && (body as { chat_id?: string }).chat_id === opts.failFor) {
+      return { ok: false, status: 403, text: async () => 'Forbidden: bot was kicked' };
+    }
+    // The Bot API answers with the sent message; the older tests read nothing back.
+    const answer = opts.messageIds ? JSON.stringify({ ok: true, result: { message_id: nextId++ } }) : '';
+    return { ok: true, status: 200, text: async () => answer };
   }) as never;
-  const config = { get: (key: string) => (key === 'telegram.botToken' ? 'token' : undefined) };
+  const values: Record<string, string> = { 'telegram.botUsername': 'DirectMateBot', ...(opts.token !== false && { 'telegram.botToken': 'token' }) };
+  const config = { get: (key: string) => values[key] };
   const storeConfigs = { findOne: async () => ({ handoffConfig: { telegramChatIds: chatIds } }) };
   const service = new TelegramService(config as never, {} as never, storeConfigs as never);
   return { service, calls };
@@ -230,5 +238,111 @@ describe('TelegramService: the agency lead card', () => {
       services: ['Ведення TikTok'],
     });
     expect(text).toBe(['🔁 Лід написав знову', '👤 Олена @olena.cafe', '💬 «Є новини?»', 'Заявка від 01.12.2026: Ведення TikTok'].join('\n'));
+  });
+});
+
+describe('TelegramService: commands (stage 3c)', () => {
+  it('reads «/answer …» and «/answer@ourbot …», never another bot\'s command or plain talk', () => {
+    expect(parseCommand('/answer так, ведемо', 'DirectMateBot')).toEqual({ name: 'answer', text: 'так, ведемо' });
+    expect(parseCommand('/answer@DirectMateBot від 14 000\nна місяць', 'DirectMateBot')).toEqual({ name: 'answer', text: 'від 14 000\nна місяць' });
+    expect(parseCommand('/ANSWER@directmatebot ok', '@DirectMateBot')).toEqual({ name: 'answer', text: 'ok' });
+    expect(parseCommand('/answer', 'DirectMateBot')).toEqual({ name: 'answer', text: '' });
+    expect(parseCommand('/answer@OtherBot так', 'DirectMateBot')).toBeNull();
+    expect(parseCommand('так, ведемо LinkedIn', 'DirectMateBot')).toBeNull();
+    expect(parseCommand('/answers так', 'DirectMateBot')).toEqual({ name: 'answers', text: 'так' });
+  });
+
+  it("passes a registered command to its handler and sends the handler's answer as a reply to the command", async () => {
+    const { service, calls } = setup();
+    const handler = jest.fn(async () => '✅ №12: передаю відповідь.');
+    service.onCommand('answer', handler);
+    const handled = await service.handleCommand({
+      message_id: 77,
+      chat: { id: -100123 },
+      text: '/answer@DirectMateBot так, ведемо',
+      reply_to_message: { message_id: 55 },
+    });
+    expect(handled).toBe(true);
+    expect(handler).toHaveBeenCalledWith({ name: 'answer', chatId: '-100123', messageId: 77, text: 'так, ведемо', replyToMessageId: 55 });
+    expect(calls).toEqual([
+      {
+        method: 'sendMessage',
+        body: {
+          chat_id: '-100123',
+          text: '✅ №12: передаю відповідь.',
+          reply_parameters: { message_id: 77, allow_sending_without_reply: true },
+        },
+      },
+    ]);
+  });
+
+  it('stays quiet for a chat its handler turns down, a command nobody registered, and another bot\'s command', async () => {
+    const { service, calls } = setup();
+    service.onCommand('answer', async () => null);
+    expect(await service.handleCommand({ message_id: 1, chat: { id: 9 }, text: '/answer так' })).toBe(true);
+    expect(await service.handleCommand({ message_id: 2, chat: { id: 9 }, text: '/context щось' })).toBe(false);
+    expect(await service.handleCommand({ message_id: 3, chat: { id: 9 }, text: '/answer@OtherBot так' })).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it('answers a handler that throws with a line that nothing changed', async () => {
+    const { service, calls } = setup();
+    service.onCommand('answer', async () => {
+      throw new Error('db down');
+    });
+    await service.handleCommand({ message_id: 4, chat: { id: 9 }, text: '/answer так' });
+    expect((calls[0].body as { text: string }).text).toContain('Нічого не змінено');
+  });
+
+  it('sends a question to every chat the store connected and returns the message ids, skipping a chat that refused', async () => {
+    jest.useFakeTimers();
+    try {
+      const { service, calls } = setup(['111', '222'], { messageIds: true, failFor: '222' });
+      const pending = service.postToTenant('t1', '❓ Питання №12');
+      await jest.runAllTimersAsync();
+      const sent = await pending;
+      expect(sent).toEqual([{ chatId: '111', messageId: 500 }]);
+      // Each chat on its own, the refusing one retried: a plain message, no parse mode, no buttons.
+      expect(calls[0]).toEqual({ method: 'sendMessage', body: { chat_id: '111', text: '❓ Питання №12' } });
+      expect(calls.filter((c) => (c.body as { chat_id: string }).chat_id === '222')).toHaveLength(3);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('replies in each chat to the given message, and returns what went out', async () => {
+    const { service, calls } = setup([], { messageIds: true });
+    const sent = await service.replyIn(
+      [
+        { chatId: '111', messageId: 10 },
+        { chatId: '222', messageId: 20 },
+      ],
+      '⏰ №12 без відповіді',
+    );
+    expect(sent).toEqual([
+      { chatId: '111', messageId: 500 },
+      { chatId: '222', messageId: 501 },
+    ]);
+    expect(calls[1].body).toEqual({
+      chat_id: '222',
+      text: '⏰ №12 без відповіді',
+      reply_parameters: { message_id: 20, allow_sending_without_reply: true },
+    });
+  });
+
+  it('registers the command menu for private chats and every group, and nothing without a bot token', async () => {
+    const { service, calls } = setup();
+    await service.setCommands([{ command: 'answer', description: 'Відповісти на питання AI-агента' }]);
+    expect(calls).toEqual([
+      { method: 'setMyCommands', body: { commands: [{ command: 'answer', description: 'Відповісти на питання AI-агента' }], scope: { type: 'default' } } },
+      {
+        method: 'setMyCommands',
+        body: { commands: [{ command: 'answer', description: 'Відповісти на питання AI-агента' }], scope: { type: 'all_group_chats' } },
+      },
+    ]);
+    const tokenless = setup([], { token: false });
+    await tokenless.service.setCommands([{ command: 'answer', description: 'x' }]);
+    expect(tokenless.calls).toEqual([]);
+    expect(tokenless.service.configured()).toBe(false);
   });
 });

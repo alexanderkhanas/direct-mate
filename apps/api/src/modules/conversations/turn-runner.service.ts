@@ -21,6 +21,7 @@ import { ContentMediaService } from '../content-media/content-media.service';
 import { VoiceMessagesService } from '../customer-media/voice-messages.service';
 import { ContentLinksService } from '../channels/instagram/content-links.service';
 import { ContentQuestionsService } from '../channels/instagram/content-questions.service';
+import { TeamQuestionsService } from '../team-questions/team-questions.service';
 import { ConversationsService } from './conversations.service';
 import { ConversationTracesService } from './conversation-traces.service';
 import { HistoryBuilder } from './history.builder';
@@ -110,6 +111,13 @@ export interface TurnRunResult {
     leadCard?: string;
     /** «➕ Доповнення до заявки» for a brief already with the team, returned instead of sent outside live mode. */
     leadUpdate?: string;
+    /**
+     * The question this turn put to the team (stage 3c), with its Telegram message: sent in live mode, only recorded
+     * in demo mode (test chat, simulator). A dry run records none; its trace shows the question.
+     */
+    teamQuestion?: { number: number; question: string; text: string };
+    /** The team's answers (by question №) this turn passed on to the contact. */
+    teamAnswersRelayed?: number[];
   };
   agent: AgentTurnResult | null;
   traceId: string;
@@ -130,8 +138,12 @@ const SILENT_FAILURES: ReadonlySet<string> = new Set([
   'step_limit',
   'empty_reply',
   'lead_failed',
+  'team_question_failed',
   'rate_limited',
 ]);
+
+/** Failures of a commit after the agent's reply was written: the reply likely says it happened, so it isn't sent. */
+const COMMIT_FAILURES: ReadonlySet<string> = new Set(['lead_failed', 'team_question_failed']);
 
 const LEASE_SECONDS = 120;
 const WELCOME_AGAIN_AFTER_DAYS = 30;
@@ -206,6 +218,7 @@ export class TurnRunner {
     private readonly voice: VoiceMessagesService,
     private readonly leads: LeadBriefService,
     private readonly engagement: EngagementService,
+    private readonly teamQuestions: TeamQuestionsService,
   ) {}
 
   async run(input: TurnRunInput): Promise<TurnRunResult> {
@@ -278,8 +291,11 @@ export class TurnRunner {
         customerId: conversation.customer_id,
       });
       history = built.history;
+      // The team's answers the agent hasn't passed on yet (stage 3c): that turn runs even though the contact's message
+      // isn't the last one (the agent's own «уточню в команди» is). A shop makes no query for it.
+      const relaying = runner?.teamQuestions ? await this.teamQuestions.unrelayed(input.tenantId, conversation.id) : [];
       const lastSaid = [...history].reverse().find((e) => e.role !== 'note');
-      if (lastSaid?.role !== 'customer') return this.skipped('nothing_to_answer', traceId);
+      if (lastSaid?.role !== 'customer' && relaying.length === 0) return this.skipped('nothing_to_answer', traceId);
 
       // Whom the agent answers at all, decided in code before the model (the agency): silence is the default.
       if (runner?.engagement) {
@@ -324,6 +340,11 @@ export class TurnRunner {
         ...(engagement?.note ? [engagement.note] : []),
         ...(input.notes ?? []),
       ];
+      // Whether the agent may ask its team this turn (stage 3c): a live question needs a Telegram chat to go to; a demo
+      // one is only recorded and a dry run's only traced, so they need none.
+      const canAskTeam = runner?.teamQuestions
+        ? input.mode !== 'live' || (await this.telegram.chatIdsFor(input.tenantId)).length > 0
+        : undefined;
 
       const agentResult = await this.agent.runTurn({
         tenantId: input.tenantId,
@@ -333,6 +354,7 @@ export class TurnRunner {
         notes,
         modelOverride: input.modelOverride,
         catalogPrompt: input.catalogPrompt,
+        ...(canAskTeam !== undefined && { canAskTeam }),
       });
 
       if (input.supersede && (await this.hasNewerInbound(conversation.id, startedAt))) {
@@ -372,6 +394,7 @@ export class TurnRunner {
         agentResult,
         focusMediaId: built.focusMediaId,
         engagement,
+        relaying,
       });
       // A conversation the bot took on counts toward the plan (and ends a trial at its limit).
       if (newConversation && result.messages.length > 0) {
@@ -519,6 +542,8 @@ export class TurnRunner {
       focusMediaId?: string | null;
       /** The engagement rule that let the turn through (a profile with `engagement`). */
       engagement?: EngagementDecision | null;
+      /** The team's answers this turn passes on (a profile with `teamQuestions`): marked relayed once the reply is saved. */
+      relaying?: Array<{ id: string; number: number }>;
     },
   ): Promise<TurnRunResult> {
     let { reply, handoff } = outcome;
@@ -600,8 +625,42 @@ export class TurnRunner {
         break;
       }
     }
-    // Nothing else was committed for the agency before its lead: a failed submit before its first reply is silence too.
-    if (handoff?.reason === 'lead_failed' && (await this.failsSilently(input, conversation, settings, handoff))) {
+    // A question for the team goes on record before the reply that says the agent is checking (stage 3c). Live sends
+    // it to the store's Telegram chats; demo records it and returns its message; a dry run only traces it.
+    let teamAsked: { number: number | null; about: string; question: string } | null = null;
+    for (const effect of effects) {
+      // Only a profile that asks its team commits a question. A handoff in the same turn wins: a person takes the
+      // conversation, and the question would reach the team twice.
+      if (effect.type !== 'ask_team' || handoff || !runner?.teamQuestions) continue;
+      if (input.mode === 'dry_run') {
+        teamAsked = { number: null, about: effect.about, question: effect.question };
+        continue;
+      }
+      try {
+        const asked = await this.teamQuestions.ask({
+          tenantId: input.tenantId,
+          conversationId: conversation.id,
+          customerId: conversation.customer_id,
+          about: effect.about,
+          question: effect.question,
+          contactWords: trailingCustomerText(history),
+          mode: input.mode,
+        });
+        // Not recorded: a question was already open, or a daily limit was reached since the tool checked.
+        if (!asked) throw new Error('the question was not recorded');
+        committed.teamQuestion = { number: asked.number, question: asked.question, text: asked.text };
+        teamAsked = { number: asked.number, about: effect.about, question: asked.question };
+      } catch (err) {
+        this.logger.error(`Asking the team for conversation ${conversation.id} failed: ${(err as Error).message}`);
+        // The reply likely says the agent is checking with the team; nobody was asked, so a person takes over.
+        reply = null;
+        handoff = { reason: 'team_question_failed', summaryForManager: 'Не вдалося передати питання команді: перегляньте розмову.' };
+      }
+      break;
+    }
+    // Nothing else was committed for the agency before its lead or its question: a failed commit before its first
+    // reply is silence too.
+    if (handoff && COMMIT_FAILURES.has(handoff.reason) && (await this.failsSilently(input, conversation, settings, handoff))) {
       return this.silentFailure(input, conversation, history, startedAt, traceId, outcome, handoff);
     }
     // What a lead added to a brief already with the team: one addition per brief per turn. Live sends it; demo returns it.
@@ -674,6 +733,14 @@ export class TurnRunner {
         if (saved?.id) m.messageId = saved.id;
       }
     }
+    // The team's answers went out with this reply (stage 3c): the agent doesn't pass them on again.
+    if (input.mode !== 'dry_run' && reply && outcome.relaying?.length) {
+      await this.teamQuestions.markRelayed(
+        input.tenantId,
+        outcome.relaying.map((q) => q.id),
+      );
+      committed.teamAnswersRelayed = outcome.relaying.map((q) => q.number);
+    }
     if (handoff && input.mode === 'live') await this.escalate(input, conversation, handoff, history);
     // A lead whose brief went to the team wrote again: the team hears it once per conversation.
     if (input.mode === 'live' && runner?.leads) {
@@ -693,7 +760,15 @@ export class TurnRunner {
       handoff,
       committed.orderId,
       outcome.error ?? null,
-      { engagement: outcome.engagement },
+      {
+        engagement: outcome.engagement,
+        ...((teamAsked || committed.teamAnswersRelayed) && {
+          teamQuestions: {
+            ...(teamAsked && { asked: teamAsked }),
+            ...(committed.teamAnswersRelayed && { relayed: committed.teamAnswersRelayed }),
+          },
+        }),
+      },
     );
 
     return {
@@ -959,8 +1034,14 @@ export class TurnRunner {
     /**
      * `silentReason`: a silence decided outside the agent (the engagement rules, a failure before the first reply);
      * it makes the decision `silent` even with an error. `engagement`: the rule that decided, for the trace.
+     * `teamQuestions`: the question this turn put to the team (no number in a dry run, which records none) and the
+     * answers it passed on (stage 3c).
      */
-    extra: { silentReason?: string; engagement?: EngagementDecision | null } = {},
+    extra: {
+      silentReason?: string;
+      engagement?: EngagementDecision | null;
+      teamQuestions?: { asked?: { number: number | null; about: string; question: string }; relayed?: number[] };
+    } = {},
   ): Promise<void> {
     await this.traces.persistAgentTurn({
       traceId,
@@ -986,6 +1067,7 @@ export class TurnRunner {
       handoffReason: handoff?.reason ?? null,
       silentReason: extra.silentReason ?? agentResult?.silence?.reason ?? null,
       ...(extra.engagement && { engagement: extra.engagement }),
+      ...(extra.teamQuestions && { teamQuestions: extra.teamQuestions }),
       history,
       messages,
       agentResult,

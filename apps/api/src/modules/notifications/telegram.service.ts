@@ -73,6 +73,54 @@ function inlineKeyboard(buttons: TelegramButton[]): { inline_keyboard: Array<Arr
   return { inline_keyboard: [buttons.map((b) => ({ text: b.text, callback_data: b.data }))] };
 }
 
+/** A message the bot sent: where, and its id, so a reply to it can be matched later. */
+export interface SentTelegramMessage {
+  chatId: string;
+  messageId: number;
+}
+
+/** A message from a chat, as the webhook delivers it (the fields a command needs). */
+export interface TelegramIncomingMessage {
+  message_id: number;
+  chat?: { id: number | string };
+  text?: string;
+  reply_to_message?: { message_id: number };
+}
+
+/** A command a chat sent the bot («/answer …»). */
+export interface TelegramCommand {
+  /** Without «/» and «@bot», lower case: `answer`. */
+  name: string;
+  chatId: string;
+  /** The command's own message: the bot's answer replies to it. */
+  messageId: number;
+  /** What follows the command. */
+  text: string;
+  /** The message it replied to, when it was sent as a reply. */
+  replyToMessageId: number | null;
+}
+
+/**
+ * Handles a command registered with `onCommand`. Returns the bot's answer, sent to the chat as a reply to the command,
+ * or null to stay quiet (a chat the command isn't for).
+ */
+export type CommandHandler = (command: TelegramCommand) => Promise<string | null>;
+
+/**
+ * «/answer так» → `{ name: 'answer', text: 'так' }`; «/answer@DirectMateBot так» too. Null for a plain message, and for
+ * a command addressed to another bot («/answer@OtherBot»): in a group the bot may see those.
+ */
+export function parseCommand(text: string, botUsername: string): { name: string; text: string } | null {
+  const match = /^\/([a-z0-9_]{1,32})(?:@([a-z0-9_]{3,64}))?(?=\s|$)([\s\S]*)$/i.exec(text);
+  if (!match) return null;
+  const addressedTo = match[2]?.toLowerCase();
+  if (addressedTo && addressedTo !== botUsername.replace(/^@/, '').toLowerCase()) return null;
+  return { name: match[1].toLowerCase(), text: match[3].trim() };
+}
+
+/** The bot's answer when a command's handler fails. */
+const COMMAND_FAILED = '⚠️ Не вдалося виконати команду. Нічого не змінено, спробуйте ще раз за хвилину.';
+
 export interface NewOrderParams {
   tenantId: string;
   orderId: string;
@@ -102,10 +150,21 @@ export function orderNumber(orderId: string): string {
   return orderId.slice(0, 8);
 }
 
+/** `result.message_id` from a Bot API answer, or null when it can't be read. */
+function messageIdOf(raw: string): number | null {
+  try {
+    const id = (JSON.parse(raw) as { result?: { message_id?: unknown } })?.result?.message_id;
+    return typeof id === 'number' ? id : null;
+  } catch {
+    return null;
+  }
+}
+
 @Injectable()
 export class TelegramService {
   private readonly logger = new Logger(TelegramService.name);
   private readonly callbackHandlers = new Map<string, CallbackHandler>();
+  private readonly commandHandlers = new Map<string, CommandHandler>();
 
   constructor(
     private readonly config: ConfigService,
@@ -214,29 +273,135 @@ export class TelegramService {
     await this.sendMessage(chatId, text);
   }
 
-  /** Send once; never throws (logs the failure). */
-  async sendMessage(chatId: string, text: string, parseMode?: 'HTML'): Promise<void> {
-    await this.post(chatId, text, parseMode).catch((err) =>
-      this.logger.error(`Telegram sendMessage failed: ${(err as Error).message}`),
-    );
+  /** Send once; never throws (logs the failure). The sent message's id, or null when nothing went out. */
+  async sendMessage(chatId: string, text: string, parseMode?: 'HTML'): Promise<number | null> {
+    return this.post(chatId, text, parseMode).catch((err) => {
+      this.logger.error(`Telegram sendMessage failed: ${(err as Error).message}`);
+      return null;
+    });
   }
 
-  /** Throws on failure, so `withRetry` can retry it. Without buttons the body is the plain message it always was. */
-  private async post(chatId: string, text: string, parseMode?: 'HTML', buttons?: TelegramButton[]): Promise<void> {
+  /**
+   * Throws on failure, so `withRetry` can retry it. Returns the sent message's id (null without a bot token, or when
+   * the answer can't be read). Without buttons or a reply the body is the plain message it always was.
+   */
+  private async post(
+    chatId: string,
+    text: string,
+    parseMode?: 'HTML',
+    buttons?: TelegramButton[],
+    replyTo?: number,
+  ): Promise<number | null> {
     const botToken = this.config.get<string>('telegram.botToken');
     if (!botToken) {
       this.logger.warn('Telegram bot token not configured — skipping message send');
-      return;
+      return null;
     }
     const body: Record<string, unknown> = { chat_id: chatId, text };
     if (parseMode) body.parse_mode = parseMode;
     if (buttons?.length) body.reply_markup = inlineKeyboard(buttons);
+    // A reply whose message is gone is still sent, as a plain message.
+    if (replyTo != null) body.reply_parameters = { message_id: replyTo, allow_sending_without_reply: true };
     const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
     if (!res.ok) throw new Error(`${res.status} — ${await res.text()}`);
+    return messageIdOf(await res.text().catch(() => ''));
+  }
+
+  /** A bot token is configured: messages can go out at all. */
+  configured(): boolean {
+    return !!this.config.get<string>('telegram.botToken');
+  }
+
+  /**
+   * Plain text to every chat the store connected, each retried on its own (as `sendToAll`), returning the messages
+   * that went out, so a reply to one can be matched later. Never throws.
+   */
+  async postToTenant(tenantId: string, text: string): Promise<SentTelegramMessage[]> {
+    const chatIds = await this.getChatIds(tenantId);
+    const sent: SentTelegramMessage[] = [];
+    await Promise.all(
+      chatIds.map(async (chatId) => {
+        try {
+          const messageId = await withRetry(() => this.post(chatId, text), {
+            label: `telegram-${chatId}`,
+            maxAttempts: 3,
+            baseDelayMs: 1000,
+          });
+          if (messageId != null) sent.push({ chatId, messageId });
+        } catch (err) {
+          this.logger.error(`Telegram message to ${chatId} failed after retries: ${(err as Error).message}`);
+        }
+      }),
+    );
+    return sent;
+  }
+
+  /** Plain text as a reply to each of these messages, in its own chat. Returns the replies that went out. Never throws. */
+  async replyIn(messages: SentTelegramMessage[], text: string): Promise<SentTelegramMessage[]> {
+    const sent: SentTelegramMessage[] = [];
+    for (const message of messages) {
+      try {
+        const messageId = await this.post(message.chatId, text, undefined, undefined, message.messageId);
+        if (messageId != null) sent.push({ chatId: message.chatId, messageId });
+      } catch (err) {
+        this.logger.error(`Telegram reply in ${message.chatId} failed: ${(err as Error).message}`);
+      }
+    }
+    return sent;
+  }
+
+  /**
+   * Another module answers a command: «/<name> …» (or «/<name>@<bot> …») sent in any chat. Registered at startup
+   * (onModuleInit), like `onCallback`; the handler decides whether the chat may use it.
+   */
+  onCommand(name: string, handler: CommandHandler): void {
+    this.commandHandlers.set(name.toLowerCase(), handler);
+  }
+
+  /**
+   * A chat message from the webhook. A registered command goes to its handler, whose answer is sent back as a reply to
+   * the command. True when a registered command was handled; anything else (plain talk, another bot's command, a
+   * command nobody registered) is left alone.
+   */
+  async handleCommand(message: TelegramIncomingMessage): Promise<boolean> {
+    if (typeof message.text !== 'string' || message.chat?.id == null) return false;
+    const parsed = parseCommand(message.text, this.config.get<string>('telegram.botUsername') ?? 'DirectMateBot');
+    const handler = parsed ? this.commandHandlers.get(parsed.name) : undefined;
+    if (!parsed || !handler) return false;
+    const chatId = String(message.chat.id);
+    const answer = await handler({
+      name: parsed.name,
+      chatId,
+      messageId: message.message_id,
+      text: parsed.text,
+      replyToMessageId: message.reply_to_message?.message_id ?? null,
+    }).catch((err) => {
+      this.logger.error(`Telegram command /${parsed.name} from ${chatId} failed: ${(err as Error).message}`);
+      return COMMAND_FAILED;
+    });
+    if (answer) {
+      await this.post(chatId, answer.slice(0, 4096), undefined, undefined, message.message_id).catch((err) =>
+        this.logger.warn(`Answering /${parsed.name} in ${chatId} failed: ${(err as Error).message}`),
+      );
+    }
+    return true;
+  }
+
+  /**
+   * The bot's command menu, so Telegram suggests the commands as one types «/»: for private chats and for every group.
+   * Never throws; does nothing without a bot token.
+   */
+  async setCommands(commands: Array<{ command: string; description: string }>): Promise<void> {
+    if (!this.configured() || commands.length === 0) return;
+    for (const scope of [{ type: 'default' }, { type: 'all_group_chats' }]) {
+      await this.call('setMyCommands', { commands, scope }).catch((err) =>
+        this.logger.warn(`Registering the bot's commands (${scope.type}) failed: ${(err as Error).message}`),
+      );
+    }
   }
 
   /**
@@ -504,6 +669,9 @@ export class TelegramService {
       // agency profile
       needs_person: 'Питання, яке вирішує людина (скарга, умови, договір, перенесення дзвінка)',
       lead_failed: 'Не вдалося передати заявку команді',
+      team_question_failed: 'Не вдалося передати питання AI-агента команді',
+      team_question_taken: 'Команда відповідає клієнту сама',
+      team_question_expired: 'Команда не відповіла на питання AI-агента за 24 години',
       // Reasons the model no longer has, kept for handoffs made before Nov 21 2026:
       health_or_safety: "Питання про здоров'я чи безпеку",
       not_in_store_notes: 'Питання, на яке AI-агент не має відповіді',

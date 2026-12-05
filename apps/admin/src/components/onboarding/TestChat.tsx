@@ -70,11 +70,18 @@ const SILENT_REASONS = [
   'failed_before_reply',
 ];
 
+/** A question the agency agent put to its team (stage 3c): recorded by the test chat, never sent from it. */
+interface TeamQuestion {
+  number: number;
+  question: string;
+}
+
 /** What the test-chat API answers a message with: the bot's messages, and why there are none. */
 interface SendResult {
   messages: ChatMessage[];
   status?: string;
   silentReason?: string;
+  teamQuestion?: TeamQuestion;
 }
 
 // Keeps focus (and the phone keyboard) in the composer when a send button or chip is tapped.
@@ -120,6 +127,8 @@ export function TestChat({
   const [error, setError] = useState<ChatError | null>(null);
   /** The agent chose to say nothing to the last message (the agency's silence): why, shown in the thread. */
   const [silence, setSilence] = useState<string | null>(null);
+  /** The agency agent asked its team on the last message: shown in the thread, as the team would get it. */
+  const [teamQuestion, setTeamQuestion] = useState<TeamQuestion | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -154,9 +163,11 @@ export function TestChat({
       setPhoto(null);
       setError(null);
       setSilence(null);
+      setTeamQuestion(null);
     },
     onSuccess: (reply) => {
       if (reply.status === 'silent') setSilence(reply.silentReason ?? '');
+      setTeamQuestion(reply.teamQuestion ?? null);
       qc.setQueryData<ChatData>(CHAT_KEY, (old) => ({ messages: [...(old?.messages ?? []), ...reply.messages] }));
       void qc.invalidateQueries({ queryKey: CHAT_KEY });
       // The first message marks the store as tested.
@@ -187,11 +198,15 @@ export function TestChat({
     setError(null);
     setPhoto(null);
     setSilence(null);
+    setTeamQuestion(null);
     reset.mutate(undefined, { onError: () => setError('reset') });
   };
-  // The sheet's own header resets the chat too: the silence note goes with the messages.
+  // The sheet's own header resets the chat too: the silence and question notes go with the messages.
   useEffect(() => {
-    if (messages.length === 0) setSilence(null);
+    if (messages.length === 0) {
+      setSilence(null);
+      setTeamQuestion(null);
+    }
   }, [messages.length]);
 
   const scrollToBottom = (smooth: boolean) => {
@@ -297,6 +312,12 @@ export function TestChat({
                 {SILENT_REASONS.includes(silence)
                   ? t('agency.test_chat.silent', { reason: t(`agency.silent_reason.${silence}`) })
                   : t('agency.test_chat.silent_generic')}
+              </span>
+            )}
+            {teamQuestion && !waiting && (
+              <span className="my-1 flex flex-none flex-col gap-0.5 self-center text-center text-xs text-dm-muted">
+                <span>{t('team_questions.asked', { number: teamQuestion.number, question: teamQuestion.question })}</span>
+                <span>{t('team_questions.asked_note')}</span>
               </span>
             )}
             {threadNote}

@@ -5,6 +5,7 @@ import { CustomerMediaModule } from '../customer-media/customer-media.module';
 import { LeadsModule } from '../leads/leads.module';
 import { OrdersModule } from '../orders/orders.module';
 import { SizeChartsModule } from '../size-charts/size-charts.module';
+import { TeamQuestionsModule } from '../team-questions/team-questions.module';
 import { StoreConfig } from '../engine/entities/store-config.entity';
 import { TenantSettings } from '../tenants/entities/tenant-settings.entity';
 import { Tenant } from '../tenants/entities/tenant.entity';
@@ -34,6 +35,7 @@ import { CATALOG_SEARCH, RankedCatalogSearch } from './catalog/catalog-search';
     LeadsModule,
     OrdersModule,
     SizeChartsModule,
+    TeamQuestionsModule,
   ],
   providers: [
     AgentService,

@@ -68,6 +68,10 @@ function setup(opts: {
   engagement?: EngagementDecision;
   /** Rule 3's answer for the failure path: the agent has a message in the conversation. Defaults to `botReplied`. */
   agentReplied?: boolean;
+  /** The team's answers not yet passed on (stage 3c), and what recording a question returns (or throws). */
+  team?: { unrelayed?: Array<{ id: string; number: number }>; ask?: { id: string; number: number; question: string; text: string } | null | Error };
+  /** The store's Telegram chats. */
+  chats?: string[];
 } = {}) {
   const queries: string[] = [];
   const dataSource = {
@@ -90,7 +94,7 @@ function setup(opts: {
     escalate: jest.fn(async () => undefined),
   };
   const agent = {
-    runTurn: jest.fn(async (_input: { notes?: string[] }) => {
+    runTurn: jest.fn(async (_input: { notes?: string[]; canAskTeam?: boolean }) => {
       if (opts.agent instanceof Error) throw opts.agent;
       return opts.agent ?? agentResult();
     }),
@@ -107,6 +111,15 @@ function setup(opts: {
     notifyLeadUpdate: jest.fn(async (_params: Record<string, unknown>) => undefined),
     leadUpdateMessage: jest.fn((_params: Record<string, unknown>) => 'ADDITION'),
     notifyLeadWroteAgain: jest.fn(async (_params: Record<string, unknown>) => undefined),
+    chatIdsFor: jest.fn(async (_tenantId: string) => opts.chats ?? ['111']),
+  };
+  const teamQuestions = {
+    unrelayed: jest.fn(async (_tenantId: string, _conversationId: string) => opts.team?.unrelayed ?? []),
+    ask: jest.fn(async (_input: Record<string, unknown>) => {
+      if (opts.team?.ask instanceof Error) throw opts.team.ask;
+      return opts.team?.ask === undefined ? { id: 'q9', number: 9, question: 'Чи ведемо LinkedIn?', text: '❓ Питання №9' } : opts.team.ask;
+    }),
+    markRelayed: jest.fn(async (_tenantId: string, _ids: string[]) => undefined),
   };
   const leads = {
     submit: jest.fn(async () => {
@@ -171,10 +184,11 @@ function setup(opts: {
     voice as never,
     leads as never,
     engagement as never,
+    teamQuestions as never,
   );
   const run = (mode: TurnMode = 'demo', extra: Partial<Parameters<TurnRunner['run']>[0]> = {}) =>
     runner.run({ tenantId: 't1', conversationId: 'c1', mode, source: 'simulator_cli', ...extra });
-  return { run, queries, saved, conversations, agent, drafts, telegram, traces, subscriptions, contentMedia, voice, media, order, contentLinks, contentQuestions, leads, engagement };
+  return { run, queries, saved, conversations, agent, drafts, telegram, traces, subscriptions, contentMedia, voice, media, order, contentLinks, contentQuestions, leads, engagement, teamQuestions };
 }
 
 describe('TurnRunner: evidence for content links', () => {
@@ -752,5 +766,135 @@ describe('TurnRunner: engagement (stage 3a)', () => {
     expect(t.leads.recordDetailsSent).not.toHaveBeenCalled();
     expect(t.telegram.notifyLead).not.toHaveBeenCalled();
     expect(t.engagement.noticeFailure).toHaveBeenCalledWith(expect.objectContaining({ reason: 'lead_failed' }));
+  });
+});
+
+describe('TurnRunner: asking the team (stage 3c)', () => {
+  const AGENCY = { profile: 'agency' };
+  const ASK: StagedEffect = { type: 'ask_team', about: 'agency', question: 'Чи ведемо LinkedIn і яка ціна?' };
+  const asking = agentResult({ reply: 'Уточню в команди й повернуся з відповіддю.', effects: [ASK] });
+  /** The agent's «уточню» is the last message: only an answer waiting to be passed on makes it a turn. */
+  const AFTER_ASKING = [
+    { role: 'customer', text: 'Скільки коштує ведення LinkedIn?' },
+    { role: 'bot', text: 'Уточню в команди й повернуся з відповіддю.' },
+  ];
+
+  it('never touches team questions for a shop: no lookup, no permission to ask, nothing committed', async () => {
+    for (const mode of ['live', 'demo', 'dry_run'] as const) {
+      const t = setup({ agent: agentResult({ effects: [ASK] }) });
+      await t.run(mode);
+      expect(t.teamQuestions.unrelayed).not.toHaveBeenCalled();
+      expect(t.teamQuestions.ask).not.toHaveBeenCalled();
+      expect(t.teamQuestions.markRelayed).not.toHaveBeenCalled();
+      expect(t.telegram.chatIdsFor).not.toHaveBeenCalled();
+      expect(t.agent.runTurn.mock.calls[0][0]).not.toHaveProperty('canAskTeam');
+    }
+    // And a shop turn after its own last message is still nothing to answer.
+    expect((await setup({ history: AFTER_ASKING }).run('demo')).skipReason).toBe('nothing_to_answer');
+  });
+
+  it('lets the agency agent ask in demo and dry runs, and live only with a Telegram chat to send it to', async () => {
+    const demo = setup({ settings: AGENCY, chats: [] });
+    await demo.run('demo');
+    expect(demo.agent.runTurn.mock.calls[0][0].canAskTeam).toBe(true);
+    const dry = setup({ settings: AGENCY, chats: [] });
+    await dry.run('dry_run');
+    expect(dry.agent.runTurn.mock.calls[0][0].canAskTeam).toBe(true);
+    const liveWithChat = setup({ settings: AGENCY, chats: ['111'] });
+    await liveWithChat.run('live');
+    expect(liveWithChat.agent.runTurn.mock.calls[0][0].canAskTeam).toBe(true);
+    const liveWithout = setup({ settings: AGENCY, chats: [] });
+    await liveWithout.run('live');
+    expect(liveWithout.agent.runTurn.mock.calls[0][0].canAskTeam).toBe(false);
+  });
+
+  it('records the question in demo and returns it; sends it live; records nothing in a dry run but traces it', async () => {
+    const demo = setup({ settings: AGENCY, botReplied: true, agent: asking, history: [{ role: 'customer', text: 'Скільки коштує LinkedIn?' }] });
+    const result = await demo.run('demo');
+    expect(demo.teamQuestions.ask).toHaveBeenCalledWith({
+      tenantId: 't1',
+      conversationId: 'c1',
+      customerId: 'u1',
+      about: 'agency',
+      question: 'Чи ведемо LinkedIn і яка ціна?',
+      contactWords: 'Скільки коштує LinkedIn?',
+      mode: 'demo',
+    });
+    expect(result.committed.teamQuestion).toEqual({ number: 9, question: 'Чи ведемо LinkedIn?', text: '❓ Питання №9' });
+    expect(result.messages.map((m) => m.kind)).toEqual(['reply']);
+    expect(demo.traces.persistAgentTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ teamQuestions: { asked: { number: 9, about: 'agency', question: 'Чи ведемо LinkedIn?' } } }),
+    );
+
+    const live = setup({ settings: AGENCY, botReplied: true, agent: asking });
+    await live.run('live');
+    expect(live.teamQuestions.ask).toHaveBeenCalledWith(expect.objectContaining({ mode: 'live' }));
+
+    const dry = setup({ settings: AGENCY, botReplied: true, agent: asking });
+    const dryResult = await dry.run('dry_run');
+    expect(dry.teamQuestions.ask).not.toHaveBeenCalled();
+    expect(dryResult.committed.teamQuestion).toBeUndefined();
+    expect(dry.traces.persistAgentTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ teamQuestions: { asked: { number: null, about: 'agency', question: 'Чи ведемо LinkedIn і яка ціна?' } } }),
+    );
+  });
+
+  it("drops the «уточню» reply and hands off when the question can't be recorded, silently before the first reply", async () => {
+    for (const ask of [null, new Error('db down')]) {
+      const after = setup({ settings: AGENCY, botReplied: true, agent: asking, team: { ask } });
+      const result = await after.run('demo');
+      expect(result.handoff?.reason).toBe('team_question_failed');
+      expect(result.messages.map((m) => m.kind)).toEqual(['handoff_announce']);
+    }
+    const before = setup({ settings: AGENCY, agent: asking, team: { ask: null } });
+    expect(await before.run('live')).toMatchObject({ status: 'silent', silentReason: 'failed_before_reply' });
+    expect(before.engagement.noticeFailure).toHaveBeenCalledWith(expect.objectContaining({ reason: 'team_question_failed' }));
+  });
+
+  it('commits no question beside a handoff: a person takes the conversation', async () => {
+    const t = setup({
+      settings: AGENCY,
+      botReplied: true,
+      agent: agentResult({ reply: 'Передаю менеджеру.', effects: [ASK], handoff: { reason: 'customer_asked_for_human', summaryForManager: null } }),
+    });
+    await t.run('demo');
+    expect(t.teamQuestions.ask).not.toHaveBeenCalled();
+  });
+
+  it("runs the turn that passes the team's answer on, though the agent's message is the last one, and marks it relayed", async () => {
+    const waiting = { unrelayed: [{ id: 'q3', number: 3 }] };
+    const t = setup({ settings: AGENCY, botReplied: true, history: AFTER_ASKING, team: waiting, agent: agentResult({ reply: 'LinkedIn ведемо: від 14 000 грн.' }) });
+    const result = await t.run('demo');
+    expect(result.status).toBe('replied');
+    expect(t.teamQuestions.unrelayed).toHaveBeenCalledWith('t1', 'c1');
+    expect(t.teamQuestions.markRelayed).toHaveBeenCalledWith('t1', ['q3']);
+    expect(result.committed.teamAnswersRelayed).toEqual([3]);
+    expect(t.traces.persistAgentTurn).toHaveBeenCalledWith(expect.objectContaining({ teamQuestions: { relayed: [3] } }));
+
+    // Nothing waiting: the agent's own last message is nothing to answer.
+    expect((await setup({ settings: AGENCY, botReplied: true, history: AFTER_ASKING }).run('demo')).skipReason).toBe('nothing_to_answer');
+  });
+
+  it('marks nothing relayed in a dry run, without a reply, or when the agent stays silent', async () => {
+    const waiting = { unrelayed: [{ id: 'q3', number: 3 }] };
+    const dry = setup({ settings: AGENCY, botReplied: true, history: AFTER_ASKING, team: waiting });
+    await dry.run('dry_run');
+    const handedOff = setup({
+      settings: AGENCY,
+      botReplied: true,
+      history: AFTER_ASKING,
+      team: waiting,
+      agent: agentResult({ reply: null, handoff: { reason: 'needs_person', summaryForManager: null } }),
+    });
+    await handedOff.run('demo');
+    const silent = setup({
+      settings: AGENCY,
+      botReplied: true,
+      history: AFTER_ASKING,
+      team: waiting,
+      agent: agentResult({ reply: null, attempts: [{ text: '', grounding: [], style: [] }], silence: { reason: 'no_words' } }),
+    });
+    await silent.run('demo');
+    for (const t of [dry, handedOff, silent]) expect(t.teamQuestions.markRelayed).not.toHaveBeenCalled();
   });
 });

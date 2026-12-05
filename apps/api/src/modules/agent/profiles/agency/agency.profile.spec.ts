@@ -1,6 +1,7 @@
 import { MockLanguageModelV4 } from 'ai/test';
 import { DEMO_AGENCY_CONFIG, DEMO_AGENCY_NOTES } from '../../../../scripts/seed/knowledge/demo-agency';
 import { applyPatch, type BriefPatch, type LeadBriefView } from '../../../leads/lead-brief.service';
+import type { AskCheck, TeamTurnState } from '../../../team-questions/team-questions.service';
 import { AgentService } from '../../agent.service';
 import type { AgentHistoryEntry } from '../../agent.types';
 import { call, SETTINGS, text, USAGE } from '../../__fixtures__/shop-turn';
@@ -36,9 +37,17 @@ const EARLIER: LeadBriefView = {
   submittedAt: new Date('2026-12-01T10:00:00Z'),
 };
 
+const NO_TEAM: TeamTurnState = { open: null, answers: [], storeFacts: [], contactFacts: [] };
+
 function buildAgent(
   model: MockLanguageModelV4,
-  opts: { settings?: AgentStoreSettings; earlier?: LeadBriefView | null; brief?: LeadBriefView | null } = {},
+  opts: {
+    settings?: AgentStoreSettings;
+    earlier?: LeadBriefView | null;
+    brief?: LeadBriefView | null;
+    team?: Partial<TeamTurnState>;
+    askCheck?: AskCheck;
+  } = {},
 ) {
   let brief = opts.brief ?? null;
   const briefs = {
@@ -49,6 +58,10 @@ function buildAgent(
       return brief;
     }),
   };
+  const team = {
+    forTurn: jest.fn(async (): Promise<TeamTurnState> => ({ ...NO_TEAM, ...opts.team })),
+    askCheck: jest.fn(async (): Promise<AskCheck> => opts.askCheck ?? { ok: true }),
+  };
   const config = { get: (key: string) => ({ 'agent.maxSteps': 6, 'agent.timeoutMs': 10_000 })[key] } as never;
   const agent = new AgentService(
     config,
@@ -56,13 +69,17 @@ function buildAgent(
     { load: async () => opts.settings ?? AGENCY } as never,
     { load: async () => null } as never,
     { flaggedCategories: async () => [] } as never,
-    new AgentProfileRegistry({ id: 'shop' } as unknown as ShopProfile, new AgencyProfile(briefs as never)),
+    new AgentProfileRegistry({ id: 'shop' } as unknown as ShopProfile, new AgencyProfile(briefs as never, team as never)),
   );
-  return { agent, briefs };
+  return { agent, briefs, team };
 }
 
-const run = (agent: AgentService, history: AgentHistoryEntry[] = [{ role: 'customer', text: 'Скільки коштує ведення тікток?' }]) =>
-  agent.runTurn({ tenantId: 't1', conversationId: 'c1', customerId: 'u1', history, now: new Date('2026-12-03T10:00:00Z') });
+const run = (
+  agent: AgentService,
+  history: AgentHistoryEntry[] = [{ role: 'customer', text: 'Скільки коштує ведення тікток?' }],
+  extra: { canAskTeam?: boolean } = {},
+) =>
+  agent.runTurn({ tenantId: 't1', conversationId: 'c1', customerId: 'u1', history, now: new Date('2026-12-03T10:00:00Z'), ...extra });
 
 describe('AgencyProfile through AgentService', () => {
   it('stays silent before any model call when the store has no valid agency config', async () => {
@@ -132,13 +149,92 @@ describe('AgencyProfile through AgentService', () => {
     const request = model.doGenerateCalls[0];
     const prompt = request.prompt as Array<{ role: string; content: unknown }>;
     expect(String(prompt[0].content)).toContain('You are the first-line manager of «Пробний кадр (demo)»');
-    expect((request.tools ?? []).map((t) => t.name)).toEqual(['update_brief', 'send_service_details', 'submit_lead', 'stay_silent', 'handoff']);
+    expect((request.tools ?? []).map((t) => t.name)).toEqual([
+      'update_brief',
+      'send_service_details',
+      'submit_lead',
+      'ask_team',
+      'stay_silent',
+      'handoff',
+    ]);
     expect(prompt.some((m) => m.role === 'system' && m.content === AGENCY_MANAGER_MARKER)).toBe(true);
     const context = String(prompt[prompt.length - 1].content);
     expect(context).toContain("- Agency's local time:");
     expect(context).toContain('- Brief: nothing saved yet.');
     expect(context).toContain('Their earlier request went to the team on');
     expect(context).toContain('(Клієнт; Зйомка за один день): Ресторан хоче зйомку за день.');
+  });
+
+  describe('asking the team (stage 3c)', () => {
+    const LINKEDIN = [{ role: 'customer' as const, text: 'Скільки коштує ведення LinkedIn?' }];
+
+    it('stages the question when the runner lets it ask, and «уточню в команди» then passes the guard', async () => {
+      const model = new MockLanguageModelV4({
+        doGenerate: [
+          call('ask_team', { about: 'agency', question: 'Чи ведемо ми LinkedIn і яка ціна?' }),
+          text('Уточню в команди й повернуся з відповіддю. А чим займається ваш бізнес?'),
+        ],
+      });
+      const { agent, team } = buildAgent(model);
+      const result = await run(agent, LINKEDIN, { canAskTeam: true });
+      expect(result.effects).toEqual([{ type: 'ask_team', about: 'agency', question: 'Чи ведемо ми LinkedIn і яка ціна?' }]);
+      expect(result.attempts.map((a) => a.grounding)).toEqual([[]]);
+      expect(result.reply).toContain('Уточню в команди');
+      expect(team.askCheck).toHaveBeenCalledWith({ tenantId: 't1', conversationId: 'c1', customerId: 'u1' });
+    });
+
+    it("refuses when the runner doesn't let it ask, and retries a «уточню в команди» nothing backs", async () => {
+      const model = new MockLanguageModelV4({
+        doGenerate: [
+          call('ask_team', { about: 'agency', question: 'Чи ведемо ми LinkedIn?' }),
+          text('Уточню в команди й повернуся.'),
+          text('Точну ціну назве команда: можу передати ваш запит.'),
+        ],
+      });
+      const { agent, team } = buildAgent(model);
+      const result = await run(agent, LINKEDIN, { canAskTeam: false });
+      expect(result.effects).toEqual([]);
+      expect(team.askCheck).not.toHaveBeenCalled();
+      expect(result.attempts.map((a) => a.grounding.map((g) => g.kind))).toEqual([['team'], []]);
+      // Calls: the tool call, the first reply, then the retry with the correction.
+      expect(JSON.stringify(model.doGenerateCalls[2].prompt)).toContain('ask_team was not called');
+      expect(String((model.doGenerateCalls[0].prompt as Array<{ content: unknown }>).at(-1)?.content)).toContain("You can't ask the team now");
+    });
+
+    it("puts the store's facts after the notes, this contact's facts and the open question in the turn context", async () => {
+      const model = new MockLanguageModelV4({ doGenerate: [text('LinkedIn ведемо: від 14 000 грн на місяць. Яка у вас ніша?')] });
+      const { agent } = buildAgent(model, {
+        team: {
+          storeFacts: ['Ведення LinkedIn — від 14 000 грн на місяць.'],
+          contactFacts: ['Зйомку для цього клієнта підтверджено на четвер о 10:00.'],
+          open: { number: 4, about: 'contact', question: 'Чи обіцяли їй безкоштовні відео?' },
+        },
+      });
+      const result = await run(agent, LINKEDIN, { canAskTeam: true });
+      // The store fact backs the price.
+      expect(result.attempts.map((a) => a.grounding)).toEqual([[]]);
+      const prompt = model.doGenerateCalls[0].prompt as Array<{ role: string; content: unknown }>;
+      const system = String(prompt[0].content);
+      expect(system.indexOf('## What the team told you')).toBeGreaterThan(system.indexOf('## Store notes'));
+      expect(system).toContain('- Ведення LinkedIn — від 14 000 грн на місяць.');
+      const context = String(prompt.at(-1)?.content);
+      expect(context).toContain('What the team told you about this contact: «Зйомку для цього клієнта підтверджено на четвер о 10:00.»');
+      expect(context).toContain("You asked the team (about this contact): «Чи обіцяли їй безкоштовні відео?». No answer yet: don't ask again");
+      // The team's number stays theirs: the contact never needs it.
+      expect(context).not.toContain('№4');
+    });
+
+    it("passes the team's answer on: its price counts, and «уточнила в команди» is backed", async () => {
+      const model = new MockLanguageModelV4({ doGenerate: [text('Уточнила в команди: LinkedIn ведемо, від 14 000 грн на місяць.')] });
+      const { agent } = buildAgent(model, {
+        team: { answers: [{ id: 'q3', number: 3, question: 'Чи ведемо LinkedIn?', answer: 'Так, від 14 000 грн на місяць.' }] },
+      });
+      const result = await run(agent, [...LINKEDIN, { role: 'bot', text: 'Уточню в команди й повернуся.' }], { canAskTeam: true });
+      expect(result.attempts.map((a) => a.grounding)).toEqual([[]]);
+      expect(result.reply).toBe('Уточнила в команди: LinkedIn ведемо, від 14 000 грн на місяць.');
+      const context = String((model.doGenerateCalls[0].prompt as Array<{ content: unknown }>).at(-1)?.content);
+      expect(context).toContain('The team answered your question «Чи ведемо LinkedIn?»: «Так, від 14 000 грн на місяць.»');
+    });
   });
 
   it('stages the «що входить» text for the runner, and a brief written this turn backs «записала»', async () => {

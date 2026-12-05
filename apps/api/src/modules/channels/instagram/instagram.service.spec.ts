@@ -94,6 +94,7 @@ function setup(opts: {
   const contentMedia = { startForMessage: jest.fn() };
   const voice = { startForMessage: jest.fn() };
   const engagement = { managerReplied: jest.fn(async () => ({ pauseMs: 6 * 60 * 60 * 1000, asked: true })) };
+  const teamQuestions = { managerWrote: jest.fn(async (_tenantId: string, _conversationId: string) => 1) };
 
   const service = new InstagramService(
     {
@@ -134,6 +135,7 @@ function setup(opts: {
     contentMedia as never,
     voice as never,
     engagement as never,
+    teamQuestions as never,
   );
 
   /** Wait for queued intake to finish. */
@@ -164,6 +166,7 @@ function setup(opts: {
     contentMedia,
     voice,
     engagement,
+    teamQuestions,
     settle,
     answer,
     timerArms,
@@ -497,6 +500,24 @@ describe('InstagramService echoes', () => {
     expect(t.conversations.takeover).toHaveBeenCalledWith('conv1', null, 'auto_detected');
     expect(pause).toHaveBeenCalledWith('conv1', 6 * 60 * 60 * 1000);
     expect(t.conversationRepo.update).toHaveBeenCalledWith('conv1', { autoResumeAt: expect.any(Date) });
+  });
+
+  it("closes the agency agent's open question to the team in that chat: the manager has it now (3c)", async () => {
+    const agency = setup({ profile: 'agency' });
+    await handle(agency, echo({ mid: 'manager-team', text: 'Добрий день, це Оля з агенції' }));
+    expect(agency.teamQuestions.managerWrote).toHaveBeenCalledWith('t1', 'conv1');
+
+    // A shop has no questions to the team: nothing is looked up.
+    const shop = setup();
+    await handle(shop, echo({ mid: 'manager-shop-2', text: 'Це Оля' }));
+    expect(shop.teamQuestions.managerWrote).not.toHaveBeenCalled();
+
+    // A failure there never stops the pause.
+    const failing = setup({ profile: 'agency' });
+    failing.teamQuestions.managerWrote.mockRejectedValueOnce(new Error('db down'));
+    const pause = pauseOf(failing);
+    await handle(failing, echo({ mid: 'manager-team-2', text: 'Це Оля' }));
+    expect(pause).toHaveBeenCalledWith('conv1', 6 * 60 * 60 * 1000);
   });
 });
 

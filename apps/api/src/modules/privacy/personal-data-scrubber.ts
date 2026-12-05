@@ -20,6 +20,10 @@ export interface ScrubCounts {
   traces: number;
   /** Lead briefs (agency) whose contact, answers, summary and call time were cleared. */
   briefs: number;
+  /** The agency agent's questions to its team whose question, quote and answer were cleared. */
+  teamQuestions: number;
+  /** Facts the team gave about one lead, cleared with the lead's data (store-wide facts stay). */
+  teamFacts: number;
   /** Customer records whose name, username and phone were cleared. */
   customers: number;
 }
@@ -70,6 +74,34 @@ export const CLEAR_BRIEFS = `
   RETURNING id`;
 
 /**
+ * The conversation's questions to the agency's team (stage 3c) lose what the contact and the team said: the agent's
+ * question, the contact's quoted words and the answer. Number, status and dates stay.
+ */
+export const CLEAR_TEAM_QUESTIONS = `
+  UPDATE team_questions
+     SET question = NULL, contact_words = NULL, answer = NULL, updated_at = now()
+   WHERE conversation_id = $1 AND tenant_id = $2
+     AND (question IS NOT NULL OR contact_words IS NOT NULL OR answer IS NOT NULL)
+  RETURNING id`;
+
+/**
+ * The team's facts about one lead (stage 3c) go with that lead's data: when the customer has nothing left to scrub
+ * (the condition of `CLEAR_CUSTOMERS`), each of their facts loses its text and stops being used. Store-wide facts stay.
+ */
+export const CLEAR_LEAD_FACTS = `
+  UPDATE team_facts f
+     SET text = NULL, removed_at = COALESCE(f.removed_at, now()), updated_at = now()
+    FROM customers cu
+   WHERE f.tenant_id = $1 AND f.scope = 'contact' AND f.text IS NOT NULL AND cu.id = f.customer_id
+     AND COALESCE(cu.last_seen_at, '-infinity'::timestamptz) < now() - make_interval(days => $2)
+     AND NOT EXISTS (
+       SELECT 1 FROM conversations c
+        WHERE c.customer_id = cu.id AND c.last_message_at IS NOT NULL
+          AND (c.last_message_at >= now() - make_interval(days => $2)
+               OR c.personal_data_scrubbed_at IS NULL OR c.personal_data_scrubbed_at < c.last_message_at))
+  RETURNING f.id`;
+
+/**
  * The conversation's traces lose everything the customer or the agent wrote:
  * the history given to the agent, tool inputs and results, replies, guard
  * findings. What stays is technical: model, usage, timing, decision, handoff
@@ -115,9 +147,10 @@ export const CLEAR_CUSTOMERS = `
  * Takes customers' personal data out of what a store keeps, for stores that
  * switched it on (`tenant_settings.personal_data_scrub_days`): once a
  * conversation has been quiet that many days, its messages (text, voice
- * transcripts, quotes) are scrubbed (`scrubText`), its checkout details and
- * trace contents cleared, our copies of the customer's photos and voice
- * messages deleted, and then the customer's name and username.
+ * transcripts, quotes) are scrubbed (`scrubText`), its checkout details,
+ * lead briefs, questions to the team and trace contents cleared, our copies of
+ * the customer's photos and voice messages deleted, and then the team's facts
+ * about the customer and the customer's name and username.
  *
  * One transaction per store; a dry run does the same work and rolls it back,
  * so its counts are what a real run would change, and deletes no files.
@@ -150,7 +183,17 @@ export class PersonalDataScrubber {
   }
 
   private async scrubStore(store: Store, dryRun: boolean, limit: number): Promise<StoreScrubResult> {
-    const counts: ScrubCounts = { conversations: 0, messages: 0, files: 0, checkouts: 0, traces: 0, briefs: 0, customers: 0 };
+    const counts: ScrubCounts = {
+      conversations: 0,
+      messages: 0,
+      files: 0,
+      checkouts: 0,
+      traces: 0,
+      briefs: 0,
+      teamQuestions: 0,
+      teamFacts: 0,
+      customers: 0,
+    };
     const prefix = `/uploads/customer-media/${store.id}/`;
     const files = new Set<string>();
     const runner = this.dataSource.createQueryRunner();
@@ -186,10 +229,13 @@ export class PersonalDataScrubber {
         counts.checkouts += returnedRows(await runner.query(CLEAR_CHECKOUT, [conversation.id, store.id])).length;
         counts.traces += returnedRows(await runner.query(CLEAR_TRACES, [conversation.id, store.id])).length;
         counts.briefs += returnedRows(await runner.query(CLEAR_BRIEFS, [conversation.id, store.id])).length;
+        counts.teamQuestions += returnedRows(await runner.query(CLEAR_TEAM_QUESTIONS, [conversation.id, store.id])).length;
         await runner.query(`UPDATE conversations SET personal_data_scrubbed_at = now() WHERE id = $1`, [conversation.id]);
         counts.conversations += 1;
       }
 
+      // Before the customers: the same «nothing left to scrub» condition, read while their rows still hold it.
+      counts.teamFacts = returnedRows(await runner.query(CLEAR_LEAD_FACTS, [store.id, store.days])).length;
       counts.customers = returnedRows(await runner.query(CLEAR_CUSTOMERS, [store.id, store.days])).length;
       if (files.size > 0) {
         await runner.query(`UPDATE instagram_media_mappings SET image_path = NULL WHERE tenant_id = $1 AND image_path = ANY($2::text[])`, [

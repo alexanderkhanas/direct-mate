@@ -1,5 +1,6 @@
 import { DEMO_AGENCY_CONFIG } from '../../../../scripts/seed/knowledge/demo-agency';
 import { applyPatch, type BriefPatch, type LeadBriefView } from '../../../leads/lead-brief.service';
+import type { AskCheck } from '../../../team-questions/team-questions.service';
 import { asSchema } from 'ai';
 import {
   changesBetween,
@@ -38,7 +39,11 @@ const EMPTY: LeadBriefView = {
 };
 
 /** The tools over an in-memory brief, as the service would keep it. */
-function setup(contactWords = '', start: LeadBriefView | null = null) {
+function setup(
+  contactWords = '',
+  start: LeadBriefView | null = null,
+  team: { canAskTeam?: boolean; check?: AskCheck } = {},
+) {
   let brief = start;
   const briefs = {
     current: jest.fn(async () => brief),
@@ -47,15 +52,79 @@ function setup(contactWords = '', start: LeadBriefView | null = null) {
       return brief;
     }),
   };
-  const tools = buildAgencyTools({ briefs }, { scope: SCOPE, config: CONFIG, contactWords });
+  const teamQuestions = { askCheck: jest.fn(async (_scope: unknown): Promise<AskCheck> => team.check ?? { ok: true }) };
+  const tools = buildAgencyTools(
+    { briefs, team: teamQuestions },
+    { scope: SCOPE, config: CONFIG, contactWords, canAskTeam: team.canAskTeam ?? true },
+  );
   const exec = <R = Record<string, unknown>>(name: keyof typeof tools, input: unknown) =>
     (tools[name] as unknown as { execute: (i: unknown, o: never) => Promise<R> }).execute(input, CALL);
-  return { tools, exec, briefs, brief: () => brief };
+  return { tools, exec, briefs, teamQuestions, brief: () => brief };
 }
 
 describe('the agency tools', () => {
   it('are these, in this order', () => {
-    expect(Object.keys(setup().tools)).toEqual(['update_brief', 'send_service_details', 'submit_lead', 'stay_silent', 'handoff']);
+    expect(Object.keys(setup().tools)).toEqual([
+      'update_brief',
+      'send_service_details',
+      'submit_lead',
+      'ask_team',
+      'stay_silent',
+      'handoff',
+    ]);
+  });
+
+  describe('ask_team (stage 3c)', () => {
+    const QUESTION = { about: 'agency', question: 'Чи ведемо ми LinkedIn і яка ціна?' };
+
+    it('stages the question for the runner, labelled with what it is about, once the limits leave room', async () => {
+      const t = setup();
+      const result = await t.exec<{ ok: boolean; staged: unknown; note: string }>('ask_team', QUESTION);
+      expect(result).toMatchObject({ ok: true, staged: { type: 'ask_team', about: 'agency', question: 'Чи ведемо ми LinkedIn і яка ціна?' } });
+      expect(result.note).toContain('checking with the team');
+      expect(t.teamQuestions.askCheck).toHaveBeenCalledWith(SCOPE);
+    });
+
+    it('refuses a second question while one is open, and past the daily limits: the agent answers as before', async () => {
+      const open = await setup('', null, { check: { ok: false, reason: 'open', number: 7 } }).exec<{ ok: boolean; error: string }>('ask_team', QUESTION);
+      expect(open.ok).toBe(false);
+      expect(open.error).toContain('still waiting for the team');
+      for (const reason of ['conversation_limit', 'store_limit'] as const) {
+        const limited = await setup('', null, { check: { ok: false, reason } }).exec<{ ok: boolean; error: string }>('ask_team', QUESTION);
+        expect(limited.ok).toBe(false);
+        expect(limited.error).toContain("Today's questions to the team are used up");
+        expect(limited.error).toContain('offer to pass it on');
+      }
+    });
+
+    it("refuses without asking when the runner can't send it (no Telegram chat in live mode)", async () => {
+      const t = setup('', null, { canAskTeam: false });
+      const result = await t.exec<{ ok: boolean; error: string }>('ask_team', QUESTION);
+      expect(result.ok).toBe(false);
+      expect(result.error).toContain("The team can't be asked right now");
+      expect(t.teamQuestions.askCheck).not.toHaveBeenCalled();
+    });
+
+    it('asks once per turn, also when two calls run in parallel, and frees the turn after a refusal', async () => {
+      const t = setup();
+      const [first, second] = await Promise.all([
+        t.exec<{ ok: boolean }>('ask_team', QUESTION),
+        t.exec<{ ok: boolean; error?: string }>('ask_team', { ...QUESTION, question: 'Ще одне питання?' }),
+      ]);
+      expect([first.ok, second.ok]).toEqual([true, false]);
+      expect(second.error).toContain('already asked the team in this turn');
+
+      const refused = setup('', null, { check: { ok: false, reason: 'store_limit' } });
+      await refused.exec('ask_team', QUESTION);
+      refused.teamQuestions.askCheck.mockResolvedValueOnce({ ok: true });
+      expect((await refused.exec<{ ok: boolean }>('ask_team', QUESTION)).ok).toBe(true);
+    });
+
+    it('takes only «agency» or «contact», and a question of some length', async () => {
+      const schema = JSON.stringify(await asSchema(setup().tools.ask_team.inputSchema).jsonSchema);
+      expect(schema).toContain('"agency"');
+      expect(schema).toContain('"contact"');
+    });
   });
 
   describe('update_brief', () => {

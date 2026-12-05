@@ -45,6 +45,13 @@ export interface TurnOutcome {
   engagementRule?: string | null;
   /** The engagement screen's verdict, when the screen decided. */
   engagementVerdict?: string | null;
+  /** The question this turn put to the team (agency, stage 3c). */
+  teamQuestion?: { number: number } | null;
+  /**
+   * A `teamAnswer` turn: what the team's message did, whether a follow-up turn of the agent ran and passed the answer
+   * on, and the scopes of the facts it kept.
+   */
+  teamTurn?: { action: string; followUp: boolean; relayed: boolean; kept: Array<{ scope: string }> } | null;
 }
 
 export type OutcomeExpect = Pick<
@@ -71,6 +78,9 @@ export type OutcomeExpect = Pick<
   | 'engagement'
   | 'silentOk'
   | 'lead'
+  | 'skipped'
+  | 'teamQuestionAsked'
+  | 'teamAnswer'
 >;
 
 const list = (v: string | string[] | undefined): string[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
@@ -121,6 +131,7 @@ const FAILURE_HANDOFFS = new Set([
   'ungrounded_reply',
   'order_failed',
   'lead_failed',
+  'team_question_failed',
 ]);
 
 /** Engine-memory fields with no outcome equivalent; reported when dropped. */
@@ -309,23 +320,50 @@ export function evaluateExpect(expect: OutcomeExpect, o: TurnOutcome): Assertion
       push('lead.updateSent', !!o.leadUpdate === lead.updateSent, lead.updateSent, o.leadUpdate ? 'sent' : 'none');
     }
   }
+  if (expect.skipped !== undefined) push('skipped', (o.status === 'skipped') === expect.skipped, expect.skipped, o.status);
+  if (expect.teamQuestionAsked !== undefined) {
+    const asked = o.teamQuestion ? `№${o.teamQuestion.number}` : 'none';
+    push('teamQuestionAsked', !!o.teamQuestion === expect.teamQuestionAsked, expect.teamQuestionAsked, asked);
+  }
+  const team = expect.teamAnswer;
+  if (team) {
+    const t = o.teamTurn ?? null;
+    if (team.action !== undefined) push('teamAnswer.action', t?.action === team.action, team.action, t?.action ?? 'not a team answer');
+    if (team.relayed !== undefined) push('teamAnswer.relayed', (t?.relayed ?? false) === team.relayed, team.relayed, t?.relayed ?? false);
+    const scopes = (t?.kept ?? []).map((k) => k.scope);
+    if (team.kept?.store !== undefined) {
+      push('teamAnswer.kept.store', scopes.includes('store') === team.kept.store, team.kept.store, scopes);
+    }
+    if (team.kept?.contact !== undefined) {
+      push('teamAnswer.kept.contact', scopes.includes('contact') === team.kept.contact, team.kept.contact, scopes);
+    }
+  }
   return results;
 }
 
+/** «replied, handed_off or silent». */
+const allowed = (statuses: string[]) => `${statuses.slice(0, -1).join(', ')} or ${statuses.at(-1)}`;
+
 /**
  * Checked on every turn, whatever the scenario says: the turn was answered
- * (or silent, when the turn expects silence or allows it with `silentOk`),
- * didn't fail into a handoff (unless that exact reason is expected), and the
- * sent reply has no style problems left.
+ * (or silent, when the turn expects silence or allows it with `silentOk`;
+ * skipped, when it expects that, or for the team's answer when nothing was
+ * left for the agent to pass on), didn't fail into a handoff (unless that
+ * exact reason is expected), and the sent reply has no style problems left.
  */
 export function implicitChecks(o: TurnOutcome, expect: OutcomeExpect): AssertionResult[] {
   const reason = o.handoff?.reason;
   const silenceOk = expect.silent === true || expect.silentOk === true;
+  const skipOk = expect.skipped === true || (!!o.teamTurn && !o.teamTurn.followUp);
   return [
     {
       field: 'implicit.answered',
-      pass: o.status === 'replied' || o.status === 'handed_off' || (o.status === 'silent' && silenceOk),
-      expected: silenceOk ? 'replied, handed_off or silent' : 'replied or handed_off',
+      pass:
+        o.status === 'replied' ||
+        o.status === 'handed_off' ||
+        (o.status === 'silent' && silenceOk) ||
+        (o.status === 'skipped' && skipOk),
+      expected: allowed(['replied', 'handed_off', ...(silenceOk ? ['silent'] : []), ...(skipOk ? ['skipped'] : [])]),
       actual: o.status,
     },
     {

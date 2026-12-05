@@ -104,3 +104,51 @@ describe('flags', () => {
     );
   });
 });
+
+describe('renderTranscript: asking the team (stage 3c)', () => {
+  const ASKING = turn({
+    message: 'Скільки коштує ведення LinkedIn?',
+    toolCalls: [{ attempt: 1, toolName: 'ask_team', input: { about: 'agency', question: 'Чи ведемо LinkedIn?' } }],
+    messages: [{ kind: 'reply', text: 'Уточню в команди й повернуся з відповіддю.' }],
+    teamQuestion: { number: 12, question: 'Чи ведемо LinkedIn?', text: '❓ Питання №12 від AI-агента\nAI-агент питає: Чи ведемо LinkedIn?' },
+  });
+  const ANSWER = turn({
+    turnIndex: 1,
+    message: '/answer так, від 14 000 грн',
+    team: {
+      message: '/answer так, від 14 000 грн',
+      reply: '✅ №12 · Олена: передаю відповідь.\n💾 Для всіх клієнтів, факт №7: «Ведення LinkedIn — від 14 000 грн.»',
+      action: 'answered',
+      kept: [{ number: 7, scope: 'store', text: 'Ведення LinkedIn — від 14 000 грн.' }],
+      followUp: true,
+    },
+    messages: [{ kind: 'reply', text: 'Так, LinkedIn ведемо: від 14 000 грн.' }],
+    relayed: [12],
+  });
+  const TAKEN = turn({
+    turnIndex: 2,
+    message: '/answer я сам напишу',
+    status: 'skipped',
+    usage: null,
+    model: null,
+    team: { message: '/answer я сам напишу', reply: '👤 №13 · Олена: чат ваш.', action: 'taken', kept: [], followUp: false },
+  });
+  const SECOND = turn({ turnIndex: 3, secondContact: true, message: 'А LinkedIn ведете?' });
+  const md = renderTranscript(
+    [{ scenario: 'demo_agency_team', name: 'team', tenantId: 't', flaky: false, expectedFailure: null, timestamp: '', turns: [ASKING, ANSWER, TAKEN, SECOND] }],
+    { label: 'demo-agency', startedAt: '2026-12-05T10:00:00.000Z' },
+  );
+
+  it("shows the question as the team would get it, the team's answer, the bot's line and the follow-up turn", () => {
+    expect(md).toContain('Question to the team (recorded, not sent):\n```\n❓ Питання №12 від AI-агента');
+    expect(md).toContain('### Turn 2 (the team, in Telegram)\n\n**Team**\n> /answer так, від 14 000 грн');
+    expect(md).toContain('**Bot (Telegram)**\n> ✅ №12 · Олена: передаю відповідь.');
+    expect(md).toContain('*answered · follow-up turn · replied · 3.2 s*');
+    expect(md).toContain("**Passed on the team's answer:** №12");
+  });
+
+  it('shows a team answer with no follow-up turn, and a turn from the second contact', () => {
+    expect(md).toContain('*taken · no follow-up turn · 3.2 s*');
+    expect(md).toContain('### Turn 4 (second contact)');
+  });
+});

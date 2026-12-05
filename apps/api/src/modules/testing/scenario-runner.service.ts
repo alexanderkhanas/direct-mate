@@ -10,6 +10,7 @@ import { CustomerMediaService } from '../customer-media/customer-media.service';
 import type { TraceSource } from '../conversations/entities/conversation-trace.entity';
 import { OrderDraftService } from '../orders/order-draft.service';
 import { LeadBriefService, type LeadBriefView } from '../leads/lead-brief.service';
+import { TeamQuestionsService, type TeamAnswerOutcome } from '../team-questions/team-questions.service';
 import { AgentStoreSettingsService } from '../agent/store-settings.service';
 import { draftForModel } from '../agent/tools/order.tools';
 import type { AgentUsage, AttemptReport } from '../agent/agent.types';
@@ -56,6 +57,23 @@ export interface ScenarioTurnLog {
   leadCard?: string;
   /** The team's «➕ Доповнення до заявки» this turn (returned, not sent, in demo mode). */
   leadUpdate?: string;
+  /** The question this turn put to the agency's team: recorded, not sent (demo mode), with its Telegram message. */
+  teamQuestion?: { number: number; question: string; text: string };
+  /**
+   * A `teamAnswer` turn: the team's «/answer …», the bot's answer in Telegram, what it did and kept, and whether the
+   * agent's follow-up turn ran (its status and messages are this log's).
+   */
+  team?: {
+    message: string;
+    reply: string;
+    action: string;
+    kept: Array<{ number: number; scope: string; text: string }>;
+    followUp: boolean;
+  };
+  /** The team's answers (by question №) the agent passed on in this turn. */
+  relayed?: number[];
+  /** The turn came from the second simulated contact. */
+  secondContact?: boolean;
   /** Products the bot offered this turn, with their attributes. */
   shortlist: ShortlistItem[];
   /** The facts the turn expected, checked; one that doesn't match is a flag (where to look first), not a verdict. */
@@ -79,6 +97,11 @@ export class TenantNotFoundError extends Error {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** The second simulated contact of a run (`SimulatorTurn.secondContact`): another customer of the same store. */
+export function secondIdentity(identity: ScenarioIdentity): ScenarioIdentity {
+  return { ...identity, externalUserId: `${identity.externalUserId}-2` };
+}
+
 /**
  * Runs a simulator scenario through the same turn runner real messages use,
  * in demo mode: orders are really placed and payment details really claimed,
@@ -100,6 +123,7 @@ export class ScenarioRunner {
     private readonly storeSettings: AgentStoreSettingsService,
     private readonly media: CustomerMediaService,
     private readonly leads: LeadBriefService,
+    private readonly teamQuestions: TeamQuestionsService,
   ) {}
 
   async resolveTenantId(tenantIdOrSlug: string): Promise<string> {
@@ -123,97 +147,230 @@ export class ScenarioRunner {
     },
   ): Promise<ScenarioTurnLog[]> {
     const tenantId = scenario.tenantId;
+    const second = secondIdentity(identity);
     await this.cleanup(tenantId, identity);
+    await this.cleanup(tenantId, second);
     if (scenario.contact) await this.setContact(tenantId, identity, scenario.contact);
     if (scenario.seedHistory) await this.seedHistory(tenantId, identity, scenario.seedHistory);
     const logs: ScenarioTurnLog[] = [];
-    let previousConversationId: string | null = null;
+    /** Each contact's conversation of their previous turn: a different one means an idle gap opened a new one. */
+    const previous = new Map<string, string>();
+    /** Facts the team's answers kept in this run: the demo store would otherwise show them in every chat. */
+    const keptFacts: string[] = [];
 
-    for (const [index, turn] of scenario.turns.entries()) {
-      if (turn.advanceHours) await this.advanceClock(tenantId, identity, turn.advanceHours);
-
-      const customer = await this.conversations.findOrCreateCustomer(tenantId, identity.channel, identity.externalUserId);
-      const { conversation } = await this.conversations.findOrCreateConversation(
-        tenantId,
-        customer.id,
-        identity.channel,
-        identity.channelAccountId,
-      );
-
-      const texts = Array.isArray(turn.message) ? turn.message : [turn.message];
-      const save = (text: string, attachments: MessageAttachment[] | null) =>
-        this.conversations.saveMessage(
-          conversation.id,
-          tenantId,
-          MessageDirection.Inbound,
-          MessageRole.User,
-          text,
-          undefined,
-          null,
-          attachments,
-        );
-
-      const photo = turn.image ? await this.storeImage(tenantId, turn.image) : null;
-      if (photo) await save('', [photo]);
-      let mediaReference = await this.resolveMedia(tenantId, turn);
-      const attachment = mediaReference ? await this.media.attachmentFor(tenantId, mediaReference) : null;
-      if (!mediaReference && photo?.url) mediaReference = { type: 'customer_photo', mediaId: photo.url };
-      for (const [i, text] of texts.entries()) {
-        const isLast = i === texts.length - 1;
-        await save(text, isLast && attachment ? [attachment] : null);
+    try {
+      for (const [index, turn] of scenario.turns.entries()) {
+        const who = turn.secondContact ? second : identity;
+        if (turn.advanceHours) {
+          await this.advanceClock(tenantId, identity, turn.advanceHours);
+          await this.advanceClock(tenantId, second, turn.advanceHours);
+        }
+        if (turn.teamAnswer !== undefined) {
+          const log = await this.teamTurn(scenario, index, turn, who, opts, previous, keptFacts);
+          logs.push(log);
+          opts.onTurn?.(log);
+          continue;
+        }
+        const log = await this.contactTurn(scenario, index, turn, who, opts, previous);
+        logs.push(log);
+        opts.onTurn?.(log);
       }
-
-      const started = Date.now();
-      const result = await this.turnRunner.run({
-        tenantId,
-        conversationId: conversation.id,
-        mode: 'demo',
-        source: opts.source,
-        mediaReference,
-        modelOverride: opts.modelOverride,
-        catalogPrompt: opts.catalogPrompt,
-      });
-
-      const outcome = {
-        ...(await this.outcome(tenantId, conversation.id, customer.id, result)),
-        newConversation: previousConversationId !== null && previousConversationId !== conversation.id,
-      };
-      previousConversationId = conversation.id;
-      const { expect, dropped } = mapLegacyExpect(turn.expect ?? {});
-      const log: ScenarioTurnLog = {
-        turnIndex: index,
-        conversationId: conversation.id,
-        message: texts.join('\n'),
-        ...(mediaReference && { mediaReference }),
-        ...(turn.advanceHours && { advanceHours: turn.advanceHours }),
-        status: result.status,
-        messages: result.messages,
-        handoff: result.handoff,
-        toolCalls: (result.agent?.steps ?? []).flatMap((s) =>
-          s.toolCalls.map((c) => ({ attempt: s.attempt, toolName: c.toolName, input: c.input })),
-        ),
-        attempts: result.agent?.attempts ?? [],
-        draft: draftForModel(outcome.draft),
-        orderPlaced: outcome.orderPlaced,
-        paymentDetailsSent: outcome.paymentDetailsSent,
-        ...(result.silentReason && { silentReason: result.silentReason }),
-        ...(result.engagement && { engagement: result.engagement }),
-        ...(outcome.lead && { lead: outcome.lead }),
-        ...(result.committed.leadCard && { leadCard: result.committed.leadCard }),
-        ...(result.committed.leadUpdate && { leadUpdate: result.committed.leadUpdate }),
-        shortlist: outcome.shortlist ?? [],
-        assertions: [...evaluateExpect(expect, outcome), ...implicitChecks(outcome, expect)],
-        lookFor: lookFor(expect, turn.expect?.note),
-        legacyDropped: dropped,
-        model: result.agent?.model ?? null,
-        usage: result.agent?.usage ?? null,
-        durationMs: Date.now() - started,
-        traceId: result.traceId,
-      };
-      logs.push(log);
-      opts.onTurn?.(log);
+    } finally {
+      if (keptFacts.length > 0) {
+        await this.dataSource.query(`DELETE FROM team_facts WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, [tenantId, keptFacts]);
+      }
     }
     return logs;
+  }
+
+  /** A contact's message, saved as Instagram intake saves it, and the agent's turn. */
+  private async contactTurn(
+    scenario: SimulatorScenario,
+    index: number,
+    turn: SimulatorScenario['turns'][number],
+    who: ScenarioIdentity,
+    opts: { source: TraceSource; modelOverride?: string; catalogPrompt?: 'list' | 'overview' },
+    previous: Map<string, string>,
+  ): Promise<ScenarioTurnLog> {
+    const tenantId = scenario.tenantId;
+    const customer = await this.conversations.findOrCreateCustomer(tenantId, who.channel, who.externalUserId);
+    const { conversation } = await this.conversations.findOrCreateConversation(
+      tenantId,
+      customer.id,
+      who.channel,
+      who.channelAccountId,
+    );
+
+    const texts = turn.message === undefined ? [] : Array.isArray(turn.message) ? turn.message : [turn.message];
+    const save = (text: string, attachments: MessageAttachment[] | null) =>
+      this.conversations.saveMessage(
+        conversation.id,
+        tenantId,
+        MessageDirection.Inbound,
+        MessageRole.User,
+        text,
+        undefined,
+        null,
+        attachments,
+      );
+
+    const photo = turn.image ? await this.storeImage(tenantId, turn.image) : null;
+    if (photo) await save('', [photo]);
+    let mediaReference = await this.resolveMedia(tenantId, turn);
+    const attachment = mediaReference ? await this.media.attachmentFor(tenantId, mediaReference) : null;
+    if (!mediaReference && photo?.url) mediaReference = { type: 'customer_photo', mediaId: photo.url };
+    for (const [i, text] of texts.entries()) {
+      const isLast = i === texts.length - 1;
+      await save(text, isLast && attachment ? [attachment] : null);
+    }
+
+    const started = Date.now();
+    const result = await this.turnRunner.run({
+      tenantId,
+      conversationId: conversation.id,
+      mode: 'demo',
+      source: opts.source,
+      mediaReference,
+      modelOverride: opts.modelOverride,
+      catalogPrompt: opts.catalogPrompt,
+    });
+
+    const before = previous.get(who.externalUserId);
+    previous.set(who.externalUserId, conversation.id);
+    return this.turnLog(scenario, index, turn, {
+      conversationId: conversation.id,
+      customerId: customer.id,
+      message: texts.join('\n'),
+      mediaReference,
+      result,
+      newConversation: before !== undefined && before !== conversation.id,
+      started,
+    });
+  }
+
+  /**
+   * The team's «/answer …» (`teamAnswer`), through the same service code as the Telegram command, in demo mode and
+   * pinned to the contact's open question (as a reply to its message in Telegram pins it). When the answer is to be
+   * passed on, the agent's follow-up turn runs at once (live, the Instagram poller would run it).
+   */
+  private async teamTurn(
+    scenario: SimulatorScenario,
+    index: number,
+    turn: SimulatorScenario['turns'][number],
+    who: ScenarioIdentity,
+    opts: { source: TraceSource; modelOverride?: string; catalogPrompt?: 'list' | 'overview' },
+    previous: Map<string, string>,
+    keptFacts: string[],
+  ): Promise<ScenarioTurnLog> {
+    const tenantId = scenario.tenantId;
+    const conversationId = previous.get(who.externalUserId);
+    if (!conversationId) throw new Error(`Turn ${index + 1}: a teamAnswer turn needs an earlier turn from the same contact`);
+    const [row]: Array<{ customer_id: string }> = await this.dataSource.query(
+      `SELECT customer_id FROM conversations WHERE id = $1 AND tenant_id = $2`,
+      [conversationId, tenantId],
+    );
+    const started = Date.now();
+    const team = await this.teamQuestions.answerFromTeam({ tenantId, text: turn.teamAnswer ?? '', mode: 'demo', conversationId });
+    keptFacts.push(...team.kept.filter((k) => !k.moved).map((k) => k.id));
+    const result = team.relayConversationId
+      ? await this.turnRunner.run({
+          tenantId,
+          conversationId: team.relayConversationId,
+          mode: 'demo',
+          source: opts.source,
+          modelOverride: opts.modelOverride,
+          catalogPrompt: opts.catalogPrompt,
+        })
+      : null;
+    return this.turnLog(scenario, index, turn, {
+      conversationId,
+      customerId: row?.customer_id ?? '',
+      message: `/answer ${turn.teamAnswer ?? ''}`.trim(),
+      mediaReference: undefined,
+      result,
+      newConversation: false,
+      started,
+      team,
+    });
+  }
+
+  /** One turn's log: what it produced, read back from the database, with its facts checked. */
+  private async turnLog(
+    scenario: SimulatorScenario,
+    index: number,
+    turn: SimulatorScenario['turns'][number],
+    t: {
+      conversationId: string;
+      customerId: string;
+      message: string;
+      mediaReference: { mediaId: string; type: string } | undefined;
+      /** Null for the team's answer when the agent had nothing to pass on. */
+      result: TurnRunResult | null;
+      newConversation: boolean;
+      started: number;
+      team?: TeamAnswerOutcome;
+    },
+  ): Promise<ScenarioTurnLog> {
+    const result: TurnRunResult = t.result ?? {
+      status: 'skipped',
+      messages: [],
+      handoff: null,
+      committed: { orderId: null, paymentDetailsSent: false },
+      agent: null,
+      traceId: '',
+    };
+    const relayed = result.committed.teamAnswersRelayed ?? [];
+    const outcome = {
+      ...(await this.outcome(scenario.tenantId, t.conversationId, t.customerId, result)),
+      newConversation: t.newConversation,
+      teamQuestion: result.committed.teamQuestion ? { number: result.committed.teamQuestion.number } : null,
+      teamTurn: t.team
+        ? { action: t.team.action, followUp: t.result !== null, relayed: relayed.length > 0, kept: t.team.kept }
+        : null,
+    };
+    const { expect, dropped } = mapLegacyExpect(turn.expect ?? {});
+    return {
+      turnIndex: index,
+      conversationId: t.conversationId,
+      message: t.message,
+      ...(t.mediaReference && { mediaReference: t.mediaReference }),
+      ...(turn.advanceHours && { advanceHours: turn.advanceHours }),
+      ...(turn.secondContact && { secondContact: true }),
+      status: result.status,
+      messages: result.messages,
+      handoff: result.handoff,
+      toolCalls: (result.agent?.steps ?? []).flatMap((s) =>
+        s.toolCalls.map((c) => ({ attempt: s.attempt, toolName: c.toolName, input: c.input })),
+      ),
+      attempts: result.agent?.attempts ?? [],
+      draft: draftForModel(outcome.draft),
+      orderPlaced: outcome.orderPlaced,
+      paymentDetailsSent: outcome.paymentDetailsSent,
+      ...(result.silentReason && { silentReason: result.silentReason }),
+      ...(result.engagement && { engagement: result.engagement }),
+      ...(outcome.lead && { lead: outcome.lead }),
+      ...(result.committed.leadCard && { leadCard: result.committed.leadCard }),
+      ...(result.committed.leadUpdate && { leadUpdate: result.committed.leadUpdate }),
+      ...(result.committed.teamQuestion && { teamQuestion: result.committed.teamQuestion }),
+      ...(t.team && {
+        team: {
+          message: t.message,
+          reply: t.team.reply,
+          action: t.team.action,
+          kept: t.team.kept.map((k) => ({ number: k.number, scope: k.scope, text: k.text })),
+          followUp: t.result !== null,
+        },
+      }),
+      ...(relayed.length > 0 && { relayed }),
+      shortlist: outcome.shortlist ?? [],
+      assertions: [...evaluateExpect(expect, outcome), ...implicitChecks(outcome, expect)],
+      lookFor: lookFor(expect, turn.expect?.note),
+      legacyDropped: dropped,
+      model: result.agent?.model ?? null,
+      usage: result.agent?.usage ?? null,
+      durationMs: Date.now() - t.started,
+      traceId: result.traceId,
+    };
   }
 
   /** Delete everything the simulated customer left behind in this tenant. */
@@ -237,6 +394,17 @@ export class ScenarioRunner {
     );
     await this.dataSource.query(`DELETE FROM checkout_sessions WHERE conversation_id IN (${conversations})`, params);
     await this.dataSource.query(`DELETE FROM lead_briefs WHERE conversation_id IN (${conversations})`, params);
+    // The team's facts from these conversations or about this contact (a run killed before its own cleanup), then the
+    // questions: a store fact a scenario kept would reach every chat of the store.
+    await this.dataSource.query(
+      `DELETE FROM team_facts
+        WHERE tenant_id = $2
+          AND (conversation_id IN (${conversations})
+               OR customer_id IN (SELECT id FROM customers WHERE external_user_id = $1 AND tenant_id = $2)
+               OR question_id IN (SELECT id FROM team_questions WHERE conversation_id IN (${conversations})))`,
+      params,
+    );
+    await this.dataSource.query(`DELETE FROM team_questions WHERE conversation_id IN (${conversations})`, params);
     await this.dataSource.query(`DELETE FROM messages WHERE conversation_id IN (${conversations})`, params);
     await this.dataSource.query(`DELETE FROM conversation_state WHERE conversation_id IN (${conversations})`, params);
     await this.dataSource.query(
@@ -322,6 +490,11 @@ export class ScenarioRunner {
     );
     await this.dataSource.query(
       `UPDATE checkout_sessions SET created_at = created_at ${back}, updated_at = updated_at ${back}
+        WHERE conversation_id IN (${conversations})`,
+      params,
+    );
+    await this.dataSource.query(
+      `UPDATE team_questions SET asked_at = asked_at ${back}, answered_at = answered_at ${back}
         WHERE conversation_id IN (${conversations})`,
       params,
     );

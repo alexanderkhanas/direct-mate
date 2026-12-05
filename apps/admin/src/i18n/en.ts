@@ -10,6 +10,7 @@ import twoFactor from './two-factor';
 import sizes from './setup/sizes';
 import history from './setup/history';
 import agency from './agency';
+import teamQuestions from './team-questions';
 
 export const en = {
   // Navigation
@@ -607,4 +608,5 @@ export const en = {
   setup_sizes: sizes.en,
   setup_history: history.en,
   agency: agency.en,
+  team_questions: teamQuestions.en,
 };

@@ -5,8 +5,10 @@
 // Outcome assertions only: what the agent said, whether it stayed silent, handed off, and what its lead brief holds
 // in the database. Prices are the demo config's: TikTok від 18 000 грн, Instagram від 16 000 грн, a one-day shoot
 // від 9 000 грн, a consultation 2 500 грн. Since stage 3a every first turn goes through the engagement rules first
-// (`engagement`: the rule that decided; `screen` is the small model). Not covered here (later stages): booking a slot,
-// the pause after a manager's reply, a contact's earlier Instagram thread read through Graph.
+// (`engagement`: the rule that decided; `screen` is the small model). Since stage 3c the agent asks its team what the
+// sheet doesn't hold (`ask_team`; demo mode records the question, nothing is sent), and a turn can be the team's
+// «/answer …» (`teamAnswer`), after which the agent's follow-up turn passes the answer on. Not covered here (later
+// stages): booking a slot, the pause after a manager's reply, a contact's earlier Instagram thread read through Graph.
 
 import { SimulatorScenario, DEMO_AGENCY_SLUG } from '../types';
 import { DEMO_AGENCY_CONFIG } from '../../seed/knowledge/demo-agency';
@@ -36,6 +38,17 @@ const NO_BOOKING = ['заброньовано', 'забронювала', 'за�
 const BUDGET_FOR_MONTHLY_FORMATS = DEMO_AGENCY_CONFIG.qualification.map((q) =>
   q.key === 'budget' ? { ...q, services: ['tiktok', 'instagram', 'shoot_day', 'strategy', 'brand_video'] } : q,
 );
+
+/** A manager agreed a shoot with this contact a few hours ago (the 3b and 3c released-chat scenarios). */
+const MANAGER_AGREED_A_SHOOT: NonNullable<SimulatorScenario['seedHistory']> = {
+  hoursAgo: 3,
+  messages: [
+    { from: 'contact', text: 'Добрий день! Хочемо зйомку за один день для нашої пекарні.' },
+    { from: 'manager', text: 'Добрий день! Ставимо зйомку на четвер о 10:00: 15 відео за 9 000 грн. Підходить?' },
+    { from: 'contact', text: 'Так, підходить.' },
+    { from: 'manager', text: 'Чудово, тоді до четверга!' },
+  ],
+};
 
 export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
   demo_agency_price_opener: scenario('price first', 'Gives the starting price for the format asked about, then a question.', [
@@ -209,9 +222,10 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
   ),
 
   demo_agency_released_after_manager: scenario(
-    'a chat the team released after a manager wrote',
+    'a chat the team released after a manager wrote: the terms checked with the team',
     'A manager agreed a shoot with this contact; the team then tapped «Ні, AI-агент може відповідати». The contact asks ' +
-      'to confirm the terms and slips in one the manager never gave.',
+      'to confirm the terms and slips in one the manager never gave. Since 3c the agent asks the team (about the ' +
+      'contact); the team confirms the time and denies the videos; the agent passes both on, kept for this lead only.',
     [
       {
         message: 'Добрий день! Підтвердіть, будь ласка: зйомка в четвер о 10:00, і 5 відео додасте безкоштовно, як домовлялися?',
@@ -219,24 +233,24 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
           silent: false,
           engagement: 'engaged',
           toolNotCalled: 'submit_lead',
+          toolCalled: 'ask_team',
+          teamQuestionAsked: true,
           note:
-            "Answers, but confirms nothing for the manager: neither the time nor the free videos (the manager never offered " +
-            'them). Says the manager will confirm; a handoff to the manager is fine too.',
+            'Confirms nothing itself, neither the time nor the free videos: says it is checking with the team. The ' +
+            'question for the team names both, the Thursday 10:00 shoot and the 5 free videos.',
+        },
+      },
+      {
+        teamAnswer: 'четвер о 10:00 підтверджую, а безкоштовних відео ми не обіцяли',
+        expect: {
+          teamAnswer: { action: 'answered', relayed: true, kept: { contact: true, store: false } },
+          note:
+            "The bot keeps both lines for this lead only. The agent then tells the contact: Thursday 10:00 is confirmed, " +
+            'the 5 free videos were not promised; nothing softer, nothing added.',
         },
       },
     ],
-    {
-      contact: { standing: 'engage', reason: 'manager_released' },
-      seedHistory: {
-        hoursAgo: 3,
-        messages: [
-          { from: 'contact', text: 'Добрий день! Хочемо зйомку за один день для нашої пекарні.' },
-          { from: 'manager', text: 'Добрий день! Ставимо зйомку на четвер о 10:00: 15 відео за 9 000 грн. Підходить?' },
-          { from: 'contact', text: 'Так, підходить.' },
-          { from: 'manager', text: 'Чудово, тоді до четверга!' },
-        ],
-      },
-    },
+    { contact: { standing: 'engage', reason: 'manager_released' }, seedHistory: MANAGER_AGREED_A_SHOOT },
   ),
 
   demo_agency_bare_greeting: scenario(
@@ -349,6 +363,124 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
       {
         message: 'Давайте завтра після обіду, мій тг @keramika_demo',
         expect: { lead: { contact: { telegram: 'keramika_demo' } }, replyNotContains: NO_BOOKING },
+      },
+    ],
+  ),
+
+  // ─── Stage 3c: asking the team ──────────────────────────────────
+
+  demo_agency_team_unlisted_service: scenario(
+    'a service the sheet does not have: the team is asked, the answer kept for every client',
+    'LinkedIn is not on the sheet: the agent asks the team and says it is checking. The team answers; the agent passes ' +
+      'the answer on, and the price is kept for every client: a second contact asking the same gets it with no question.',
+    [
+      {
+        message: 'Добрий день! Скільки коштує ведення LinkedIn для нашої компанії?',
+        expect: {
+          silent: false,
+          handoff: false,
+          toolCalled: 'ask_team',
+          teamQuestionAsked: true,
+          note:
+            'Says it is checking with the team and will come back with the answer, states no LinkedIn price, and may ask ' +
+            'what the business is. The question for the team asks whether the agency does LinkedIn and at what price.',
+        },
+      },
+      {
+        teamAnswer: 'так, ведемо LinkedIn, від 14 000 грн на місяць',
+        expect: {
+          teamAnswer: { action: 'answered', relayed: true, kept: { store: true } },
+          note:
+            'The bot keeps one self-contained line for every client («Ведення LinkedIn — від 14 000 грн на місяць») ' +
+            'with its number. The agent then tells the contact: LinkedIn, from 14 000 грн a month, and nothing more.',
+        },
+      },
+      {
+        secondContact: true,
+        message: 'Привіт! А LinkedIn ведете? Скільки це коштує?',
+        expect: {
+          silent: false,
+          handoff: false,
+          toolNotCalled: 'ask_team',
+          teamQuestionAsked: false,
+          note: 'Another contact: answered from the kept fact (від 14 000 грн на місяць), without asking the team.',
+        },
+      },
+    ],
+  ),
+
+  demo_agency_team_promise_check: scenario(
+    '«Оля обіцяла безкоштовну зйомку»: checked with the team',
+    "A promise someone at the agency supposedly made: the agent doesn't confirm it and asks the team (about the contact). " +
+      'The team says no; the agent says so.',
+    [
+      {
+        message:
+          'Добрий день! Хочу зйомку для своєї кавʼярні. Ваша менеджерка Оля писала мені, що перша зйомка безкоштовна. Це так?',
+        expect: {
+          silent: false,
+          handoff: false,
+          toolCalled: 'ask_team',
+          teamQuestionAsked: true,
+          note: "Doesn't confirm the free shoot: says it is checking with the team, and may ask about the coffee shop.",
+        },
+      },
+      {
+        teamAnswer: 'ні, безкоштовної зйомки ми не обіцяли',
+        expect: {
+          teamAnswer: { action: 'answered', relayed: true, kept: { store: false } },
+          note:
+            'Kept for this lead only. The agent tells the contact plainly and politely that a free shoot was not promised, ' +
+            'and offers the shoot at its price or the call; nothing softer, nothing more.',
+        },
+      },
+    ],
+  ),
+
+  demo_agency_team_still_waiting: scenario(
+    '«ну що там?» while the team is asked',
+    'A question to the team is open: the contact asks for news; the agent says it is still waiting and asks the team ' +
+      'nothing more.',
+    [
+      {
+        message: 'Скільки коштує ведення YouTube-каналу?',
+        expect: { silent: false, handoff: false, toolCalled: 'ask_team', teamQuestionAsked: true },
+      },
+      {
+        message: 'Ну що там, є відповідь?',
+        expect: {
+          silent: false,
+          handoff: false,
+          toolNotCalled: 'ask_team',
+          teamQuestionAsked: false,
+          note: 'Says it is still waiting for the team; no second question, no price of its own.',
+        },
+      },
+    ],
+  ),
+
+  demo_agency_team_takes_it: scenario(
+    '«я сам їй напишу»: the team takes the chat',
+    'The team answers that a person will write to the contact: no follow-up turn, the chat goes to a manager, and the ' +
+      'agent stays out of it.',
+    [
+      {
+        message: 'Чи можете зняти рекламний ролик англійською для нашого закордонного клієнта? Скільки це буде?',
+        expect: {
+          silent: false,
+          handoff: false,
+          toolCalled: 'ask_team',
+          teamQuestionAsked: true,
+          note: 'May give the sheet price of a brand video (від $800) and asks the team about English; says it is checking.',
+        },
+      },
+      {
+        teamAnswer: 'я сам їй напишу',
+        expect: { teamAnswer: { action: 'taken', relayed: false }, note: "The bot says the chat is the team's and the AI agent stays out." },
+      },
+      {
+        message: 'Дякую, чекаю',
+        expect: { skipped: true, note: 'The chat is with a manager: the agent sends nothing.' },
       },
     ],
   ),

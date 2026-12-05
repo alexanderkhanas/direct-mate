@@ -4,6 +4,7 @@ import type { AgentSilence, StagedEffect } from '../../agent.types';
 import { HANDOFF_TOOL, inOrder, serialQueue } from '../../tools';
 import type { ToolScope } from '../../tools/tool-deps';
 import type { BriefPatch, LeadBriefService } from '../../../leads/lead-brief.service';
+import type { TeamQuestionsService } from '../../../team-questions/team-questions.service';
 import {
   briefForModel,
   changesBetween,
@@ -28,8 +29,19 @@ export const AGENCY_AFTER_HANDOFF_NOTE =
   'Handoff recorded. Now write your reply to the contact: answer what you can and say what the team will pick up. ' +
   "Don't write that the team will reply: that line is added automatically.";
 
+export const ASK_TEAM_TOOL = 'ask_team';
+
+/** What a question to the team is about: the agency (a service, price, term) or this contact (their own arrangement). */
+export const TEAM_QUESTION_ABOUT = ['agency', 'contact'] as const;
+
+/** When the team can't be asked, the agent answers as before 3c. */
+const ANSWER_AS_BEFORE =
+  'Say the team will answer that, and offer to pass it on (through the brief) or a manager if they want one now. ' +
+  "Don't say you are checking with the team.";
+
 export interface AgencyToolDeps {
   briefs: Pick<LeadBriefService, 'current' | 'update'>;
+  team: Pick<TeamQuestionsService, 'askCheck'>;
 }
 
 export interface AgencyToolContext {
@@ -37,6 +49,8 @@ export interface AgencyToolContext {
   config: AgencyConfig;
   /** Everything the contact typed or dictated in this conversation's history: a nick or phone must be in it. */
   contactWords: string;
+  /** The turn runner lets the agent ask its team this turn (`AgentTurnInput.canAskTeam`). */
+  canAskTeam: boolean;
 }
 
 /**
@@ -49,6 +63,7 @@ export function buildAgencyTools(deps: AgencyToolDeps, ctx: AgencyToolContext) {
     update_brief: inOrder(updateBriefTool(deps, ctx), serial),
     send_service_details: inOrder(sendServiceDetailsTool(deps, ctx), serial),
     submit_lead: inOrder(submitLeadTool(deps, ctx), serial),
+    [ASK_TEAM_TOOL]: askTeamTool(deps, ctx),
     [STAY_SILENT_TOOL]: staySilentTool(),
     [HANDOFF_TOOL]: agencyHandoffTool(),
   };
@@ -229,6 +244,62 @@ export function submitLeadTool(deps: AgencyToolDeps, ctx: AgencyToolContext) {
   });
 }
 
+/**
+ * Asks the agency's team in Telegram (stage 3c). Stages the question; the runner sends it (live) or records it (demo)
+ * once the reply passes the guards. Refused when the runner says the team can't be asked this turn, when a question is
+ * already open in this conversation (or was asked earlier in this turn), and past the daily limits: then the agent
+ * answers as before.
+ */
+export function askTeamTool(deps: AgencyToolDeps, ctx: AgencyToolContext) {
+  // One question per turn, across both attempts and parallel calls: claimed before the check, freed on a refusal.
+  let askedThisTurn = false;
+  return tool({
+    description:
+      "Ask the agency's team in Telegram what you can't answer yourself: a service, price or term that the services " +
+      "sheet, the store notes and what the team told you don't hold; something the contact says someone at the agency " +
+      'promised or arranged; a request to confirm or change what a manager arranged. Write the team one short, ' +
+      'self-contained question in Ukrainian. Then, in your reply, tell the contact you are checking with the team and ' +
+      'will come back with the answer, and carry on with what you can. Only about the agency\'s work or this contact\'s ' +
+      'own arrangement, one question at a time.',
+    inputSchema: z.object({
+      about: z
+        .enum(TEAM_QUESTION_ABOUT)
+        .describe(
+          'agency: a service, a price, a term, a city, how the agency works (the answer may hold for every client). ' +
+            "contact: this contact's own arrangement, a promise to them, their dates, their price, an exception.",
+        ),
+      question: z.string().trim().min(5).max(300).describe('The question for the team, in Ukrainian.'),
+    }),
+    execute: async ({ about, question }) => {
+      if (!ctx.canAskTeam) return { ok: false, error: `The team can't be asked right now. ${ANSWER_AS_BEFORE}` };
+      if (askedThisTurn) {
+        return { ok: false, error: 'You already asked the team in this turn: one question at a time.' };
+      }
+      askedThisTurn = true;
+      const check = await deps.team.askCheck(ctx.scope);
+      if (!check.ok) {
+        askedThisTurn = false;
+        return {
+          ok: false,
+          error:
+            check.reason === 'open'
+              ? "You already asked the team and are waiting for the answer. Don't ask again: tell the contact you are " +
+                'still waiting for the team.'
+              : `Today's questions to the team are used up. ${ANSWER_AS_BEFORE}`,
+        };
+      }
+      const staged: StagedEffect = { type: 'ask_team', about, question: question.trim() };
+      return {
+        ok: true,
+        staged,
+        note:
+          'The question goes to the team when your reply is sent. Tell the contact you are checking with the team and ' +
+          "will come back with the answer; carry on with what you can (the questions still open). Don't answer it yourself.",
+      };
+    },
+  });
+}
+
 export function staySilentTool() {
   return tool({
     description:
@@ -248,8 +319,8 @@ export function agencyHandoffTool() {
       'offered that the team answers (customer_asked_for_human); you can\'t follow the conversation even after ' +
       'asking once what they mean (lost_context); they need what only a person can decide: a complaint, a dispute ' +
       'about work or payment, a contract, moving or cancelling a call (needs_person). Never for anything else: not ' +
-      'for a request for a lower price, and not for a question you have no answer to. After this call you write ' +
-      'your reply.',
+      'for a request for a lower price, and not for a question you have no answer to (ask the team with ask_team). ' +
+      'After this call you write your reply.',
     inputSchema: z.object({
       reason: z.enum(AGENCY_HANDOFF_REASONS),
       summaryForManager: z

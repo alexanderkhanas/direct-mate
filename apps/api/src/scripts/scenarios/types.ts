@@ -105,6 +105,19 @@ export interface SimulatorTurnExpect {
     /** This turn sent (or, outside live, would send) the team «➕ Доповнення до заявки» for a brief already with them. */
     updateSent?: boolean;
   };
+  /** The turn was skipped: a manager has the chat (the team took it, or a handoff left it with them). */
+  skipped?: boolean;
+  /** This turn put a question to the agency's team (`ask_team` committed; demo mode records it and sends nothing). */
+  teamQuestionAsked?: boolean;
+  /**
+   * A `teamAnswer` turn: what the team's message did (`answered`, `taken`, `facts`, `listed`, `asked_back`, `late`,
+   * `failed`), whether the agent's follow-up turn passed the answer on (`relayed`), and which scopes got a fact.
+   */
+  teamAnswer?: {
+    action?: 'answered' | 'taken' | 'facts' | 'listed' | 'asked_back' | 'late' | 'failed';
+    relayed?: boolean;
+    kept?: { store?: boolean; contact?: boolean };
+  };
   /** What to look for in this turn's reply, in plain words: the reader judges it (shown first among the notes). */
   note?: string;
 
@@ -147,8 +160,18 @@ export interface SimulatorTurn {
    * Inbound message text. Pass a string for a single message, or an array
    * to simulate multiple messages that Instagram's 5-second debounce would
    * combine into one engine call (joined with '\n', matching production).
+   * Leave it out for a `teamAnswer` turn.
    */
-  message: string | string[];
+  message?: string | string[];
+  /**
+   * Instead of a contact's message, the agency team's «/answer …» in Telegram (the text after the command). It goes
+   * through the same code as the command (`TeamQuestionsService.answerFromTeam`, demo mode), pinned to the open
+   * question of this turn's contact as a reply to its message would be; when the answer is to be passed on, the
+   * agent's follow-up turn runs next and is logged with it.
+   */
+  teamAnswer?: string;
+  /** The turn comes from a second simulated contact (another customer of the same store): a store fact reaching them. */
+  secondContact?: boolean;
   mediaReference?: { mediaId: string; type: string };
   /**
    * If true and mediaReference.type === 'customer_photo', the simulator

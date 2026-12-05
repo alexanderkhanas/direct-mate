@@ -230,3 +230,54 @@ describe('agency outcomes: silence and the lead brief', () => {
     expect(implicitChecks(failed, {}).find((a) => a.field === 'implicit.noFailureHandoff')!.pass).toBe(false);
   });
 });
+
+describe('asking the team (stage 3c)', () => {
+  const ASKED: TurnOutcome = { ...OUTCOME, teamQuestion: { number: 12 } };
+  const TEAM_ANSWERED: TurnOutcome = {
+    ...OUTCOME,
+    teamTurn: { action: 'answered', followUp: true, relayed: true, kept: [{ scope: 'store' }] },
+  };
+  const TAKEN: TurnOutcome = {
+    ...OUTCOME,
+    status: 'skipped',
+    messages: [],
+    teamTurn: { action: 'taken', followUp: false, relayed: false, kept: [] },
+  };
+
+  it('checks whether the turn put a question to the team', () => {
+    expect(failures({ teamQuestionAsked: true }, ASKED)).toEqual([]);
+    expect(failures({ teamQuestionAsked: false }, OUTCOME)).toEqual([]);
+    expect(failures({ teamQuestionAsked: true }, OUTCOME)).toEqual(['teamQuestionAsked']);
+    expect(evaluateExpect({ teamQuestionAsked: false }, ASKED)[0]).toMatchObject({ actual: '№12' });
+  });
+
+  it("checks what the team's answer did, whether it was passed on, and the scopes it kept", () => {
+    expect(failures({ teamAnswer: { action: 'answered', relayed: true, kept: { store: true, contact: false } } }, TEAM_ANSWERED)).toEqual([]);
+    expect(failures({ teamAnswer: { action: 'taken', relayed: true, kept: { contact: true } } }, TEAM_ANSWERED)).toEqual([
+      'teamAnswer.action',
+      'teamAnswer.kept.contact',
+    ]);
+    expect(failures({ teamAnswer: { relayed: true } }, TAKEN)).toEqual(['teamAnswer.relayed']);
+    expect(failures({ teamAnswer: { action: 'answered' } }, OUTCOME)).toEqual(['teamAnswer.action']);
+  });
+
+  it("accepts a skipped turn when it expects one, or for the team's answer with nothing to pass on", () => {
+    const answered = (o: TurnOutcome, e: Parameters<typeof implicitChecks>[1] = {}) =>
+      implicitChecks(o, e).find((a) => a.field === 'implicit.answered')!;
+    expect(answered(TAKEN).pass).toBe(true);
+    expect(answered(TAKEN).expected).toBe('replied, handed_off or skipped');
+    const skipped: TurnOutcome = { ...OUTCOME, status: 'skipped', messages: [] };
+    expect(answered(skipped).pass).toBe(false);
+    expect(answered(skipped, { skipped: true }).pass).toBe(true);
+    expect(failures({ skipped: true }, skipped)).toEqual([]);
+    expect(failures({ skipped: true }, OUTCOME)).toEqual(['skipped']);
+    // A team's answer whose follow-up turn should have run but was skipped is still flagged.
+    const notRun: TurnOutcome = { ...skipped, teamTurn: { action: 'answered', followUp: true, relayed: false, kept: [] } };
+    expect(answered(notRun).pass).toBe(false);
+  });
+
+  it('counts a question that could not be recorded as a failure handoff', () => {
+    const failed: TurnOutcome = { ...OUTCOME, status: 'handed_off', handoff: { reason: 'team_question_failed', summaryForManager: null } };
+    expect(implicitChecks(failed, {}).find((a) => a.field === 'implicit.noFailureHandoff')?.pass).toBe(false);
+  });
+});

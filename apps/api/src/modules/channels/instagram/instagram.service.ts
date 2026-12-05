@@ -19,6 +19,7 @@ import { IntegrationsService } from '../../integrations/integrations.service';
 import { Connection } from '../../integrations/entities/connection.entity';
 import { TelegramService } from '../../notifications/telegram.service';
 import { LearningObserverService } from '../../screenshot-training/learning-observer.service';
+import { TeamQuestionsService } from '../../team-questions/team-questions.service';
 import { CryptoService } from '../../../common/crypto.service';
 import { returnedRows } from '../../../common/db';
 import { igAccountOf } from '../../integrations/ig-account';
@@ -162,6 +163,7 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
     private readonly contentMedia: ContentMediaService,
     private readonly voice: VoiceMessagesService,
     private readonly engagement: EngagementService,
+    private readonly teamQuestions: TeamQuestionsService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -685,6 +687,12 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
       this.logger.log(`Manager reply detected → conversation ${conversation.id} set to human_in_control`);
     }
     await this.setAutoResumeDeadline(conversation.id, await this.managerPauseMs(tenantId, conversation, settings));
+    // The manager has the contact now: a question the agent put to the team here is theirs (stage 3c).
+    if (profileRunner(settings.profile)?.teamQuestions) {
+      await this.teamQuestions
+        .managerWrote(tenantId, conversation.id)
+        .catch((err) => this.logger.warn(`Closing the team question of ${conversation.id} failed: ${(err as Error).message}`));
+    }
   }
 
   /**

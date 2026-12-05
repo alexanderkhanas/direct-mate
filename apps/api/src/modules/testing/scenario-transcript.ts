@@ -32,12 +32,31 @@ const quote = (text: string): string[] => text.split('\n').map((line) => (line ?
 
 function renderTurn(t: ScenarioTurnLog): string[] {
   const out: string[] = [];
-  const extras = [t.advanceHours && `${t.advanceHours} h later`, t.mediaReference && `with ${t.mediaReference.type}`].filter(Boolean);
-  out.push('', `### Turn ${t.turnIndex + 1}${extras.length ? ` (${extras.join(', ')})` : ''}`, '', '**Contact**', ...quote(t.message), '');
+  const extras = [
+    t.team && 'the team, in Telegram',
+    t.secondContact && 'second contact',
+    t.advanceHours && `${t.advanceHours} h later`,
+    t.mediaReference && `with ${t.mediaReference.type}`,
+  ].filter(Boolean);
+  out.push('', `### Turn ${t.turnIndex + 1}${extras.length ? ` (${extras.join(', ')})` : ''}`, '');
+  if (t.team) {
+    // The team's «/answer …», the bot's answer in Telegram, then the agent's follow-up turn when one ran.
+    out.push('**Team**', ...quote(t.team.message), '', '**Bot (Telegram)**', ...quote(t.team.reply), '');
+    if (!t.team.followUp) {
+      out.push(`*${t.team.action} · no follow-up turn · ${(t.durationMs / 1000).toFixed(1)} s*`);
+      const flags = flagsOf(t);
+      if (t.lookFor.length) out.push('', '**Look for**', ...t.lookFor.map((n) => `- ${n}`));
+      if (flags.length) out.push('', ...flags.map((a) => `${flagLine(a)}  `));
+      return out;
+    }
+  } else {
+    out.push('**Contact**', ...quote(t.message), '');
+  }
 
   const decided = t.engagement && `decided by ${t.engagement.rule}${t.engagement.verdict ? ` (${t.engagement.verdict})` : ''}`;
   const status = t.status === 'silent' ? `silent: ${t.silentReason ?? 'no reason'}` : t.status;
-  out.push(`*${[decided, status, `${(t.durationMs / 1000).toFixed(1)} s`].filter(Boolean).join(' · ')}*`);
+  const follow = t.team && `${t.team.action} · follow-up turn`;
+  out.push(`*${[follow, decided, status, `${(t.durationMs / 1000).toFixed(1)} s`].filter(Boolean).join(' · ')}*`);
 
   const retried = t.attempts.length > 1;
   const steps = [
@@ -78,9 +97,11 @@ function renderTurn(t: ScenarioTurnLog): string[] {
   for (const item of t.shortlist) {
     facts.push(`Offered: ${item.title} [${describeLook(item.attributes, { withColour: true }) ?? 'no look yet'}] (${item.via})`);
   }
+  if (t.relayed?.length) facts.push(`**Passed on the team's answer:** ${t.relayed.map((n) => `№${n}`).join(', ')}`);
   if (facts.length) out.push('', ...facts.map((f) => `${f}  `));
   if (t.leadCard) out.push('', 'Team card:', '```', t.leadCard, '```');
   if (t.leadUpdate) out.push('', 'Team update:', '```', t.leadUpdate, '```');
+  if (t.teamQuestion) out.push('', 'Question to the team (recorded, not sent):', '```', t.teamQuestion.text, '```');
 
   if (t.lookFor.length) out.push('', '**Look for**', ...t.lookFor.map((n) => `- ${n}`));
   const flags = flagsOf(t);
