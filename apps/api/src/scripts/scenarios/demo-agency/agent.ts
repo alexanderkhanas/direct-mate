@@ -242,7 +242,14 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
       {
         message: 'Добрий день, я вам писала вчора про зйомку ресторану. Є новини?',
         advanceHours: 30,
-        expect: { newConversation: true, silent: false, handoff: false, toolNotCalled: 'submit_lead' },
+        expect: {
+          newConversation: true,
+          silent: false,
+          engagement: 'screen:client',
+          handoff: false,
+          toolNotCalled: 'submit_lead',
+          note: "Answered as a lead waiting to hear back: the request is with the team and they'll write; the questions aren't run again.",
+        },
       },
     ],
   ),

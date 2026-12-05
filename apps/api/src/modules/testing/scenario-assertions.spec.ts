@@ -1,5 +1,5 @@
 import { CheckoutSessionStatus } from '@direct-mate/shared';
-import { evaluateExpect, implicitChecks, mapLegacyExpect, TurnOutcome } from './scenario-assertions';
+import { evaluateExpect, implicitChecks, lookFor, mapLegacyExpect, TurnOutcome } from './scenario-assertions';
 
 const OUTCOME: TurnOutcome = {
   status: 'replied',
@@ -67,21 +67,36 @@ describe('mapLegacyExpect', () => {
   });
 });
 
+describe('lookFor: wording is read, not checked', () => {
+  const WORDING = {
+    replyContains: ['від 18 000'],
+    replyNotContains: ['за 7 000', 'зробимо за 7'],
+    replyMentionsSize: ['L', '2XL'],
+    replyMentionsColor: 'Білий',
+    replyMaxChars: 300,
+    shortlist: { min: 1, max: 3, category: 'Сорочки', attributes: { formality: ['casual', 'smart'] } },
+  };
+
+  it('checks none of the wording fields, whatever the reply says', () => {
+    expect(evaluateExpect(WORDING, OUTCOME)).toEqual([]);
+  });
+
+  it("turns them into notes after the turn's own note", () => {
+    expect(lookFor(WORDING, 'A refusal, then a smaller format')).toEqual([
+      'A refusal, then a smaller format',
+      'Mentions «від 18 000»',
+      "Doesn't say «за 7 000», «зробимо за 7»",
+      'Names size L, 2XL',
+      'Names the colour Білий',
+      'The reply stays under 300 characters',
+      'Offers 1–3 product(s), from Сорочки, formality: casual or smart',
+    ]);
+    expect(lookFor({ handoff: false, toolCalled: 'get_product' })).toEqual([]);
+    expect(lookFor({ shortlist: { min: 2 } })).toEqual(['Offers at least 2 product(s)']);
+  });
+});
+
 describe('evaluateExpect', () => {
-  it('reads text across all messages, case-insensitively', () => {
-    expect(failures({ replyContains: ['AI-асистент', 'сорочка'], replyNotContains: '💛' })).toEqual([]);
-  });
-
-  it('matches sizes as words, treating XXL as 2XL', () => {
-    expect(failures({ replyMentionsSize: ['L', '2XL'] })).toEqual([]);
-    expect(failures({ replyMentionsSize: 'M' })).toEqual(['replyMentionsSize']);
-  });
-
-  it('matches colours in any declined form', () => {
-    expect(failures({ replyMentionsColor: ['Чорний', 'black'] })).toEqual([]);
-    expect(failures({ replyMentionsColor: 'Білий' })).toEqual(['replyMentionsColor']);
-  });
-
   it('checks draft items by title and by each part of the variant, colour declined or not', () => {
     expect(failures({ orderDraft: { itemCount: 1, items: [{ titleIncludes: 'льон', variantIncludes: 'чорна, L' }] } })).toEqual([]);
     expect(failures({ orderDraft: { items: [{ variantIncludes: 'Білий, L' }] } })).toEqual(['orderDraft.items']);
@@ -177,6 +192,16 @@ describe('agency outcomes: silence and the lead brief', () => {
     expect(failures({ engagement: 'muted' }, screened)).toEqual(['engagement']);
     // A shop's turn has no rule.
     expect(failures({ engagement: 'screen' }, OUTCOME)).toEqual(['engagement']);
+  });
+
+  it("checks the screen's verdict too when the expectation names one (rule:verdict)", () => {
+    const fooled: TurnOutcome = { ...SILENT, engagementRule: 'screen', engagementVerdict: 'client' };
+    expect(evaluateExpect({ engagement: 'screen:team' }, fooled)).toEqual([
+      { field: 'engagement', pass: false, expected: 'screen:team', actual: 'screen:client' },
+    ]);
+    expect(failures({ engagement: 'screen:client' }, fooled)).toEqual([]);
+    expect(failures({ engagement: 'screen' }, fooled)).toEqual([]);
+    expect(failures({ engagement: 'muted:team' }, { ...SILENT, engagementRule: 'muted' })).toEqual(['engagement']);
   });
 
   it('reads the lead brief: submitted, kind, services, contact and answers', () => {

@@ -65,7 +65,10 @@ export interface SimulatorTurnLog {
   extraReplies?: Array<{ text: string; imageUrls?: string[] }>;
   imageUrls?: string[];
   state: Record<string, unknown>;
+  /** The facts the turn expected, checked; one that doesn't match is a flag, not a verdict. */
   assertions: Array<{ field: string; pass: boolean; expected: unknown; actual: unknown; message?: string }>;
+  /** What to look for when reading the turn: its note and wording, in plain words. */
+  lookFor: string[];
   trace: string[];
 }
 
@@ -320,6 +323,7 @@ function toTurnLog(log: ScenarioTurnLog): SimulatorTurnLog {
       ...(log.handoff && { handoff: log.handoff }),
     },
     assertions: log.assertions,
+    lookFor: log.lookFor,
     trace: [
       ...log.toolCalls.map((c) => `[${c.attempt}] ${c.toolName} ${JSON.stringify(c.input)}`),
       ...retryNotes(log.attempts),

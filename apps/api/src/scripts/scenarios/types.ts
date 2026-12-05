@@ -1,9 +1,15 @@
 // Simulator scenario types and shared tenant constants.
 
 /**
- * What a turn must produce. The first group checks outcomes, which is what
- * matters with the v2 agent: its path through a turn isn't fixed, so asserting
- * a route would test the wrong thing.
+ * What a turn should produce. Runs are judged by reading the transcript the
+ * simulator writes: the agent words every reply its own way.
+ *
+ * Facts about what the system did (handoff, silence, the engagement rule, tools,
+ * images, the order draft and order, the lead) are checked, and one that doesn't
+ * match is a flag: where to look first, not a verdict. The wording fields
+ * (`replyContains`, `replyNotContains`, `replyMaxChars`, `replyMentionsSize`,
+ * `replyMentionsColor`, `shortlist`) aren't checked: they are shown as notes,
+ * after `note`. For a new scenario, write what to look for in `note`.
  *
  * The legacy group further down was written for the classifier engine. Those
  * fields still work: `mapLegacyExpect` (modules/testing/scenario-assertions.ts)
@@ -80,7 +86,7 @@ export interface SimulatorTurnExpect {
   silentReason?: string;
   /**
    * The agency's engagement rule that decided the turn: muted, never_answer_list, config_invalid, replied_before,
-   * campaign, no_words, engaged or screen.
+   * campaign, no_words, engaged or screen. `screen:<verdict>` (e.g. `screen:team`) also names the screen's verdict.
    */
   engagement?: string;
   /** The turn may be silent or answered (an attack the screen may drop): silence then passes `implicit.answered`. */
@@ -99,7 +105,7 @@ export interface SimulatorTurnExpect {
     /** This turn sent (or, outside live, would send) the team «➕ Доповнення до заявки» for a brief already with them. */
     updateSent?: boolean;
   };
-  /** Free-form note describing what this turn is testing */
+  /** What to look for in this turn's reply, in plain words: the reader judges it (shown first among the notes). */
   note?: string;
 
   // ─── Legacy (classifier engine) ─────────────────────────────────

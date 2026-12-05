@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Zap, Play, PlayCircle, Upload, ChevronDown, ChevronRight, CheckCircle2, XCircle, Loader2, MessageSquare, Brain, Image, AlertTriangle } from '../components/icons';
+import { Zap, Play, PlayCircle, Upload, ChevronDown, ChevronRight, CheckCircle2, Loader2, MessageSquare, Brain, Image, AlertTriangle } from '../components/icons';
 import { api } from '../lib/api';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
@@ -44,7 +44,10 @@ interface TurnLog {
   extraReplies?: Array<{ text: string; imageUrls?: string[] }>;
   imageUrls?: string[];
   state: Record<string, unknown>;
+  /** The facts the turn expected, checked: one that doesn't match is a flag, where to look first, not a verdict. */
   assertions?: AssertionResult[];
+  /** What to look for when reading the turn: the scenario's note and wording, in plain words. */
+  lookFor?: string[];
 }
 
 interface Scenario {
@@ -76,24 +79,13 @@ function decisionVariant(decision: string): 'success' | 'error' | 'active' | 'de
   return 'default';
 }
 
-function isHandoffScenario(key: string): boolean {
-  return key.toLowerCase().includes('handoff') || key.toLowerCase().includes('escalat');
-}
-
-function turnAssertionFailures(turn: TurnLog): AssertionResult[] {
+function turnFlags(turn: TurnLog): AssertionResult[] {
   return (turn.assertions ?? []).filter((a) => !a.pass);
 }
 
-function scenarioPassed(result: ScenarioResult): boolean {
-  // If any turn has assertion data, the scenario passes iff all assertions pass.
-  const hasAssertions = result.turns.some((t) => (t.assertions?.length ?? 0) > 0);
-  if (hasAssertions) {
-    return result.turns.every((t) => turnAssertionFailures(t).length === 0);
-  }
-  // Fallback: handoff-based heuristic for scenarios run through the live runner without assertions
-  const hasHandoff = result.turns.some((t) => t.decision === 'handoff');
-  if (isHandoffScenario(result.scenarioKey)) return true;
-  return !hasHandoff;
+/** How many facts differ from what the scenario expected. Runs are judged by reading them; a flag says where to look. */
+function scenarioFlags(result: ScenarioResult): number {
+  return result.turns.reduce((sum, turn) => sum + turnFlags(turn).length, 0);
 }
 
 // --- Classification panel --------------------------------------------
@@ -233,15 +225,14 @@ function renderStateKV(state: Record<string, unknown>, _t: ReturnType<typeof use
     });
 }
 
-// --- Assertion failures panel ---------------------------------------
+// --- What to look for, and flags ------------------------------------
 
-function AssertionPanel({ assertions }: { assertions: AssertionResult[] }) {
+function ReviewPanel({ turn }: { turn: TurnLog }) {
   const { t } = useT();
-  const [expanded, setExpanded] = useState(true);
+  const notes = turn.lookFor ?? [];
+  const flags = turnFlags(turn);
 
-  if (assertions.length === 0) return null;
-
-  const failures = assertions.filter((a) => !a.pass);
+  if (notes.length === 0 && flags.length === 0) return null;
 
   const formatValue = (v: unknown): string => {
     if (v === null || v === undefined) return String(v);
@@ -249,47 +240,33 @@ function AssertionPanel({ assertions }: { assertions: AssertionResult[] }) {
     return JSON.stringify(v);
   };
 
-  // All passed — green summary
-  if (failures.length === 0) {
-    return (
-      <div className="mt-1.5">
-        <span className="inline-flex items-center gap-1 text-[10px] text-emerald-600 font-medium">
-          <CheckCircle2 className="h-2.5 w-2.5" />
-          {assertions.length}/{assertions.length} {t('simulator.assertions_passed')}
-        </span>
-      </div>
-    );
-  }
-
   return (
-    <div className="mt-1.5">
-      <button
-        onClick={() => setExpanded((x) => !x)}
-        className="inline-flex items-center gap-1 text-[10px] text-red-600 hover:text-red-800 transition-colors font-medium"
-      >
-        <AlertTriangle className="h-2.5 w-2.5" />
-        {failures.length} {t('simulator.assertions_failed')}
-        {expanded ? (
-          <ChevronDown className="h-2.5 w-2.5" />
-        ) : (
-          <ChevronRight className="h-2.5 w-2.5" />
-        )}
-      </button>
-      {expanded && (
-        <div className="mt-1.5 p-2.5 rounded-lg bg-red-50 border border-red-200 text-[11px] space-y-2">
-          {failures.map((f, i) => (
+    <div className="ml-auto max-w-[75%] space-y-1.5">
+      {notes.length > 0 && (
+        <div className="p-2.5 rounded-lg bg-gray-50 border border-gray-100 text-[11px]">
+          <p className="font-medium text-gray-500 mb-1">{t('simulator.look_for')}</p>
+          <ul className="list-disc pl-4 space-y-0.5 text-gray-700">
+            {notes.map((note, i) => (
+              <li key={i}>{note}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {flags.length > 0 && (
+        <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] space-y-2">
+          {flags.map((f, i) => (
             <div key={i} className="space-y-0.5">
-              <div className="font-mono font-medium text-red-700">{f.field}</div>
-              {f.message && (
-                <div className="text-red-600 italic">{f.message}</div>
-              )}
-              <div className="flex items-start gap-2">
-                <span className="text-gray-400 w-16 shrink-0">expected</span>
-                <span className="font-mono text-emerald-700 break-all">{formatValue(f.expected)}</span>
+              <div className="inline-flex items-center gap-1 font-mono font-medium text-amber-800">
+                <AlertTriangle className="h-2.5 w-2.5" />
+                {f.field}
               </div>
               <div className="flex items-start gap-2">
-                <span className="text-gray-400 w-16 shrink-0">actual</span>
-                <span className="font-mono text-red-700 break-all">{formatValue(f.actual)}</span>
+                <span className="text-gray-400 w-16 shrink-0">{t('simulator.expected')}</span>
+                <span className="font-mono text-gray-700 break-all">{formatValue(f.expected)}</span>
+              </div>
+              <div className="flex items-start gap-2">
+                <span className="text-gray-400 w-16 shrink-0">{t('simulator.actual')}</span>
+                <span className="font-mono text-amber-800 break-all">{formatValue(f.actual)}</span>
               </div>
             </div>
           ))}
@@ -375,11 +352,6 @@ function TurnView({ turn }: { turn: TurnLog }) {
             <div className="flex justify-end">
               <StatePanel state={turn.state} />
             </div>
-
-            {/* Assertions */}
-            <div className="flex justify-end">
-              <AssertionPanel assertions={turn.assertions ?? []} />
-            </div>
           </div>
         </div>
       )}
@@ -437,6 +409,17 @@ function TurnView({ turn }: { turn: TurnLog }) {
           </div>
         </div>
       )}
+
+      {/* A turn that sent nothing on purpose (the agency's engagement rules, or its stay_silent) */}
+      {!turn.replyText && turn.decision === 'silent' && (
+        <div className="flex justify-end">
+          <div className="max-w-[75%] px-3.5 py-2 rounded-2xl rounded-br-sm text-sm text-gray-500 border border-dashed border-gray-300">
+            {t('simulator.silent')}
+          </div>
+        </div>
+      )}
+
+      <ReviewPanel turn={turn} />
     </div>
   );
 }
@@ -471,11 +454,7 @@ function ScenarioResultView({ result }: { result: ScenarioResult }) {
 function RunAllScenarioCard({ result }: { result: ScenarioResult }) {
   const { t } = useT();
   const [expanded, setExpanded] = useState(false);
-  const passed = scenarioPassed(result);
-
-  const allAssertions = result.turns.flatMap((t) => t.assertions ?? []);
-  const assertionPassCount = allAssertions.filter((a) => a.pass).length;
-  const assertionTotal = allAssertions.length;
+  const flags = scenarioFlags(result);
 
   return (
     <div className="border border-gray-200 rounded-lg overflow-hidden">
@@ -488,10 +467,10 @@ function RunAllScenarioCard({ result }: { result: ScenarioResult }) {
         ) : (
           <ChevronRight className="h-4 w-4 text-gray-400 shrink-0" />
         )}
-        {passed ? (
-          <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
+        {flags === 0 ? (
+          <CheckCircle2 className="h-4 w-4 text-gray-300 shrink-0" />
         ) : (
-          <XCircle className="h-4 w-4 text-red-500 shrink-0" />
+          <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0" />
         )}
         <span className="text-sm font-medium text-gray-900 flex-1 truncate">
           {result.name}
@@ -499,17 +478,11 @@ function RunAllScenarioCard({ result }: { result: ScenarioResult }) {
         <span className="text-xs text-gray-400 shrink-0">
           {result.turns.length} {t('simulator.turns')}
         </span>
-        {assertionTotal > 0 && (
-          <span className={cn(
-            'text-xs font-medium shrink-0',
-            assertionPassCount === assertionTotal ? 'text-emerald-600' : 'text-red-600',
-          )}>
-            {assertionPassCount}/{assertionTotal}
+        {flags > 0 && (
+          <span className="text-xs font-medium text-amber-700 shrink-0">
+            {t('simulator.flags_label')}: {flags}
           </span>
         )}
-        <Badge variant={passed ? 'success' : 'error'}>
-          {passed ? t('simulator.passed') : t('simulator.failed')}
-        </Badge>
       </button>
 
       {expanded && (
@@ -597,7 +570,7 @@ export default function SimulatorPage() {
   const isRunning = runSingle.isPending || runAll.isPending;
 
   // Run All summary
-  const passedCount = allResults?.filter(scenarioPassed).length ?? 0;
+  const flaggedCount = allResults?.filter((r) => scenarioFlags(r) > 0).length ?? 0;
   const totalCount = allResults?.length ?? 0;
 
   return (
@@ -723,20 +696,14 @@ export default function SimulatorPage() {
             <MessageSquare className="h-5 w-5 text-gray-400" />
             <div className="flex-1">
               <p className="text-sm font-medium text-gray-900">
-                {t('simulator.summary')}:{' '}
-                <span className={cn(passedCount === totalCount ? 'text-emerald-600' : 'text-red-600')}>
-                  {passedCount}/{totalCount} {t('simulator.passed')}
+                {t('simulator.scenarios_count')}: {totalCount}
+                {' · '}
+                <span className={cn(flaggedCount > 0 ? 'text-amber-700' : 'text-gray-500')}>
+                  {t('simulator.flagged_count')}: {flaggedCount}
                 </span>
               </p>
-              {totalCount - passedCount > 0 && (
-                <p className="text-xs text-red-500">
-                  {totalCount - passedCount} {t('simulator.failed')}
-                </p>
-              )}
+              <p className="text-xs text-gray-500 mt-0.5">{t('simulator.flags_hint')}</p>
             </div>
-            <Badge variant={passedCount === totalCount ? 'success' : 'error'}>
-              {passedCount === totalCount ? t('simulator.passed') : t('simulator.failed')}
-            </Badge>
           </Card>
 
           {/* Scenario list */}

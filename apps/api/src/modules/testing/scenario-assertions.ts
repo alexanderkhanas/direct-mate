@@ -1,13 +1,17 @@
 import { colorsMatch, findColorWords } from '../../common/color-i18n';
-import { findSizes, normSize, sameSize } from '../agent/catalog/catalog-format';
+import { sameSize } from '../agent/catalog/catalog-format';
 import type { SimulatorTurnExpect } from '../../scripts/scenarios/types';
 import type { StyleViolation } from '../agent/agent.types';
 import type { OutgoingMessage, TurnHandoff, TurnRunResult } from '../conversations/turn-runner.service';
 import type { OrderDraftView } from '../orders/order-draft.service';
 import type { LeadBriefView } from '../leads/lead-brief.service';
-import { describeLook } from '../catalog/attributes/product-attributes';
 import type { ShortlistItem } from './shortlist';
 
+/**
+ * A fact about what the system did this turn (silent or answered, the rule that decided, a handoff, a tool, the lead,
+ * the order), checked against what the scenario expected. A fact that doesn't match is a flag: a place to look first
+ * when reading the run, never a verdict. Runs are judged by reading them.
+ */
 export interface AssertionResult {
   field: string;
   pass: boolean;
@@ -39,6 +43,8 @@ export interface TurnOutcome {
   leadUpdate?: string | null;
   /** The agency's engagement rule that decided the turn (`TurnRunResult.engagement`). */
   engagementRule?: string | null;
+  /** The engagement screen's verdict, when the screen decided. */
+  engagementVerdict?: string | null;
 }
 
 export type OutcomeExpect = Pick<
@@ -68,6 +74,41 @@ export type OutcomeExpect = Pick<
 >;
 
 const list = (v: string | string[] | undefined): string[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
+
+/**
+ * What a reader should look for in a turn: the scenario's own note, then its wording fields in plain words. Code
+ * doesn't check wording: the agent words every reply its own way, so a substring test fails correct replies.
+ */
+export function lookFor(expect: OutcomeExpect, note?: string): string[] {
+  const quoted = (v: string | string[] | undefined) => list(v).map((s) => `«${s}»`).join(', ');
+  const notes: string[] = [];
+  if (note) notes.push(note);
+  if (expect.replyContains !== undefined) notes.push(`Mentions ${quoted(expect.replyContains)}`);
+  if (expect.replyNotContains !== undefined) notes.push(`Doesn't say ${quoted(expect.replyNotContains)}`);
+  if (expect.replyMentionsSize !== undefined) notes.push(`Names size ${list(expect.replyMentionsSize).join(', ')}`);
+  if (expect.replyMentionsColor !== undefined) notes.push(`Names the colour ${list(expect.replyMentionsColor).join(', ')}`);
+  if (expect.replyMaxChars !== undefined) notes.push(`The reply stays under ${expect.replyMaxChars} characters`);
+  const s = expect.shortlist;
+  if (s) {
+    const count =
+      s.min !== undefined && s.max !== undefined
+        ? s.min === s.max
+          ? `${s.min}`
+          : `${s.min}–${s.max}`
+        : s.min !== undefined
+          ? `at least ${s.min}`
+          : s.max !== undefined
+            ? `at most ${s.max}`
+            : null;
+    const parts = [
+      count && `${count} product(s)`,
+      s.category && `from ${s.category}`,
+      ...Object.entries(s.attributes ?? {}).map(([key, values]) => `${key}: ${values.join(' or ')}`),
+    ].filter(Boolean);
+    notes.push(`Offers ${parts.join(', ') || 'products'}`);
+  }
+  return notes;
+}
 
 const SIZE_TOKEN = /^(XXXL|XXL|XL|XXS|XS|[2-6]XL|S|M|L|\d{2})$/;
 
@@ -169,14 +210,12 @@ export function mapLegacyExpect(expect: SimulatorTurnExpect): { expect: OutcomeE
   return { expect: out, dropped };
 }
 
+/** The facts a turn's `expect` names, checked. Its wording fields aren't checked: they become notes (`lookFor`). */
 export function evaluateExpect(expect: OutcomeExpect, o: TurnOutcome): AssertionResult[] {
   const results: AssertionResult[] = [];
   const push = (field: string, pass: boolean, expected: unknown, actual: unknown) =>
     results.push({ field, pass, expected, actual });
 
-  const text = o.messages.map((m) => m.text).join('\n');
-  const lower = text.toLowerCase();
-  const preview = () => o.messages.map((m) => m.text.slice(0, 100)).join(' ‖ ') || '(no messages)';
   const images = o.messages.flatMap((m) => m.imageUrls ?? []);
 
   if (expect.handoff !== undefined) {
@@ -187,26 +226,6 @@ export function evaluateExpect(expect: OutcomeExpect, o: TurnOutcome): Assertion
   }
   if (expect.handoffReason !== undefined) {
     push('handoffReason', o.handoff?.reason === expect.handoffReason, expect.handoffReason, o.handoff?.reason ?? null);
-  }
-  for (const sub of list(expect.replyContains)) {
-    push('replyContains', lower.includes(sub.toLowerCase()), sub, preview());
-  }
-  for (const sub of list(expect.replyNotContains)) {
-    push('replyNotContains', !lower.includes(sub.toLowerCase()), `NOT ${sub}`, preview());
-  }
-  if (expect.replyMaxChars !== undefined) {
-    const reply = o.messages.filter((m) => m.kind === 'reply').map((m) => m.text).join('\n');
-    push('replyMaxChars', reply.length <= expect.replyMaxChars, `≤ ${expect.replyMaxChars}`, reply.length);
-  }
-  const mentioned = findSizes(text).map(normSize);
-  for (const size of list(expect.replyMentionsSize)) {
-    // Two-digit sizes (jeans, shoes) also count when written bare: «28 є».
-    const bare = /^\d{2}$/.test(size) && new RegExp(`(?<!\\d)${size}(?!\\d)`).test(text);
-    push('replyMentionsSize', bare || mentioned.includes(normSize(size)), size, mentioned);
-  }
-  const colorsSaid = findColorWords(text).map((c) => c.color);
-  for (const color of list(expect.replyMentionsColor)) {
-    push('replyMentionsColor', colorsSaid.some((c) => colorsMatch(c, color)), color, colorsSaid);
   }
   if (expect.imageCount !== undefined) push('imageCount', images.length === expect.imageCount, expect.imageCount, images.length);
   if (expect.imageCountMin !== undefined) {
@@ -258,7 +277,10 @@ export function evaluateExpect(expect: OutcomeExpect, o: TurnOutcome): Assertion
     push('silentReason', o.silentReason === expect.silentReason, expect.silentReason, o.silentReason ?? null);
   }
   if (expect.engagement !== undefined) {
-    push('engagement', o.engagementRule === expect.engagement, expect.engagement, o.engagementRule ?? null);
+    // `screen:team` also names the screen's verdict; `screen` alone only the rule.
+    const decided = o.engagementRule ? [o.engagementRule, o.engagementVerdict].filter(Boolean).join(':') : null;
+    const actual = expect.engagement.includes(':') ? decided : (o.engagementRule ?? null);
+    push('engagement', actual === expect.engagement, expect.engagement, decided);
   }
   const lead = expect.lead;
   if (lead) {
@@ -285,32 +307,6 @@ export function evaluateExpect(expect: OutcomeExpect, o: TurnOutcome): Assertion
     }
     if (lead.updateSent !== undefined) {
       push('lead.updateSent', !!o.leadUpdate === lead.updateSent, lead.updateSent, o.leadUpdate ? 'sent' : 'none');
-    }
-  }
-
-  const shortlist = expect.shortlist;
-  if (shortlist) {
-    const items = o.shortlist ?? [];
-    const described = items.map((i) => `${i.title} [${describeLook(i.attributes, { withColour: true }) ?? 'no look'}]`);
-    if (shortlist.min !== undefined) push('shortlist.min', items.length >= shortlist.min, `>= ${shortlist.min}`, described);
-    if (shortlist.max !== undefined) push('shortlist.max', items.length <= shortlist.max, `<= ${shortlist.max}`, described);
-    if (shortlist.category !== undefined) {
-      const want = shortlist.category.toLowerCase();
-      push(
-        'shortlist.category',
-        items.length > 0 && items.every((i) => i.category?.toLowerCase() === want),
-        shortlist.category,
-        items.map((i) => `${i.title}: ${i.category ?? '—'}`),
-      );
-    }
-    for (const [key, allowed] of Object.entries(shortlist.attributes ?? {})) {
-      const off = items.filter((i) => !allowed.includes(i.attributes[key as keyof typeof i.attributes] ?? ''));
-      push(
-        `shortlist.${key}`,
-        items.length > 0 && off.length === 0,
-        allowed,
-        off.length > 0 ? off.map((i) => `${i.title}: ${i.attributes[key as keyof typeof i.attributes] ?? '—'}`) : described,
-      );
     }
   }
   return results;

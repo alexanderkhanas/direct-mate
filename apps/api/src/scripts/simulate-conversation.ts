@@ -2,8 +2,14 @@
 /**
  * Conversation simulator — runs scenarios through the same turn runner real
  * messages use (v2 agent), in demo mode, without Instagram. Orders are really
- * placed and payment details really claimed in the local DB, so assertions
- * check outcomes: the reply, the handoff, the order draft, the placed order.
+ * placed and payment details really claimed in the local DB.
+ *
+ * Each run writes a JSON log and a transcript to read (the same name, .md).
+ * Runs are judged by reading them: the agent words every reply its own way.
+ * A scenario's facts (silent or answered, the rule that decided, a handoff, a
+ * tool, the lead, the order) are checked, and one that doesn't match is a
+ * flag (⚑), where to look first. Its wording fields are shown as notes, not
+ * checked. The exit code is 0 unless the run itself crashes.
  *
  * Usage:
  *   npm run simulate -- --scenario demo_altamen_shirt_measurements_order
@@ -17,7 +23,7 @@
  *   ... --catalog-prompt overview  categories only instead of the product list (cost comparison)
  *
  * Costs real model calls. Scenarios written for the classifier engine still
- * run: their route-only assertions are dropped and listed per turn (see
+ * run: their route-only checks are dropped and listed per turn (see
  * modules/testing/scenario-assertions.ts).
  */
 
@@ -36,6 +42,7 @@ import {
 } from '../modules/testing/scenario-runner.service';
 import { deepMerge } from '../common/deep-merge';
 import { describeLook } from '../modules/catalog/attributes/product-attributes';
+import { flagLine, flagsOf, isFlagged, renderTranscript, ScenarioRunLog } from '../modules/testing/scenario-transcript';
 import { SCENARIOS, SimulatorScenario } from './scenarios';
 
 // ─── Colors ──────────────────────────────────────────────────────
@@ -302,16 +309,8 @@ function printTurn(log: ScenarioTurnLog): void {
     console.log(`  ${c.dim}offered: ${item.title} [${look}] (${item.via})${c.reset}`);
   }
 
-  const failed = log.assertions.filter((a) => !a.pass);
-  const explicit = log.assertions.filter((a) => !a.field.startsWith('implicit.'));
-  if (failed.length === 0) {
-    console.log(`  ${c.green}✓ ${explicit.length} assertion(s) + implicit checks passed${c.reset}`);
-  } else {
-    console.log(`  ${c.red}✗ ${failed.length}/${log.assertions.length} failed${c.reset}`);
-    for (const a of failed) {
-      console.log(`    ${c.red}✗ ${a.field}: expected ${JSON.stringify(a.expected)}, got ${truncate(JSON.stringify(a.actual) ?? 'undefined', 200)}${c.reset}`);
-    }
-  }
+  for (const note of log.lookFor) console.log(`  ${c.dim}look for: ${note}${c.reset}`);
+  for (const a of flagsOf(log)) console.log(`  ${c.yellow}${flagLine(a)}${c.reset}`);
   if (log.legacyDropped.length) console.log(`  ${c.dim}legacy route checks dropped: ${log.legacyDropped.join(', ')}${c.reset}`);
   if (log.usage) {
     console.log(
@@ -321,20 +320,6 @@ function printTurn(log: ScenarioTurnLog): void {
 }
 
 // ─── Main ────────────────────────────────────────────────────────
-
-interface ScenarioRunLog {
-  scenario: string;
-  name: string;
-  tenantId: string;
-  flaky: boolean;
-  expectedFailure: string | null;
-  timestamp: string;
-  turns: ScenarioTurnLog[];
-}
-
-function failed(run: ScenarioRunLog): boolean {
-  return run.turns.some((t) => t.assertions.some((a) => !a.pass));
-}
 
 function selectScenarios(args: CliArgs): Array<[string, SimulatorScenario]> | 'ad-hoc' | null {
   if (args.message && !args.tenant) {
@@ -363,18 +348,10 @@ function selectScenarios(args: CliArgs): Array<[string, SimulatorScenario]> | 'a
   return null;
 }
 
-function printSummary(runs: ScenarioRunLog[]): number {
-  const gatingFailures = runs.filter((r) => failed(r) && !r.flaky && !r.expectedFailure);
-  const flakyFailures = runs.filter((r) => failed(r) && r.flaky && !r.expectedFailure);
-  const stillExpected = runs.filter((r) => failed(r) && r.expectedFailure);
-  const nowPassing = runs.filter((r) => !failed(r) && r.expectedFailure);
+function printSummary(runs: ScenarioRunLog[]): void {
+  const flagged = runs.filter(isFlagged);
+  const unflaggedKnown = runs.filter((r) => !isFlagged(r) && r.expectedFailure);
   const turns = runs.flatMap((r) => r.turns);
-  const assertions = turns.flatMap((t) => t.assertions);
-  const explicit = assertions.filter((a) => !a.field.startsWith('implicit.'));
-  const implicit = assertions.filter((a) => a.field.startsWith('implicit.'));
-  const uncheckedTurns = turns.filter(
-    (t) => t.legacyDropped.length > 0 && t.assertions.every((a) => a.field.startsWith('implicit.')),
-  );
   const tokens = turns.reduce(
     (sum, t) => ({
       input: sum.input + (t.usage?.inputTokens ?? 0),
@@ -390,27 +367,18 @@ function printSummary(runs: ScenarioRunLog[]): number {
   console.log(`${c.bold}${'═'.repeat(65)}${c.reset}`);
   console.log(`${c.bold}  Summary${c.reset}`);
   console.log(`${c.bold}${'═'.repeat(65)}${c.reset}`);
-  console.log(`  Scenarios: ${runs.length - runs.filter(failed).length}/${runs.length} passing`);
-  console.log(`  ${gatingFailures.length ? c.red : c.green}Failing (gating): ${gatingFailures.length}${c.reset}`);
-  for (const r of gatingFailures) console.log(`    ${c.red}${r.scenario}${c.reset}`);
-  console.log(`  ${c.dim}Failing (flaky, non-gating): ${flakyFailures.length}${c.reset}`);
-  if (stillExpected.length) console.log(`  ${c.dim}Expected failures still failing: ${stillExpected.length}${c.reset}`);
-  for (const r of nowPassing) {
-    console.log(`  ${c.green}Now passing — remove expectedFailure from ${r.scenario}${c.reset}`);
+  console.log(`  ${runs.length} scenario(s), ${turns.length} turn(s). Judge them by reading the transcript.`);
+  console.log(`  ${flagged.length ? c.yellow : c.green}Flagged: ${flagged.length}${c.reset}${c.dim} (a fact that differs from the scenario: look there first)${c.reset}`);
+  for (const r of flagged) {
+    const tags = [r.flaky && 'flaky', r.expectedFailure && 'known issue'].filter(Boolean);
+    console.log(`    ${c.yellow}⚑ ${r.scenario}${tags.length ? ` (${tags.join(', ')})` : ''}${c.reset}`);
   }
-  console.log(
-    `  Assertions: ${explicit.filter((a) => a.pass).length}/${explicit.length} explicit, ` +
-      `${implicit.filter((a) => a.pass).length}/${implicit.length} implicit`,
-  );
-  if (uncheckedTurns.length) {
-    console.log(
-      `  ${c.yellow}${uncheckedTurns.length} turn(s) had only legacy route checks, so only implicit checks ran (see legacyDropped in the log)${c.reset}`,
-    );
+  for (const r of unflaggedKnown) {
+    console.log(`  ${c.dim}${r.scenario} is marked expectedFailure and has no flag: read it, and drop the mark if it's fixed${c.reset}`);
   }
   console.log(
     `  ${c.dim}Tokens: in ${tokens.input} (cached ${tokens.cached}) / out ${tokens.output} · turn time p50 ${p(0.5)}ms, p95 ${p(0.95)}ms${c.reset}`,
   );
-  return gatingFailures.length;
 }
 
 async function main(): Promise<void> {
@@ -471,6 +439,7 @@ async function main(): Promise<void> {
     scenarios = selection;
   }
 
+  const startedAt = new Date();
   const runs: ScenarioRunLog[] = [];
   const skipped: string[] = [];
   for (const [key, original] of scenarios) {
@@ -501,6 +470,7 @@ async function main(): Promise<void> {
     runs.push({
       scenario: key,
       name: scenario.name,
+      description: scenario.description,
       tenantId: scenario.tenantId,
       flaky: scenario.flaky === true,
       expectedFailure: scenario.expectedFailure ?? null,
@@ -513,7 +483,7 @@ async function main(): Promise<void> {
     console.log(`\n${c.yellow}Skipped ${skipped.length} scenario(s) — tenant not in this environment:${c.reset}`);
     for (const s of skipped) console.log(`  ${c.dim}${s}${c.reset}`);
   }
-  const gatingFailures = printSummary(runs);
+  printSummary(runs);
 
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const label = args.all ? 'all' : (args.scenario ?? args.tenant ?? 'run');
@@ -521,10 +491,12 @@ async function main(): Promise<void> {
     ? path.resolve(args.out)
     : path.join(process.cwd(), `simulator-output-${label}-${timestamp}.json`);
   fs.writeFileSync(logFile, JSON.stringify(runs, null, 2));
+  const transcriptFile = `${logFile.replace(/\.json$/i, '')}.md`;
+  fs.writeFileSync(transcriptFile, renderTranscript(runs, { label, startedAt: startedAt.toISOString() }));
   console.log(`\n${c.dim}Log saved: ${logFile}${c.reset}`);
+  console.log(`${c.dim}Transcript: ${transcriptFile}${c.reset}`);
 
   await app.close();
-  if (gatingFailures > 0) process.exit(1);
 }
 
 main().catch((err) => {

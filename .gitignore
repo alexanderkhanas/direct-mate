@@ -55,6 +55,7 @@ lerna-debug.log*
 # Conversation debug logs
 apps/api/conversations.log
 apps/api/simulator-output-*.json
+apps/api/simulator-output-*.md
 
 # Runtime data
 pids

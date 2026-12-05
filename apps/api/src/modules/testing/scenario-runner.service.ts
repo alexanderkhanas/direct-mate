@@ -18,6 +18,7 @@ import {
   AssertionResult,
   evaluateExpect,
   implicitChecks,
+  lookFor,
   mapLegacyExpect,
   TurnOutcome,
 } from './scenario-assertions';
@@ -57,7 +58,10 @@ export interface ScenarioTurnLog {
   leadUpdate?: string;
   /** Products the bot offered this turn, with their attributes. */
   shortlist: ShortlistItem[];
+  /** The facts the turn expected, checked; one that doesn't match is a flag (where to look first), not a verdict. */
   assertions: AssertionResult[];
+  /** What a reader should look for: the turn's note and its wording fields, in plain words (`lookFor`). */
+  lookFor: string[];
   /** Legacy assertion fields this turn had that check routes, not outcomes. */
   legacyDropped: string[];
   model: string | null;
@@ -199,6 +203,7 @@ export class ScenarioRunner {
         ...(result.committed.leadUpdate && { leadUpdate: result.committed.leadUpdate }),
         shortlist: outcome.shortlist ?? [],
         assertions: [...evaluateExpect(expect, outcome), ...implicitChecks(outcome, expect)],
+        lookFor: lookFor(expect, turn.expect?.note),
         legacyDropped: dropped,
         model: result.agent?.model ?? null,
         usage: result.agent?.usage ?? null,
@@ -366,6 +371,7 @@ export class ScenarioRunner {
       status: result.status,
       silentReason: result.silentReason ?? null,
       engagementRule: result.engagement?.rule ?? null,
+      engagementVerdict: result.engagement?.verdict ?? null,
       lead,
       leadUpdate: result.committed.leadUpdate ?? null,
       messages: result.messages,

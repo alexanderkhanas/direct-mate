@@ -445,11 +445,17 @@ the account id; the paths are the same on both hosts.
 - **Unit tests** (`cd apps/api && npm test`): mock models, free, run on every commit by the pre-commit hook.
 - **Simulator** (`npm run simulate`): real model calls through the same `TurnRunner`, in `demo` mode
   against the local DB. **It costs money — suggest the command; run it only when asked.** Scenario packs
-  live in `apps/api/src/scripts/scenarios/<tenant>/`. Assertions check outcomes, not wording:
-  `handoff`, `handoffReason`, `orderDraft`, `orderPlaced`, `paymentDetailsSent`, `toolCalled`,
-  `replyContains`, `replyMentionsSize/Color`, `shortlist`, `replyMaxChars`; implicitly, the guards
-  passed and the step cap wasn't hit. `advanceHours` tests conversation boundaries; `image` sends a
-  photo; `expectedFailure` marks a known bug.
+  live in `apps/api/src/scripts/scenarios/<tenant>/`. **A run is judged by reading it**, not by checks: the
+  agent words every reply its own way. Each run writes a JSON log and a transcript beside it (same name,
+  `.md`: per turn the contact's words, the rule that decided, the tools, the replies, the lead card, what to
+  look for, any flag). A scenario's facts are checked, and one that doesn't match is a **flag**, where to look
+  first: `handoff`, `handoffReason`, `silent`, `silentReason`, `engagement` (`screen:team` names the verdict
+  too), `toolCalled`, images, `orderDraft`, `orderPlaced`, `paymentDetailsSent`, `lead`; implicitly, the turn
+  was answered, no failure handoff, no style problem left. The wording fields (`replyContains`,
+  `replyNotContains`, `replyMentionsSize/Color`, `shortlist`, `replyMaxChars`) aren't checked: they show as
+  notes after the turn's `note`, which is where a new scenario says what to look for. The exit code is 0
+  unless the run crashes. `advanceHours` tests conversation boundaries; `image` sends a photo;
+  `expectedFailure` marks a known bug.
 - Scenarios written for the old engine still run: `mapLegacyExpect` (`modules/testing/scenario-assertions.ts`)
   drops their route-only checks and lists them per turn. They are due a rewrite to outcome checks before
   the Phase 6 model comparison.
