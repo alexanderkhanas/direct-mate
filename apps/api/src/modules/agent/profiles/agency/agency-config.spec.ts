@@ -1,5 +1,14 @@
 import { DEMO_AGENCY_CONFIG } from '../../../../scripts/seed/knowledge/demo-agency';
-import { campaignCodesIn, configAmounts, findService, formatPrice, parseAgencyConfig, type AgencyConfig } from './agency-config';
+import {
+  campaignCodesIn,
+  configAmounts,
+  findService,
+  formatPrice,
+  managerPauseHoursOf,
+  parseAgencyConfig,
+  replyDelayOf,
+  type AgencyConfig,
+} from './agency-config';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const copy = (): any => structuredClone(DEMO_AGENCY_CONFIG);
@@ -145,5 +154,37 @@ describe('agency config helpers', () => {
     expect(campaignCodesIn('Привіт, СТАРТ', config)).toEqual(['СТАРТ']);
     expect(campaignCodesIn('старт', config)).toEqual(['СТАРТ']);
     expect(campaignCodesIn('стартап у нас', config)).toEqual([]);
+  });
+});
+
+describe('the pause after a manager writes (engagement.managerPauseHours, stage 3b)', () => {
+  const withPause = (managerPauseHours: unknown) => {
+    const config = copy();
+    config.engagement = { neverAnswer: [], managerPauseHours };
+    return config;
+  };
+
+  it('accepts whole hours from 1 to 168, and leaves it out by default', () => {
+    expect(errorsOf(withPause(1))).toEqual([]);
+    expect(errorsOf(withPause(168))).toEqual([]);
+    for (const bad of [0, 169, 2.5, '6']) {
+      expect(errorsOf(withPause(bad)).some((e) => e.startsWith('engagement.managerPauseHours'))).toBe(true);
+    }
+    expect(demo().engagement?.managerPauseHours).toBeUndefined();
+  });
+
+  it('is read straight from a stored config, 6 hours when unset, invalid or the config is broken', () => {
+    expect(managerPauseHoursOf(withPause(12))).toBe(12);
+    expect(managerPauseHoursOf(withPause(0))).toBe(6);
+    expect(managerPauseHoursOf(withPause('12'))).toBe(6);
+    expect(managerPauseHoursOf({ services: 'broken', engagement: { managerPauseHours: 3 } })).toBe(3);
+    expect(managerPauseHoursOf(null)).toBe(6);
+    expect(managerPauseHoursOf(copy())).toBe(6);
+  });
+
+  it('leaves the reply delay reading as it was', () => {
+    expect(replyDelayOf({ engagement: { replyDelaySeconds: 45 } })).toBe(45);
+    expect(replyDelayOf({ engagement: { replyDelaySeconds: 4 } })).toBeNull();
+    expect(replyDelayOf(null)).toBeNull();
   });
 });

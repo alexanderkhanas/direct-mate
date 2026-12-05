@@ -49,7 +49,10 @@ export class Customer {
   @Column({ type: 'text', nullable: true })
   agentStanding!: 'mute' | 'engage' | null;
 
-  /** `never_answer_list`, `team_not_lead`, `team_yes`, `team_no`: a code, never free text. */
+  /**
+   * `never_answer_list`, `team_not_lead`, `team_yes`, `team_no`, and since 3b `manager_owned`, `manager_released`:
+   * a code, never free text.
+   */
   @Column({ type: 'text', nullable: true })
   agentStandingReason!: string | null;
 
@@ -59,6 +62,10 @@ export class Customer {
   /** When the team was last asked «Відповідати цьому контакту?» about them (at most once a week). */
   @Column({ type: 'timestamptz', nullable: true })
   engageAskedAt!: Date | null;
+
+  /** When the team was asked «Цей чат завжди вестиме менеджер?» about them, after a manager's first reply (once). */
+  @Column({ type: 'timestamptz', nullable: true })
+  ownershipAskedAt!: Date | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;

@@ -130,6 +130,10 @@ const uk = {
   reply_delay: 'Затримка перед відповіддю, секунд',
   reply_delay_ph: '5, як зараз',
   reply_delay_hint: 'На кілька коротких повідомлень поспіль AI-агент відповість одним.',
+  manager_pause: 'Пауза після відповіді менеджера, годин',
+  manager_pause_ph: '6',
+  manager_pause_hint:
+    'Коли менеджер пише в чат з Instagram, AI-агент мовчить у цьому чаті стільки годин після його останнього повідомлення. Команда отримає в Telegram питання «Цей чат завжди вестиме менеджер?»: «Так» вимикає AI-агента для цього контакту, «Ні» скорочує паузу до 30 хвилин.',
   // The contacts with a standing, under the list: they change at once
   quiet_contacts: {
     muted_title: 'Не відповідає',
@@ -138,6 +142,8 @@ const uk = {
     engaged_hint: 'Команда в Telegram сказала відповідати цим контактам: AI-агент відповідає, навіть коли не певен, що це клієнт. «Скинути» діє одразу.',
     team_not_lead: 'Команда натиснула «Не лід» під заявкою',
     team_no: 'Команда відповіла «Ні, не відповідати» в Telegram',
+    manager_owned: 'Команда відповіла в Telegram, що цей чат завжди веде менеджер',
+    manager_released: 'Команда дозволила відповідати після повідомлення менеджера: після нього AI-агент мовчить 30 хвилин',
     on_list: 'Ім’я в списку вище: щоб повернути, приберіть його й збережіть',
     off_list: 'Ім’я вже прибрано зі списку: щойно контакт напише, AI-агент знову вирішуватиме сам',
     engaged_on_list: 'Але ім’я є в списку вище, тож AI-агент не відповідає',
@@ -364,6 +370,10 @@ const en: typeof uk = {
   reply_delay: 'Delay before replying, seconds',
   reply_delay_ph: '5, as now',
   reply_delay_hint: 'Several short messages in a row get one reply.',
+  manager_pause: 'Pause after a manager replies, hours',
+  manager_pause_ph: '6',
+  manager_pause_hint:
+    'When a manager writes in a chat from Instagram, the AI agent stays silent there for this many hours after their last message. The team gets the question «Цей чат завжди вестиме менеджер?» in Telegram: «Так» turns the AI agent off for that contact, «Ні» cuts the pause to 30 minutes.',
   quiet_contacts: {
     muted_title: 'Not answered',
     muted_hint: 'Contacts the team told the AI agent in Telegram not to answer, and those on the list above who have written. «Undo» works at once, without «Save».',
@@ -371,6 +381,8 @@ const en: typeof uk = {
     engaged_hint: "The team said in Telegram to answer these contacts: the AI agent answers even when it isn't sure they are a client. «Reset» works at once.",
     team_not_lead: 'The team tapped «Не лід» under a lead card',
     team_no: 'The team answered «Ні, не відповідати» in Telegram',
+    manager_owned: 'The team answered in Telegram that a manager always handles this chat',
+    manager_released: 'The team allowed answering after a manager wrote: after a manager’s message the AI agent waits 30 minutes',
     on_list: 'The name is on the list above: to lift it, remove the name and save',
     off_list: 'The name is off the list now: once they write again, the AI agent decides for itself',
     engaged_on_list: "But the name is on the list above, so the AI agent doesn't answer",

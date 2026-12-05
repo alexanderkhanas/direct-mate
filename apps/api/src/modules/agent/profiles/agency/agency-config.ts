@@ -111,6 +111,8 @@ export const agencyConfigSchema = z
       .strictObject({
         neverAnswer: z.array(text(60)).max(500).default([]),
         replyDelaySeconds: z.number().int().min(5).max(300).optional(),
+        /** How long the agent stays out of a chat after a manager's message there (stage 3b). Default 6. */
+        managerPauseHours: z.number().int().min(1).max(168).optional(),
       })
       .optional(),
   })
@@ -274,9 +276,25 @@ export function configAmounts(config: AgencyConfig): number[] {
  * it isn't set or isn't valid.
  */
 export function replyDelayOf(raw: unknown): number | null {
-  const engagement = raw && typeof raw === 'object' ? (raw as { engagement?: unknown }).engagement : undefined;
-  const value = engagement && typeof engagement === 'object' ? (engagement as { replyDelaySeconds?: unknown }).replyDelaySeconds : undefined;
+  const value = engagementField(raw, 'replyDelaySeconds');
   return typeof value === 'number' && Number.isInteger(value) && value >= 5 && value <= 300 ? value : null;
+}
+
+/** The agent's pause after a manager's message, when the store sets none (stage 3b). */
+export const DEFAULT_MANAGER_PAUSE_HOURS = 6;
+
+/**
+ * `engagement.managerPauseHours` (an integer 1–168) read straight from a stored config, like `replyDelayOf`: a manager's
+ * reply must pause the agent even when the config is broken elsewhere. The default when it isn't set or isn't valid.
+ */
+export function managerPauseHoursOf(raw: unknown): number {
+  const value = engagementField(raw, 'managerPauseHours');
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 168 ? value : DEFAULT_MANAGER_PAUSE_HOURS;
+}
+
+function engagementField(raw: unknown, key: string): unknown {
+  const engagement = raw && typeof raw === 'object' ? (raw as { engagement?: unknown }).engagement : undefined;
+  return engagement && typeof engagement === 'object' ? (engagement as Record<string, unknown>)[key] : undefined;
 }
 
 /** The campaign code words that appear in the contact's words, as whole words. */

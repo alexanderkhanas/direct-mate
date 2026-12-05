@@ -196,9 +196,14 @@ export interface SimulatorScenario {
    * The simulated contact, set before the first turn (after the cleanup that
    * starts every run): their Instagram username, and a standing as a team tap
    * would leave it (`mute` as «Ні, не відповідати», `engage` as «Так,
-   * відповідати»). Agency stores.
+   * відповідати»). `reason` names another tap instead, e.g. `manager_released`
+   * («Ні, AI-агент може відповідати» after a manager's reply). Agency stores.
    */
-  contact?: { username?: string; standing?: 'mute' | 'engage' };
+  contact?: {
+    username?: string;
+    standing?: 'mute' | 'engage';
+    reason?: 'team_not_lead' | 'team_yes' | 'team_no' | 'manager_owned' | 'manager_released';
+  };
   /**
    * Messages already in the Direct before the first turn: saved, then moved
    * `hoursAgo` back in time. Older than the store's idle cut-off (24 h by

@@ -5,7 +5,7 @@ import { ConversationStatus, MessageRole } from '@direct-mate/shared';
 import { returnedRows } from '../../../common/db';
 import type { AgentHistoryEntry } from '../../agent/agent.types';
 import { trailingCustomerWords } from '../../agent/customer-text';
-import { parseAgencyConfig } from '../../agent/profiles/agency/agency-config';
+import { managerPauseHoursOf, parseAgencyConfig } from '../../agent/profiles/agency/agency-config';
 import type { AgentStoreSettings } from '../../agent/store-settings.service';
 import { LeadBriefService } from '../../leads/lead-brief.service';
 import { TelegramService, type TelegramButton } from '../../notifications/telegram.service';
@@ -13,6 +13,7 @@ import {
   ANSWERED_VERDICTS,
   applyRules,
   asksAboutServices,
+  onNeverAnswerList,
   type EngagementRule,
   type ScreenVerdict,
   type Standing,
@@ -29,6 +30,20 @@ const NOTICE_EVERY_MS = 10 * 60 * 1000;
 /** The admin's lists stop here. */
 export const MAX_LISTED_CONTACTS = 200;
 const TAP = /^eg:([myn]):([0-9a-f-]{36})$/i;
+/** Contacts of one store the team is asked «Цей чат завжди вестиме менеджер?» about per rolling day (stage 3b). */
+export const MAX_OWNERSHIP_QUESTIONS_PER_DAY = 10;
+/** The agent's pause after a manager's message in a chat the team said it may answer (`engage`). */
+export const RELEASED_PAUSE_MINUTES = 30;
+const OWN_TAP = /^own:([yn]):([0-9a-f-]{36})$/i;
+const MINUTE_MS = 60_000;
+
+/** A manager's message in a chat, as `managerReplied` needs it. */
+export interface ManagerReply {
+  tenantId: string;
+  conversationId: string;
+  customerId: string;
+  settings: Pick<AgentStoreSettings, 'agencyConfig' | 'operatingMode'>;
+}
 
 /** One turn, as the rules need it. */
 export interface EngagementTurn {
@@ -74,6 +89,24 @@ export const TAP_LINES = {
   n: '🔇 AI-агент не відповідатиме цьому контакту. Повернути можна в налаштуваннях.',
 } as const;
 
+/** What a tap on the ownership question changed, appended in place of its buttons. */
+export const OWNERSHIP_TAP_LINES = {
+  y: '🔇 Цей чат веде менеджер. AI-агент не відповідатиме цьому контакту. Повернути можна в налаштуваннях.',
+  n: `✅ AI-агент може відповідати цьому контакту. Після повідомлення менеджера він мовчить ${RELEASED_PAUSE_MINUTES} хвилин.`,
+} as const;
+
+/** «Менеджер відповів…»: the team's question after a manager's first reply to a contact. */
+export function ownershipQuestionText(p: { name: string | null; username: string | null; pauseHours: number; link: string | null }): string {
+  const who = [p.name, p.username && `@${p.username}`].filter(Boolean).join(' ') || 'контакту без імені';
+  return [
+    `👤 Менеджер відповів контакту ${who}`,
+    'Цей чат завжди вестиме менеджер?',
+    '',
+    `Без відповіді AI-агент мовчатиме в цьому чаті ${p.pauseHours} год після останнього повідомлення менеджера.`,
+    ...(p.link ? ['', p.link] : []),
+  ].join('\n');
+}
+
 /** «Не лід — не відповідати» under a lead card: mutes the contact. */
 export function notALeadButton(customerId: string): TelegramButton {
   return { text: 'Не лід — не відповідати', data: `eg:m:${customerId}` };
@@ -113,6 +146,9 @@ const FACTS = `
  *   screen silenced someone who seems to ask about the services (live only, capped). A tap counts only from a chat
  *   the contact's store connected.
  * - A failure before the agent's first reply is silence (the runner), with a notice to us (`noticeFailure`).
+ * - A manager's message in a chat (stage 3b, `managerReplied`): the pause before the agent may answer there again,
+ *   and once per contact «Цей чат завжди вестиме менеджер?» (`own:` taps: `manager_owned` mutes, `manager_released`
+ *   engages and releases the chat).
  */
 @Injectable()
 export class EngagementService implements OnModuleInit {
@@ -130,6 +166,7 @@ export class EngagementService implements OnModuleInit {
 
   onModuleInit(): void {
     this.telegram.onCallback('eg', (data, chatId) => this.answerTap(data, chatId));
+    this.telegram.onCallback('own', (data, chatId) => this.answerOwnershipTap(data, chatId));
   }
 
   async decide(turn: EngagementTurn): Promise<EngagementDecision> {
@@ -266,6 +303,62 @@ export class EngagementService implements OnModuleInit {
   }
 
   /**
+   * A manager wrote in a chat from the Instagram app (stage 3b). Returns how long the agent stays out of the chat from
+   * now: the store's `managerPauseHours` (6 by default), or RELEASED_PAUSE_MINUTES for a contact the team said the
+   * agent may answer (`engage`). For a contact with no standing it asks the team, once per contact and at most
+   * MAX_OWNERSHIP_QUESTIONS_PER_DAY contacts a day per store, «Цей чат завжди вестиме менеджер?»; not while the store
+   * is paused, nor for a contact on the never-answer list. Never throws: a failure keeps the store's pause, unasked.
+   */
+  async managerReplied(reply: ManagerReply): Promise<{ pauseMs: number; asked: boolean }> {
+    const pauseHours = managerPauseHoursOf(reply.settings.agencyConfig);
+    const paused = { pauseMs: pauseHours * 60 * MINUTE_MS, asked: false };
+    try {
+      const [row]: Array<{ username: string | null; agent_standing: Standing | null }> = await this.dataSource.query(
+        `SELECT username, agent_standing FROM customers WHERE id = $1 AND tenant_id = $2`,
+        [reply.customerId, reply.tenantId],
+      );
+      if (!row) return paused;
+      if (row.agent_standing === 'engage') return { pauseMs: RELEASED_PAUSE_MINUTES * MINUTE_MS, asked: false };
+      if (row.agent_standing === 'mute' || reply.settings.operatingMode === 'paused') return paused;
+      const parsed = parseAgencyConfig(reply.settings.agencyConfig);
+      if (parsed.ok && row.username && onNeverAnswerList(row.username, parsed.config)) return paused;
+      return { ...paused, asked: await this.askOwnership(reply, pauseHours) };
+    } catch (err) {
+      this.logger.warn(`After a manager's reply to contact ${reply.customerId} (non-fatal): ${(err as Error).message}`);
+      return paused;
+    }
+  }
+
+  /**
+   * A tap on «Так, завжди менеджер» (`own:y:`: muted, `manager_owned`) or «Ні, AI-агент може відповідати» (`own:n:`:
+   * engaged, `manager_released`; the contact's latest Instagram conversation is released from the manager's pause and
+   * answered now when their last message is theirs and recent). Null (nothing changes) for an unknown contact or a
+   * chat the contact's store didn't connect. A second tap gives the same line.
+   */
+  async answerOwnershipTap(data: string, chatId: string): Promise<string | null> {
+    const match = OWN_TAP.exec(data);
+    if (!match) return null;
+    const action = match[1].toLowerCase() as keyof typeof OWNERSHIP_TAP_LINES;
+    const customerId = match[2];
+    const [customer]: Array<{ tenant_id: string }> = await this.dataSource.query(`SELECT tenant_id FROM customers WHERE id = $1`, [
+      customerId,
+    ]);
+    if (!customer) return null;
+    if (!(await this.telegram.chatIdsFor(customer.tenant_id)).includes(chatId)) {
+      this.logger.warn(`Ownership tap for contact ${customerId}: from chat ${chatId}, which isn't the store's`);
+      return null;
+    }
+    if (action === 'y') {
+      await this.writeStanding(customer.tenant_id, customerId, 'mute', 'manager_owned');
+    } else {
+      await this.writeStanding(customer.tenant_id, customerId, 'engage', 'manager_released');
+      await this.releaseLatest(customer.tenant_id, customerId);
+      await this.rearm(customer.tenant_id, customerId);
+    }
+    return OWNERSHIP_TAP_LINES[action];
+  }
+
+  /**
    * A failure before the agent's first reply in a conversation left it silent: we hear about it (store, reason, the
    * conversation's link; never the contact's words), at most once per store per 10 minutes. Never throws.
    */
@@ -363,6 +456,59 @@ export class EngagementService implements OnModuleInit {
         WHERE id = $1 AND tenant_id = $2`,
       [customerId, tenantId, standing, reason],
     );
+  }
+
+  /** Claims the ownership question for this contact (once, under the store's daily cap) and sends it. */
+  private async askOwnership(reply: ManagerReply, pauseHours: number): Promise<boolean> {
+    const [claimed] = returnedRows<{ id: string; username: string | null; full_name: string | null }>(
+      await this.dataSource.query(
+        `UPDATE customers cu SET ownership_asked_at = now()
+          WHERE cu.id = $1 AND cu.tenant_id = $2 AND cu.agent_standing IS NULL AND cu.ownership_asked_at IS NULL
+            AND (SELECT count(*) FROM customers q
+                  WHERE q.tenant_id = $2 AND q.ownership_asked_at > now() - interval '1 day') < $3
+          RETURNING cu.id, cu.username, cu.full_name`,
+        [reply.customerId, reply.tenantId, MAX_OWNERSHIP_QUESTIONS_PER_DAY],
+      ),
+    );
+    if (!claimed) return false;
+    const sent = await this.telegram.askTenant(reply.tenantId, {
+      text: ownershipQuestionText({
+        name: claimed.full_name,
+        username: claimed.username,
+        pauseHours,
+        link: this.conversationLink(reply.conversationId),
+      }),
+      buttons: [
+        { text: 'Так, завжди менеджер', data: `own:y:${reply.customerId}` },
+        { text: 'Ні, AI-агент може відповідати', data: `own:n:${reply.customerId}` },
+      ],
+    });
+    if (sent === 0) {
+      // No chat connected, or every send failed: the manager's next reply may ask again.
+      await this.dataSource.query(`UPDATE customers SET ownership_asked_at = NULL WHERE id = $1 AND tenant_id = $2`, [
+        reply.customerId,
+        reply.tenantId,
+      ]);
+      return false;
+    }
+    return true;
+  }
+
+  /** After «Ні, AI-агент може відповідати»: the contact's latest Instagram conversation leaves the manager's pause. */
+  private async releaseLatest(tenantId: string, customerId: string): Promise<boolean> {
+    const rows = returnedRows<{ id: string }>(
+      await this.dataSource.query(
+        `UPDATE conversations c SET status = $3, needs_handoff = false, auto_resume_at = NULL
+           FROM (SELECT id FROM conversations
+                  WHERE tenant_id = $1 AND customer_id = $2 AND channel = 'instagram'
+                  ORDER BY last_message_at DESC NULLS LAST, created_at DESC
+                  LIMIT 1) latest
+          WHERE c.id = latest.id AND c.status = $4
+          RETURNING c.id`,
+        [tenantId, customerId, ConversationStatus.Active, ConversationStatus.HumanInControl],
+      ),
+    );
+    return rows.length > 0;
   }
 
   /**

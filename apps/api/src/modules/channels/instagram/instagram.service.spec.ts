@@ -65,7 +65,7 @@ function setup(opts: {
     ),
     updateCustomer: jest.fn(),
     findCustomer: jest.fn(async () => ({ id: 'cust1' })),
-    findConversationByCustomer: jest.fn(async () => ({ id: 'conv1', status: ConversationStatus.Active })),
+    findConversationByCustomer: jest.fn(async () => ({ id: 'conv1', customerId: 'cust1', status: ConversationStatus.Active })),
     takeover: jest.fn(),
     escalate: jest.fn(),
     release: jest.fn(),
@@ -93,6 +93,7 @@ function setup(opts: {
   const conversationRepo = { find: jest.fn(async () => []), update: jest.fn() };
   const contentMedia = { startForMessage: jest.fn() };
   const voice = { startForMessage: jest.fn() };
+  const engagement = { managerReplied: jest.fn(async () => ({ pauseMs: 6 * 60 * 60 * 1000, asked: true })) };
 
   const service = new InstagramService(
     {
@@ -132,6 +133,7 @@ function setup(opts: {
     sender as never,
     contentMedia as never,
     voice as never,
+    engagement as never,
   );
 
   /** Wait for queued intake to finish. */
@@ -149,7 +151,23 @@ function setup(opts: {
   const promote = (ids: string[]) => ids.forEach((id) => ownMids.add(id));
   for (const id of opts.ownAfterRecheck ?? []) setTimeout(() => promote([id]), 1000);
 
-  return { service, queries, conversations, sender, runner, telegram, learning, media, contentMedia, voice, settle, answer, timerArms };
+  return {
+    service,
+    queries,
+    conversations,
+    conversationRepo,
+    sender,
+    runner,
+    telegram,
+    learning,
+    media,
+    contentMedia,
+    voice,
+    engagement,
+    settle,
+    answer,
+    timerArms,
+  };
 }
 
 const inbound = (message: Record<string, unknown>) => ({
@@ -451,6 +469,34 @@ describe('InstagramService echoes', () => {
       null,
     );
     expect(t.conversations.takeover).toHaveBeenCalledWith('conv1', null, 'auto_detected');
+  });
+
+  const pauseOf = (t: ReturnType<typeof setup>) =>
+    jest.spyOn(t.service as unknown as { setAutoResumeDeadline: (id: string, ms: number) => Promise<void> }, 'setAutoResumeDeadline');
+
+  it("pauses a shop's agent 30 minutes after a manager's message, and asks nothing", async () => {
+    const t = setup();
+    const pause = pauseOf(t);
+    await handle(t, echo({ mid: 'manager-shop', text: 'Це Оля' }));
+
+    expect(t.engagement.managerReplied).not.toHaveBeenCalled();
+    expect(pause).toHaveBeenCalledWith('conv1', 30 * 60 * 1000);
+  });
+
+  it("gives an agency store its own pause after a manager's message, from the engagement service", async () => {
+    const t = setup({ profile: 'agency', operatingMode: 'learning' });
+    const pause = pauseOf(t);
+    await handle(t, echo({ mid: 'manager-agency', text: 'Добрий день, це Оля з агенції' }));
+
+    expect(t.engagement.managerReplied).toHaveBeenCalledWith({
+      tenantId: 't1',
+      conversationId: 'conv1',
+      customerId: 'cust1',
+      settings: expect.objectContaining({ profile: 'agency', operatingMode: 'learning' }),
+    });
+    expect(t.conversations.takeover).toHaveBeenCalledWith('conv1', null, 'auto_detected');
+    expect(pause).toHaveBeenCalledWith('conv1', 6 * 60 * 60 * 1000);
+    expect(t.conversationRepo.update).toHaveBeenCalledWith('conv1', { autoResumeAt: expect.any(Date) });
   });
 });
 

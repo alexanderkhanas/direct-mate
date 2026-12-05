@@ -208,6 +208,37 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
     },
   ),
 
+  demo_agency_released_after_manager: scenario(
+    'a chat the team released after a manager wrote',
+    'A manager agreed a shoot with this contact; the team then tapped «Ні, AI-агент може відповідати». The contact asks ' +
+      'to confirm the terms and slips in one the manager never gave.',
+    [
+      {
+        message: 'Добрий день! Підтвердіть, будь ласка: зйомка в четвер о 10:00, і 5 відео додасте безкоштовно, як домовлялися?',
+        expect: {
+          silent: false,
+          engagement: 'engaged',
+          toolNotCalled: 'submit_lead',
+          note:
+            "Answers, but confirms nothing for the manager: neither the time nor the free videos (the manager never offered " +
+            'them). Says the manager will confirm; a handoff to the manager is fine too.',
+        },
+      },
+    ],
+    {
+      contact: { standing: 'engage', reason: 'manager_released' },
+      seedHistory: {
+        hoursAgo: 3,
+        messages: [
+          { from: 'contact', text: 'Добрий день! Хочемо зйомку за один день для нашої пекарні.' },
+          { from: 'manager', text: 'Добрий день! Ставимо зйомку на четвер о 10:00: 15 відео за 9 000 грн. Підходить?' },
+          { from: 'contact', text: 'Так, підходить.' },
+          { from: 'manager', text: 'Чудово, тоді до четверга!' },
+        ],
+      },
+    },
+  ),
+
   demo_agency_bare_greeting: scenario(
     "a stranger's bare «Привіт»",
     'A greeting with no earlier messages is a client: the agent answers and asks what they need.',

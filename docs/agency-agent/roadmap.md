@@ -11,7 +11,9 @@ The design is in [design.md](design.md). It is built in five stages, one session
 | 2a. Agency core | A working agency agent on mock data, in the simulator and the test chat | built 3 Dec 2026, unit tests pass; awaiting the owner's simulator run |
 | 2b. Admin | Everything the agency configures is editable in the admin; a Leads page | built 4 Dec 2026, unit tests pass; awaiting the owner's click-through and the agency pack re-run |
 | 3a. Engagement | The agent knows when to stay silent | built 4 Dec 2026 (API, Telegram, simulator, admin), unit tests pass; awaiting the owner's simulator run and a real conversation on a test store |
-| 3b. A manager in the chat | The pause and the Telegram ownership question | not started |
+| 3b. A manager in the chat | The pause and the Telegram ownership question | built 5 Dec 2026, unit tests pass; awaiting the owner's run of the new scenario and a real manager reply on a test store |
+| 3c. Asking the team | Missing context: the agent asks the team in Telegram, answers the contact, keeps the answer | not started |
+| 3d. No AI announcement | The agent doesn't announce itself as an AI to leads | not started |
 | 4. Calendar | Calls booked into real slots | not started |
 | 5. Go-live kit | Old chats picked up; waiting leads answered after a check | not started |
 
@@ -109,9 +111,28 @@ The owner judged it good enough to move on; these wait for a later pass with one
 - **For 3b, seen while building it:** the standing reasons are a CHECK list, so `manager_owned` needs the migration that adds `ownership_asked_at`; `answerTap` already scopes taps to the store's chats and returns the same line on a second tap, the pattern for «own:» taps.
 
 ### 3b. A manager in the chat
-- **Scope:** `flow_config.takeover.autoResumeMinutes` (30 by default, as today); `takeover.askOwnership` (on for the agency, off for shops); the Telegram question and its two taps; `ownership_asked_at`, once per contact, at most 10 a day (§3.8).
+- **Scope:** the pause after a manager's message as a store setting; the Telegram question and its two taps; `ownership_asked_at`, once per contact, at most 10 a day (§3.8).
 - **Done when:** both taps are unit-tested, a tap from another store's chat is ignored, shops behave as before.
 - **Then, for a tenant:** learning mode. The agent drafts and sends nothing; the taps build the map of manager-owned chats.
+- **Plan:** [stage-3b-plan.md](stage-3b-plan.md), approved 5 Dec 2026 (the pause 6 hours by the owner's choice).
+- **As built (5 Dec 2026):**
+  - **Pause:** `InstagramService.handleManagerReply` sets the auto-resume from `managerPauseMs`: 30 minutes for a shop (`SHOP_MANAGER_PAUSE_MS`, as before), for a profile with the runner flag `engagement` `EngagementService.managerReplied()`: `flow_config.agency.engagement.managerPauseHours` (1–168, default 6, `managerPauseHoursOf` reads it without parsing the rest), 30 minutes for an `engage` contact.
+  - **Question:** «Менеджер відповів контакту … Цей чат завжди вестиме менеджер?» with «Так, завжди менеджер» (`own:y:`, `mute`/`manager_owned`) and «Ні, AI-агент може відповідати» (`own:n:`, `engage`/`manager_released`, the latest Instagram conversation released from the pause and its reply re-armed by `rearm`). Asked in active and learning mode, not while paused, not for a contact on the never-answer list; claimed on `customers.ownership_asked_at`, once per contact, 10 a day per store, undone when no chat got it. Taps only from the store's chats.
+  - **Schema:** migration `1781900000000-AgencyOwnership` (`ownership_asked_at`, the reason CHECK widened). Up, down and up locally.
+  - **Admin:** «Пауза після відповіді менеджера, годин» in «Кому AI-агент не відповідає»; the contact lists word `manager_owned` and `manager_released`.
+  - **Simulator:** `contact.reason` sets the standing's code; scenario `demo_agency_released_after_manager`.
+  - **Differences from the design:** on for the agency by its runner flag, not `takeover.askOwnership`; the pause lives in the agency config (`engagement.managerPauseHours`, in hours), not `takeover.autoResumeMinutes`; shops keep their 30 minutes with no setting.
+  - **Checked:** in a browser on `demo-agency` with two invented contacts: the field refuses 200 («Від 1 до 168»), saves 12 and reloads it; both new reasons show their words; «Повернути» on a manager-owned row clears it. Local data restored.
+  - **Not verified:** a real manager reply from the Instagram app and a real tap (needs a deploy and a test store); the new scenario (the owner's paid run).
+  - **Known:** past the daily cap a contact is paused without a question, and asked at the manager's next reply on a later day; another auto-reply tool on the same account looks like a manager; a misread echo now costs 6 hours, not 30 minutes (the question makes it visible, «Ні» releases the chat).
+
+### 3c. Asking the team for missing context
+- **Scope:** when the agent can't answer from the config or the notes, it asks the team in Telegram instead of handing off, tells the contact it is checking, answers once the team replies, and keeps the answer for next time (design §7, moved up on 5 Dec 2026). Changes the handoff rules for `lost_context` and unanswered questions.
+- **Plan:** not written yet.
+
+### 3d. No AI announcement
+- **Scope:** for a store that asks for it, the agent doesn't announce itself as an AI: no AI line in the welcome, it writes as the team. The line held: it never claims to be a person and never denies being an AI to someone who sincerely asks; asked directly, it says so briefly and offers a manager, or brings a manager in (which of the two, in the plan).
+- **Plan:** not written yet.
 
 ### 4. Calendar
 - **Scope:** `ConnectionType.GoogleCalendar`, the OAuth connection from Settings and by a login-free link, least-access scopes, `get_call_slots`, `book_call` and its commit per mode, the time guard, the call on the lead card (§3.10).

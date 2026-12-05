@@ -15,7 +15,7 @@ interface Contact {
   username: string | null;
   fullName: string | null;
   standing: 'mute' | 'engage';
-  reason: 'never_answer_list' | 'team_not_lead' | 'team_yes' | 'team_no' | null;
+  reason: 'never_answer_list' | 'team_not_lead' | 'team_yes' | 'team_no' | 'manager_owned' | 'manager_released' | null;
   /** When the standing was set. */
   at: string | null;
   /** Their latest conversation. */
@@ -96,8 +96,8 @@ export function ContactLists() {
   const errorRowShown = undo.variables !== undefined && contacts.some((c) => c.id === undo.variables);
 
   const reasonText = (c: Contact): string | null => {
-    if (c.standing !== 'mute') return null;
-    if (c.reason === 'team_not_lead' || c.reason === 'team_no') return k(c.reason);
+    if (c.standing === 'engage') return c.reason === 'manager_released' ? k('manager_released') : null;
+    if (c.reason === 'team_not_lead' || c.reason === 'team_no' || c.reason === 'manager_owned') return k(c.reason);
     if (c.reason === 'never_answer_list') return onList(c) === false ? k('off_list') : k('on_list');
     return null;
   };

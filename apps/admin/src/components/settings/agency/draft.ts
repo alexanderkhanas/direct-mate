@@ -42,7 +42,7 @@ export type AgencyDraft = Extra & {
   campaigns: CampaignDraft[];
   links: LinkDraft[];
   style: Extra & { maxReplyChars?: number | ''; allowRules?: string[]; questionsPerMessage?: number };
-  engagement?: Extra & { neverAnswer?: string[]; replyDelaySeconds?: number | '' };
+  engagement?: Extra & { neverAnswer?: string[]; replyDelaySeconds?: number | ''; managerPauseHours?: number | '' };
 };
 
 /** A problem the API found (`details.agency` of a 400, or `agencyIssues` of the GET). */
@@ -203,6 +203,7 @@ export function toDraft(raw: unknown): AgencyDraft {
         ...engagement,
         neverAnswer: strings(engagement.neverAnswer),
         ...('replyDelaySeconds' in engagement && { replyDelaySeconds: num(engagement.replyDelaySeconds) }),
+        ...('managerPauseHours' in engagement && { managerPauseHours: num(engagement.managerPauseHours) }),
       },
     }),
   };
@@ -273,9 +274,9 @@ export function fromDraft(d: AgencyDraft): Record<string, unknown> {
   if (Array.isArray(style.allowRules) && style.allowRules.length === 0) delete style.allowRules;
   out.style = style;
   const names = normalizeUsernames(d.engagement?.neverAnswer ?? []);
-  const delay = d.engagement?.replyDelaySeconds;
-  if (d.engagement && (names.length > 0 || (delay !== undefined && delay !== ''))) {
-    out.engagement = without({ ...d.engagement, neverAnswer: names }, ['replyDelaySeconds']);
+  const given = (v: number | '' | undefined) => v !== undefined && v !== '';
+  if (d.engagement && (names.length > 0 || given(d.engagement.replyDelaySeconds) || given(d.engagement.managerPauseHours))) {
+    out.engagement = without({ ...d.engagement, neverAnswer: names }, ['replyDelaySeconds', 'managerPauseHours']);
   } else delete out.engagement;
   return out;
 }
@@ -375,6 +376,7 @@ export function validateDraft(d: AgencyDraft): DraftError[] {
   if (usernames.length > MAX.neverAnswer) add('engagement.neverAnswer', 'list_max', { n: MAX.neverAnswer });
   else if (usernames.some((u) => u.length > LEN.username)) add('engagement.neverAnswer', 'too_long', { n: LEN.username });
   whole('engagement.replyDelaySeconds', d.engagement?.replyDelaySeconds, 5, 300, true);
+  whole('engagement.managerPauseHours', d.engagement?.managerPauseHours, 1, 168, true);
   return errors;
 }
 
@@ -429,6 +431,7 @@ export function fieldPaths(d: AgencyDraft): Set<string> {
     'call.minutes',
     'engagement.neverAnswer',
     'engagement.replyDelaySeconds',
+    'engagement.managerPauseHours',
   ]);
   const add = (...list: string[]) => list.forEach((p) => paths.add(p));
   const priceRows = (prefix: string, list: PriceDraft[]) => {

@@ -54,6 +54,6 @@ import { EngagementController } from './engagement/engagement.controller';
     EngagementService,
     EngagementScreen,
   ],
-  exports: [ConversationsService, ConversationTracesService, TurnRunner],
+  exports: [ConversationsService, ConversationTracesService, TurnRunner, EngagementService],
 })
 export class ConversationsModule {}

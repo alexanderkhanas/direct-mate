@@ -8,6 +8,7 @@ import { ConversationsService } from '../../conversations/conversations.service'
 import { Conversation } from '../../conversations/entities/conversation.entity';
 import type { MessageAttachment } from '../../conversations/entities/message.entity';
 import { TurnRunner, TurnRunResult } from '../../conversations/turn-runner.service';
+import { EngagementService } from '../../conversations/engagement/engagement.service';
 import { AgentStoreSettingsService, type AgentStoreSettings } from '../../agent/store-settings.service';
 import { profileRunner } from '../../agent/profiles/agent-profile';
 import { replyDelayOf } from '../../agent/profiles/agency/agency-config';
@@ -90,6 +91,8 @@ const BUSY_RETRY_SECONDS = 2;
 const MAX_IMAGES_PER_MESSAGE = 4;
 /** An echo whose id we don't know yet is checked again after this, in case our send response is still in flight. */
 const ECHO_RECHECK_MS = 3_000;
+/** A shop's agent stays out of a chat this long after a manager's message there (an agency: its own setting). */
+const SHOP_MANAGER_PAUSE_MS = 30 * 60 * 1000;
 const PRUNE_EVERY_MS = 60 * 60 * 1000;
 /** Attachment types that are a reaction, not a message: nothing to answer. */
 const IGNORED_ATTACHMENTS = new Set(['like_heart', 'reaction']);
@@ -158,6 +161,7 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
     private readonly sender: InstagramSender,
     private readonly contentMedia: ContentMediaService,
     private readonly voice: VoiceMessagesService,
+    private readonly engagement: EngagementService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -680,7 +684,23 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
       await this.conversationsService.takeover(conversation.id, null, 'auto_detected');
       this.logger.log(`Manager reply detected → conversation ${conversation.id} set to human_in_control`);
     }
-    await this.setAutoResumeDeadline(conversation.id);
+    await this.setAutoResumeDeadline(conversation.id, await this.managerPauseMs(tenantId, conversation, settings));
+  }
+
+  /**
+   * How long the agent stays out after a manager's message: 30 minutes for a shop; for a profile with engagement (the
+   * agency) the store's own pause, and once per contact the team's question «Цей чат завжди вестиме менеджер?»
+   * (`EngagementService.managerReplied`).
+   */
+  private async managerPauseMs(tenantId: string, conversation: Conversation, settings: AgentStoreSettings): Promise<number> {
+    if (!profileRunner(settings.profile)?.engagement) return SHOP_MANAGER_PAUSE_MS;
+    const { pauseMs } = await this.engagement.managerReplied({
+      tenantId,
+      conversationId: conversation.id,
+      customerId: conversation.customerId,
+      settings,
+    });
+    return pauseMs;
   }
 
   private async autoResumeExpired(): Promise<void> {
@@ -698,7 +718,7 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async setAutoResumeDeadline(conversationId: string, delayMs = 30 * 60 * 1000): Promise<void> {
+  private async setAutoResumeDeadline(conversationId: string, delayMs = SHOP_MANAGER_PAUSE_MS): Promise<void> {
     const autoResumeAt = new Date(Date.now() + delayMs);
     await this.conversationRepo.update(conversationId, { autoResumeAt });
     this.logger.log(`Auto-resume set for ${conversationId} at ${autoResumeAt.toISOString()}`);

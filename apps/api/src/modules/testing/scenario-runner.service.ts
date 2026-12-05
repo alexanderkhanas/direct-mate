@@ -255,12 +255,13 @@ export class ScenarioRunner {
   ): Promise<void> {
     const customer = await this.conversations.findOrCreateCustomer(tenantId, identity.channel, identity.externalUserId);
     const standing = contact.standing ?? null;
+    const reason = standing ? (contact.reason ?? (standing === 'mute' ? 'team_no' : 'team_yes')) : null;
     await this.dataSource.query(
       `UPDATE customers
           SET username = COALESCE($3, username), agent_standing = $4, agent_standing_reason = $5,
               agent_standing_at = CASE WHEN $4::text IS NULL THEN NULL ELSE now() END
         WHERE id = $1 AND tenant_id = $2`,
-      [customer.id, tenantId, contact.username ?? null, standing, standing === 'mute' ? 'team_no' : standing ? 'team_yes' : null],
+      [customer.id, tenantId, contact.username ?? null, standing, reason],
     );
   }
 

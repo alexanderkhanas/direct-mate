@@ -35,8 +35,11 @@ export type ScreenVerdict = (typeof SCREEN_VERDICTS)[number];
 export const ANSWERED_VERDICTS: ReadonlySet<ScreenVerdict> = new Set(['client', 'job_seeker', 'vendor']);
 
 export type Standing = 'mute' | 'engage';
-/** Who set a standing, as a code (the column's CHECK). */
-export type StandingReason = 'never_answer_list' | 'team_not_lead' | 'team_yes' | 'team_no';
+/**
+ * Who set a standing, as a code (the column's CHECK). `manager_owned` / `manager_released`: the team's answer to
+ * «Цей чат завжди вестиме менеджер?» after a manager replied (stage 3b).
+ */
+export type StandingReason = 'never_answer_list' | 'team_not_lead' | 'team_yes' | 'team_no' | 'manager_owned' | 'manager_released';
 
 export interface EngagementFacts {
   standing: Standing | null;

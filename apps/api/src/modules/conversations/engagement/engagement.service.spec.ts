@@ -1,6 +1,15 @@
 import { DEMO_AGENCY_CONFIG } from '../../../scripts/seed/knowledge/demo-agency';
 import type { AgentHistoryEntry } from '../../agent/agent.types';
-import { EngagementService, MAX_ENGAGE_QUESTIONS_PER_DAY, TAP_LINES, type EngagementDecision, type EngagementTurn } from './engagement.service';
+import {
+  EngagementService,
+  MAX_ENGAGE_QUESTIONS_PER_DAY,
+  MAX_OWNERSHIP_QUESTIONS_PER_DAY,
+  OWNERSHIP_TAP_LINES,
+  TAP_LINES,
+  type EngagementDecision,
+  type EngagementTurn,
+  type ManagerReply,
+} from './engagement.service';
 import type { ScreenResult } from './engagement-screen';
 
 const CUSTOMER = '6f1c2b1e-8a43-4c5e-9f0a-1b2c3d4e5f60';
@@ -21,6 +30,12 @@ interface Options {
   cleared?: boolean;
   existing?: { reason: string | null } | null;
   contacts?: unknown[];
+  /** The contact a manager replied to (stage 3b), or null for an unknown one. */
+  replied?: { username?: string | null; agent_standing?: string | null } | null;
+  /** The claim of «Цей чат завжди вестиме менеджер?» succeeds. */
+  ownClaim?: boolean;
+  /** The contact's latest conversation was in the manager's pause, so «Ні» released it. */
+  released?: boolean;
 }
 
 function setup(opts: Options = {}) {
@@ -39,6 +54,13 @@ function setup(opts: Options = {}) {
       if (s.startsWith('UPDATE customers SET agent_standing = NULL')) return opts.cleared === false ? [[], 0] : [[{ id: CUSTOMER }], 1];
       if (s.startsWith('SELECT agent_standing_reason AS reason')) return opts.existing === null ? [] : [opts.existing ?? { reason: 'never_answer_list' }];
       if (s.includes('cu.agent_standing IS NOT NULL')) return opts.contacts ?? [];
+      if (s.startsWith('SELECT username, agent_standing FROM customers')) {
+        return opts.replied === null ? [] : [{ username: 'olena.cafe', agent_standing: null, ...opts.replied }];
+      }
+      if (s.startsWith('UPDATE customers cu SET ownership_asked_at = now()')) {
+        return opts.ownClaim === false ? [[], 0] : [[{ id: CUSTOMER, username: 'olena.cafe', full_name: 'Олена' }], 1];
+      }
+      if (s.startsWith('UPDATE conversations c SET status')) return opts.released === false ? [[], 0] : [[{ id: 'c1' }], 1];
       if (s.startsWith('SELECT 1 FROM messages')) return [];
       return [[], 1];
     }),
@@ -273,6 +295,135 @@ describe('EngagementService: taps', () => {
     const t = setup();
     const first = await t.service.answerTap(`eg:n:${CUSTOMER}`, '111');
     expect(await t.service.answerTap(`eg:n:${CUSTOMER}`, '111')).toBe(first);
+  });
+});
+
+describe('EngagementService: a manager in the chat (stage 3b)', () => {
+  const HOUR = 60 * 60 * 1000;
+  const reply = (over: Partial<ManagerReply['settings']> = {}): ManagerReply => ({
+    tenantId: 't1',
+    conversationId: 'c1',
+    customerId: CUSTOMER,
+    settings: { agencyConfig: AGENCY, operatingMode: 'learning', ...over },
+  });
+
+  it("pauses the agent for the store's hours (6 by default) and asks the team once whether a manager always handles the chat", async () => {
+    const t = setup();
+    expect(await t.service.managerReplied(reply())).toEqual({ pauseMs: 6 * HOUR, asked: true });
+
+    const claim = t.queries.find((q) => q.sql.startsWith('UPDATE customers cu SET ownership_asked_at = now()'))!;
+    expect(claim.params).toEqual([CUSTOMER, 't1', MAX_OWNERSHIP_QUESTIONS_PER_DAY]);
+    expect(claim.sql).toContain('cu.agent_standing IS NULL AND cu.ownership_asked_at IS NULL');
+    expect(claim.sql).toContain("q.ownership_asked_at > now() - interval '1 day'");
+
+    const [tenantId, question] = t.telegram.askTenant.mock.calls[0];
+    expect(tenantId).toBe('t1');
+    expect(question.text).toBe(
+      [
+        '👤 Менеджер відповів контакту Олена @olena.cafe',
+        'Цей чат завжди вестиме менеджер?',
+        '',
+        'Без відповіді AI-агент мовчатиме в цьому чаті 6 год після останнього повідомлення менеджера.',
+        '',
+        'https://platform.directmate.app/conversations/c1',
+      ].join('\n'),
+    );
+    expect(question.buttons).toEqual([
+      { text: 'Так, завжди менеджер', data: `own:y:${CUSTOMER}` },
+      { text: 'Ні, AI-агент може відповідати', data: `own:n:${CUSTOMER}` },
+    ]);
+  });
+
+  it("uses the store's own pause, in the pause and in the question", async () => {
+    const t = setup();
+    const config = { ...AGENCY, engagement: { ...AGENCY.engagement, managerPauseHours: 12 } };
+    expect(await t.service.managerReplied(reply({ agencyConfig: config }))).toEqual({ pauseMs: 12 * HOUR, asked: true });
+    expect(t.telegram.askTenant.mock.calls[0][1].text).toContain('мовчатиме в цьому чаті 12 год');
+  });
+
+  it('pauses 30 minutes in a chat the team said the agent may answer, and the store\'s hours for a muted contact; asks neither', async () => {
+    const engaged = setup({ replied: { agent_standing: 'engage' } });
+    expect(await engaged.service.managerReplied(reply())).toEqual({ pauseMs: 30 * 60 * 1000, asked: false });
+    const muted = setup({ replied: { agent_standing: 'mute' } });
+    expect(await muted.service.managerReplied(reply())).toEqual({ pauseMs: 6 * HOUR, asked: false });
+    expect(engaged.telegram.askTenant).not.toHaveBeenCalled();
+    expect(muted.telegram.askTenant).not.toHaveBeenCalled();
+  });
+
+  it('asks nothing while the store is paused, for a contact on the never-answer list, or an unknown contact', async () => {
+    const paused = setup();
+    expect(await paused.service.managerReplied(reply({ operatingMode: 'paused' }))).toEqual({ pauseMs: 6 * HOUR, asked: false });
+    const listed = setup({ replied: { username: 'Olya_Team' } });
+    expect(await listed.service.managerReplied(reply())).toEqual({ pauseMs: 6 * HOUR, asked: false });
+    const unknown = setup({ replied: null });
+    expect(await unknown.service.managerReplied(reply())).toEqual({ pauseMs: 6 * HOUR, asked: false });
+    for (const t of [paused, listed, unknown]) {
+      expect(t.telegram.askTenant).not.toHaveBeenCalled();
+      expect(t.queries.some((q) => q.sql.includes('ownership_asked_at = now()'))).toBe(false);
+    }
+  });
+
+  it('sends nothing when the claim fails (asked before, or the daily cap), and undoes a claim no chat got', async () => {
+    const capped = setup({ ownClaim: false });
+    expect(await capped.service.managerReplied(reply())).toEqual({ pauseMs: 6 * HOUR, asked: false });
+    expect(capped.telegram.askTenant).not.toHaveBeenCalled();
+
+    const noChat = setup({ sent: 0 });
+    expect(await noChat.service.managerReplied(reply())).toEqual({ pauseMs: 6 * HOUR, asked: false });
+    expect(noChat.queries.at(-1)!.sql).toBe('UPDATE customers SET ownership_asked_at = NULL WHERE id = $1 AND tenant_id = $2');
+  });
+
+  it("keeps the store's pause when anything fails", async () => {
+    const t = setup();
+    t.telegram.askTenant.mockRejectedValueOnce(new Error('Telegram down'));
+    expect(await t.service.managerReplied(reply())).toEqual({ pauseMs: 6 * HOUR, asked: false });
+  });
+
+  it('registers its «own» prefix with Telegram', () => {
+    const t = setup();
+    t.service.onModuleInit();
+    expect(t.telegram.onCallback).toHaveBeenCalledWith('own', expect.any(Function));
+  });
+
+  it('on «Так» mutes the contact as manager-owned, and touches no conversation', async () => {
+    const t = setup();
+    expect(await t.service.answerOwnershipTap(`own:y:${CUSTOMER}`, '111')).toBe(OWNERSHIP_TAP_LINES.y);
+    expect(t.writes().map((w) => w.params)).toEqual([[CUSTOMER, 't1', 'mute', 'manager_owned']]);
+    expect(t.queries.some((q) => q.sql.startsWith('UPDATE conversations'))).toBe(false);
+  });
+
+  it('on «Ні» lets the agent answer, releases their latest Instagram conversation from the pause, and re-arms the reply', async () => {
+    const t = setup();
+    expect(await t.service.answerOwnershipTap(`own:n:${CUSTOMER}`, '111')).toBe(OWNERSHIP_TAP_LINES.n);
+    expect(t.writes().map((w) => w.params)).toEqual([[CUSTOMER, 't1', 'engage', 'manager_released']]);
+
+    const release = t.queries.find((q) => q.sql.startsWith('UPDATE conversations c SET status'))!;
+    expect(release.params).toEqual(['t1', CUSTOMER, 'active', 'human_in_control']);
+    expect(release.sql).toContain('needs_handoff = false, auto_resume_at = NULL');
+    expect(release.sql).toContain("channel = 'instagram'");
+    const order = t.queries.map((q) => q.sql);
+    expect(order.findIndex((s) => s.startsWith('UPDATE conversations c SET status'))).toBeLessThan(
+      order.findIndex((s) => s.startsWith('UPDATE conversations c SET reply_due_at')),
+    );
+    expect(OWNERSHIP_TAP_LINES.n).toBe('✅ AI-агент може відповідати цьому контакту. Після повідомлення менеджера він мовчить 30 хвилин.');
+  });
+
+  it("ignores a tap from a chat the contact's store didn't connect, an unknown contact and a stranger's button; repeats the line", async () => {
+    const otherChat = setup({ chats: ['111'] });
+    expect(await otherChat.service.answerOwnershipTap(`own:y:${CUSTOMER}`, '999')).toBeNull();
+    expect(otherChat.writes()).toHaveLength(0);
+
+    const unknown = setup({ tapTenant: null });
+    expect(await unknown.service.answerOwnershipTap(`own:n:${CUSTOMER}`, '111')).toBeNull();
+    expect(unknown.queries.some((q) => q.sql.startsWith('UPDATE'))).toBe(false);
+
+    const garbage = setup();
+    expect(await garbage.service.answerOwnershipTap('own:x:not-an-id', '111')).toBeNull();
+    expect(garbage.queries).toHaveLength(0);
+
+    const twice = setup();
+    const first = await twice.service.answerOwnershipTap(`own:y:${CUSTOMER}`, '111');
+    expect(await twice.service.answerOwnershipTap(`own:y:${CUSTOMER}`, '111')).toBe(first);
   });
 });
 

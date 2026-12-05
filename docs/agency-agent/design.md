@@ -240,11 +240,11 @@ As built in 3a, part 1 (plan: [stage-3a-plan.md](stage-3a-plan.md); the admin li
 - **The admin's lists** read `GET /engagement/contacts` and undo with `PATCH /engagement/contacts/:id` (`{ standing: null }`; the list's mute is undone by taking the name off the list).
 
 ### 3.8 A manager in the chat (its own commit)
-New for DirectMate, so it ships separately and is off for shops (`flow_config.takeover.askOwnership`, on for the agency).
-- A manager's reply is detected as today (an echo that isn't ours): the conversation goes to human control and resumes after `takeover.autoResumeMinutes` (30 as today, now a per-store setting).
+New for DirectMate, so it ships separately and is off for shops (built in stage 3b: on by the runner flag `engagement`, not a config switch; see [stage-3b-plan.md](stage-3b-plan.md)).
+- A manager's reply is detected as today (an echo that isn't ours): the conversation goes to human control and resumes after the store's pause (`flow_config.agency.engagement.managerPauseHours`, 6 hours by default; 30 minutes for a contact the team released; shops keep 30 minutes).
 - **The question:** the first time a manager replies to a contact with no standing, the team's Telegram chat gets «Менеджер відповів @username. Цей чат завжди вестиме менеджер?» with «Так, завжди» and «Ні, AI-агент може відповідати» (`askTenant` + `onCallback('own', …)`, the chat checked as content questions do).
   - **Так:** the contact is muted (`manager_owned`).
-  - **Ні:** the contact is marked «відповідати» and the conversation is released at once.
+  - **Ні:** the contact is marked «відповідати» (`manager_released`) and the conversation is released at once.
   - **No tap:** today's behaviour, the pause ends after the resume time.
 - Asked once per contact (`ownership_asked_at`), at most 10 a day. During learning mode these taps build the map of who is whose before the agent ever sends a message.
 
@@ -307,7 +307,7 @@ Reuses the primitives of `grounding.guard.ts`.
 - **Customer data:** a real tenant's prices, texts and anything learned from its conversations live only in its store config, never in this repo. The agency profile's code and the demo tenant use generic and fictional content.
 
 ## 7. Decided for later
-- **Ask the human when context is missing.** Instead of handing the chat off, the agent asks the team in Telegram, saves the answer to the store's knowledge for next time, and replies to the customer once it has it. An agency doesn't need instant replies, so a reply can wait for the answer. Changes the handoff rules for `lost_context` and unanswered questions; its own design and PR.
+- **Ask the human when context is missing.** Instead of handing the chat off, the agent asks the team in Telegram, saves the answer to the store's knowledge for next time, and replies to the customer once it has it. An agency doesn't need instant replies, so a reply can wait for the answer. Changes the handoff rules for `lost_context` and unanswered questions; its own design and PR. **Moved up to stage 3c on 5 Dec 2026** (roadmap).
 - Automatic reminders inside the 24-hour window, and a team digest of quiet leads.
 - Linking stories and reels to services the way content links to products.
 - An agency analytics funnel; rescheduling or cancelling a call by the agent.

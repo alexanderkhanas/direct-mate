@@ -136,6 +136,30 @@ export function QuietCard({ draft, update, err }: CardProps) {
         />
         <Hint>{t('agency.reply_delay_hint')}</Hint>
       </div>
+      <div className="max-w-xs">
+        <Input
+          id={fieldId('engagement.managerPauseHours')}
+          label={t('agency.manager_pause')}
+          placeholder={t('agency.manager_pause_ph')}
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={168}
+          value={draft.engagement?.managerPauseHours ?? ''}
+          aria-invalid={!!err('engagement.managerPauseHours')}
+          error={err('engagement.managerPauseHours')}
+          onChange={(e) =>
+            update(
+              (d) =>
+                void (d.engagement = {
+                  ...(d.engagement ?? {}),
+                  managerPauseHours: e.target.value === '' ? '' : Number(e.target.value),
+                }),
+            )
+          }
+        />
+        <Hint>{t('agency.manager_pause_hint')}</Hint>
+      </div>
       <ContactLists />
     </AgencyCard>
   );
