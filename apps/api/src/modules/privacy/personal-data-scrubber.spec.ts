@@ -5,6 +5,7 @@ import {
   CLEAR_BRIEFS,
   CLEAR_CUSTOMERS,
   CLEAR_LEAD_FACTS,
+  CLEAR_TEAM_NOTICES,
   CLEAR_TEAM_QUESTIONS,
   CLEAR_TRACES,
   PersonalDataScrubber,
@@ -48,6 +49,7 @@ function setup(messages: Row[]) {
       if (s.startsWith('UPDATE conversation_traces')) return [[{ id: 'tr1' }, { id: 'tr2' }], 2];
       if (s.startsWith('UPDATE lead_briefs')) return [[{ id: 'b1' }], 1];
       if (s.startsWith('UPDATE team_questions')) return [[{ id: 'q1' }], 1];
+      if (s.startsWith('UPDATE team_notices')) return [[{ id: 'n1' }, { id: 'n2' }, { id: 'n3' }], 3];
       if (s.startsWith('UPDATE team_facts')) return [[{ id: 'f1' }, { id: 'f2' }], 2];
       if (s.startsWith('UPDATE customers')) return [[{ id: 'u1' }], 1];
       return [[], 1];
@@ -80,7 +82,8 @@ describe('PersonalDataScrubber', () => {
 
     expect(result).toEqual({
       tenantId: 't1', slug: 'taptap', days: 3,
-      conversations: 1, messages: 2, files: 1, checkouts: 1, traces: 2, briefs: 1, teamQuestions: 1, teamFacts: 2, customers: 1,
+      conversations: 1, messages: 2, files: 1, checkouts: 1, traces: 2, briefs: 1, teamQuestions: 1, teamNotices: 3, teamFacts: 2,
+      customers: 1,
     });
     // m2 has nothing to take out and isn't written.
     const messageWrites = writes.filter((w) => w.sql.startsWith('UPDATE messages'));
@@ -106,7 +109,9 @@ describe('PersonalDataScrubber', () => {
     const { scrubber, runner } = setup(MESSAGES);
     const [result] = await scrubber.run({ dryRun: true });
 
-    expect(result).toMatchObject({ conversations: 1, messages: 2, files: 1, checkouts: 1, traces: 2, briefs: 1, teamQuestions: 1, teamFacts: 2, customers: 1 });
+    expect(result).toMatchObject({
+      conversations: 1, messages: 2, files: 1, checkouts: 1, traces: 2, briefs: 1, teamQuestions: 1, teamNotices: 3, teamFacts: 2, customers: 1,
+    });
     expect(runner.rollbackTransaction).toHaveBeenCalled();
     expect(runner.commitTransaction).not.toHaveBeenCalled();
     expect(unlink).not.toHaveBeenCalled();
@@ -139,6 +144,15 @@ describe('PersonalDataScrubber', () => {
     expect(CLEAR_LEAD_FACTS).toContain('text = NULL');
     // Store facts stay: they hold nothing about one person.
     expect(CLEAR_LEAD_FACTS).not.toContain("scope = 'store'");
+  });
+
+  it("clears the note and the client's words of the conversation's messages to the team, keeping mode and date (3e)", async () => {
+    const { scrubber, writes } = setup(MESSAGES);
+    await scrubber.run();
+    expect(writes.find((w) => w.sql.startsWith('UPDATE team_notices'))?.params).toEqual(['c1', 't1']);
+    for (const field of ['text = NULL', 'contact_words = NULL']) expect(CLEAR_TEAM_NOTICES).toContain(field);
+    expect(CLEAR_TEAM_NOTICES).toContain('WHERE conversation_id = $1 AND tenant_id = $2');
+    expect(CLEAR_TEAM_NOTICES).not.toMatch(/\b(mode|created_at|telegram_messages)\s*=/);
   });
 
   it('keeps why a turn was silent: the trace step never touches silent_reason or the engagement rule', () => {

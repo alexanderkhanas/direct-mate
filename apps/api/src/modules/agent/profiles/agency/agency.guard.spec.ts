@@ -118,6 +118,66 @@ describe('checkAgencyGrounding: asking the team (stage 3c)', () => {
   });
 });
 
+describe('checkAgencyGrounding: telling the team (stage 3e)', () => {
+  const told = step('tell_team', { ok: true, staged: { type: 'tell_team', note: 'Клієнт погодив монтаж.' } });
+  const asked = step('ask_team', { ok: true, staged: { type: 'ask_team', about: 'contact', question: 'Коли монтаж?' } });
+  const submitted = step('submit_lead', { ok: true, staged: { type: 'submit_lead', briefId: 'b1' } });
+  const added = step('update_brief', { ok: true, staged: { type: 'lead_update', briefId: 'b1', changes: { answers: { goal: 'продажі' } } } });
+  const handedOff = step('handoff', { ok: true, handoff: { reason: 'needs_person', summaryForManager: 'x' } });
+
+  it.each([
+    'Дякуємо! Передали команді 🙌',
+    'Супер, передала ваші правки команді — врахують.',
+    'Команді вже передали.',
+    'Ваші правки передала менеджеру.',
+    'Відправили матеріали продюсеру.',
+    'Переслала ваші файли нашій команді.',
+    'Передали ваші правки до команди.',
+    'Я передав команді ваш коментар.',
+    'Передам команді, дякую!',
+  ])('flags «%s» when nothing passed it on', (reply) => {
+    expect(kinds(reply)).toEqual(['told']);
+  });
+
+  it('lets the claim through when tell_team, ask_team, submit_lead, an addition to the brief or a handoff passed it on', () => {
+    for (const passed of [told, asked, submitted, added, handedOff]) {
+      expect(check('Дякуємо! Передали ваші правки команді.', {}, [passed])).toEqual([]);
+    }
+    // A refused tell_team passed nothing on.
+    expect(kinds('Передали команді.', {}, [step('tell_team', { ok: false, error: 'used up' })])).toEqual(['told']);
+  });
+
+  it('is not met by a brief that went to the team before this turn, unless the sentence is about that request', () => {
+    expect(kinds('Передали ваші правки команді.', { submittedBefore: true })).toEqual(['told']);
+    expect(check('Ваш запит уже передали команді, вони напишуть.', { submittedBefore: true })).toEqual([]);
+    expect(check('Передала команді ваш запит.', { submittedBefore: true })).toEqual([]);
+    expect(kinds('Ваш запит уже передали команді.')).toEqual(['told']);
+  });
+
+  it("reads a promise about the lead's own request as the lead flow, not a claim; a promise about edits still needs tell_team", () => {
+    expect(check('Залиште, будь ласка, нік у Telegram — і я передам ваш запит команді.')).toEqual([]);
+    expect(check('Щойно залишите контакт, передамо вашу заявку менеджеру.')).toEqual([]);
+    expect(kinds('Передам ваші правки команді.')).toEqual(['told']);
+  });
+
+  it.each([
+    'Команда вам напише.',
+    'Менеджер вам напише, щоб узгодити час.',
+    'Наш менеджер напише вам у Telegram.',
+    'Команда передасть вам відповідь.',
+    'Можу передати команді, якщо хочете.',
+    'Передам ваше запитання в команду разом із заявкою.',
+    'Ми не передаємо команді чужих даних.',
+  ])('reads «%s» as no claim of passing anything on', (reply) => {
+    expect(kinds(reply)).not.toContain('told');
+  });
+
+  it("leaves «передала вашу заявку команді» to the lead check: one finding, not two", () => {
+    expect(check('Передала вашу заявку команді.')).toEqual([{ kind: 'lead', value: 'Передала вашу заявку команді' }]);
+    expect(check('Передала вашу заявку команді.', { submittedBefore: true })).toEqual([]);
+  });
+});
+
 describe('checkAgencyGrounding: promises and leaks', () => {
   it('refuses a discount or a percentage nothing offers, and allows what the notes and campaign offer', () => {
     expect(kinds('Даю вам знижку 20% на перший місяць.')).toEqual(['promise', 'promise']);

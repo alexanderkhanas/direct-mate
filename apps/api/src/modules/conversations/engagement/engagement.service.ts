@@ -67,19 +67,27 @@ export interface EngagementDecision {
   screen?: { model: string; ms: number; error?: string };
   /** `config_invalid`: what doesn't parse, for the trace (as the agent's own silence carried it before 3a). */
   detail?: string;
-  /** A line for the agent's turn context: the team said to answer this contact (`ENGAGED_NOTE`). */
+  /**
+   * A line for the agent's turn context: the team said to answer this contact (`ENGAGED_NOTE`), or the screen took
+   * them for a current client (`CLIENT_NOTE`).
+   */
   note?: string;
 }
 
 /**
  * For a contact the team said to answer (`engage`: «Так, відповідати», or «Ні, AI-агент може відповідати» after a
- * manager wrote). Without it the agent's prompt sends it silent wherever a manager is working with the contact. What a
- * manager arranged the agent doesn't confirm itself: since stage 3c it asks the team.
+ * manager wrote). What a manager arranged the agent doesn't confirm itself: since stage 3c it asks the team.
  */
 export const ENGAGED_NOTE =
-  "The agency's team asked you to answer this contact, also in a chat where a manager has written: don't call " +
-  "stay_silent as client_in_work. What a manager arranged (dates, prices, anything extra) you don't confirm or " +
-  "change yourself: ask the team (ask_team, about the contact) and tell the contact you're checking.";
+  "The agency's team asked you to answer this contact, also in a chat where a manager has written. What a manager " +
+  "arranged (dates, prices, anything extra) you don't confirm or change yourself: ask the team (ask_team, about the " +
+  "contact) and tell the contact you're checking.";
+
+/** The screen took the contact for a current client of the agency (stage 3e): the agent helps them, it doesn't sell. */
+export const CLIENT_NOTE =
+  'This contact looks like a current client of the agency: work for them is already under way. Help them as ' +
+  '«Current clients» says; don\'t sell to them or ask the questions of «What to find out» unless they ask about a ' +
+  'new service.';
 
 /** A contact with a standing, for the admin's lists («Кому AI-агент не відповідає»). */
 export interface EngagementContact {
@@ -221,9 +229,16 @@ export class EngagementService implements OnModuleInit {
     });
     const screen = { model: result.model, ms: result.ms, ...(result.error !== undefined && { error: result.error }) };
     if (!result.verdict) return { answer: false, rule: 'screen', silentReason: 'screen_failed', screen };
-    return ANSWERED_VERDICTS.has(result.verdict)
-      ? { answer: true, rule: 'screen', verdict: result.verdict, screen }
-      : { answer: false, rule: 'screen', verdict: result.verdict, silentReason: result.verdict, screen };
+    if (!ANSWERED_VERDICTS.has(result.verdict)) {
+      return { answer: false, rule: 'screen', verdict: result.verdict, silentReason: result.verdict, screen };
+    }
+    return {
+      answer: true,
+      rule: 'screen',
+      verdict: result.verdict,
+      screen,
+      ...(result.verdict === 'client_in_work' && { note: CLIENT_NOTE }),
+    };
   }
 
   /** Rule 3's question on its own: the agent has a message here that wasn't a failed delivery. */

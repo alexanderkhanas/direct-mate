@@ -32,10 +32,15 @@ export interface PersistAgentTurnInput {
     detail?: string;
   } | null;
   /**
-   * The agency agent's question to its team this turn (`number` null in a dry run, which records none) and the
-   * team's answers it passed on (stage 3c): to `guard_results.teamQuestions`. The scrub clears guard results.
+   * The agency agent's question to its team this turn (`number` null in a dry run, which records none), the team's
+   * answers it passed on (stage 3c), and what it told the team about a current client (`recorded` false in a dry run,
+   * stage 3e): to `guard_results.teamQuestions`. The scrub clears guard results.
    */
-  teamQuestions?: { asked?: { number: number | null; about: string; question: string }; relayed?: number[] } | null;
+  teamQuestions?: {
+    asked?: { number: number | null; about: string; question: string };
+    relayed?: number[];
+    told?: { note: string; recorded: boolean };
+  } | null;
   history: AgentHistoryEntry[];
   messages: Array<{ kind: string; text: string; imageUrls?: string[] }>;
   agentResult: AgentTurnResult | null;

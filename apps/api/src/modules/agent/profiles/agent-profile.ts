@@ -5,6 +5,7 @@ import type {
   AgentTurnInput,
   AttemptReport,
   GroundingViolation,
+  HandoffReason,
   StyleViolation,
 } from '../agent.types';
 import type { AgentStoreSettings } from '../store-settings.service';
@@ -82,8 +83,14 @@ export interface ProfileRunner {
   /**
    * Asks the store's team in Telegram what it can't answer (`ask_team`, `TeamQuestionsService`, stage 3c): the runner
    * commits the question, runs the turn that passes the answer on, and a manager's message closes an open question.
+   * Since stage 3e the runner also commits the agent's one-way messages to the team (`tell_team`).
    */
   teamQuestions: boolean;
+  /**
+   * Handoff reasons that send the contact nothing at all (stage 3e, the agency's `complaint`): not the agent's text,
+   * the welcome line or the announce line; a person answers. The handoff is escalated, notified and traced as any.
+   */
+  silentHandoffs?: readonly HandoffReason[];
   /** Going active needs the store ready for this profile, even for a superadmin (`StoreConfigService.applyMode`). */
   mustBeReady?: boolean;
   /** The first-reply note, when the shop's wording doesn't fit. */
@@ -110,6 +117,7 @@ const PROFILE_RUNNER = new Map<string, ProfileRunner>([
       engagement: true,
       comments: false,
       teamQuestions: true,
+      silentHandoffs: ['complaint'],
       mustBeReady: true,
       firstReplyNote: AGENCY_FIRST_REPLY_NOTE,
       announceSwitch: true,

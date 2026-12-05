@@ -59,6 +59,8 @@ export interface ScenarioTurnLog {
   leadUpdate?: string;
   /** The question this turn put to the agency's team: recorded, not sent (demo mode), with its Telegram message. */
   teamQuestion?: { number: number; question: string; text: string };
+  /** What this turn passed to the agency's team about a current client: recorded, not sent (demo mode), as the team gets it. */
+  teamNotice?: { note: string; text: string };
   /**
    * A `teamAnswer` turn: the team's «/answer …», the bot's answer in Telegram, what it did and kept, and whether the
    * agent's follow-up turn ran (its status and messages are this log's).
@@ -324,6 +326,7 @@ export class ScenarioRunner {
       ...(await this.outcome(scenario.tenantId, t.conversationId, t.customerId, result)),
       newConversation: t.newConversation,
       teamQuestion: result.committed.teamQuestion ? { number: result.committed.teamQuestion.number } : null,
+      teamNotice: result.committed.teamNotice ? { note: result.committed.teamNotice.note } : null,
       teamTurn: t.team
         ? { action: t.team.action, followUp: t.result !== null, relayed: relayed.length > 0, kept: t.team.kept }
         : null,
@@ -352,6 +355,7 @@ export class ScenarioRunner {
       ...(result.committed.leadCard && { leadCard: result.committed.leadCard }),
       ...(result.committed.leadUpdate && { leadUpdate: result.committed.leadUpdate }),
       ...(result.committed.teamQuestion && { teamQuestion: result.committed.teamQuestion }),
+      ...(result.committed.teamNotice && { teamNotice: result.committed.teamNotice }),
       ...(t.team && {
         team: {
           message: t.message,
@@ -405,6 +409,7 @@ export class ScenarioRunner {
       params,
     );
     await this.dataSource.query(`DELETE FROM team_questions WHERE conversation_id IN (${conversations})`, params);
+    await this.dataSource.query(`DELETE FROM team_notices WHERE conversation_id IN (${conversations})`, params);
     await this.dataSource.query(`DELETE FROM messages WHERE conversation_id IN (${conversations})`, params);
     await this.dataSource.query(`DELETE FROM conversation_state WHERE conversation_id IN (${conversations})`, params);
     await this.dataSource.query(
@@ -496,6 +501,10 @@ export class ScenarioRunner {
     await this.dataSource.query(
       `UPDATE team_questions SET asked_at = asked_at ${back}, answered_at = answered_at ${back}
         WHERE conversation_id IN (${conversations})`,
+      params,
+    );
+    await this.dataSource.query(
+      `UPDATE team_notices SET created_at = created_at ${back} WHERE conversation_id IN (${conversations})`,
       params,
     );
   }

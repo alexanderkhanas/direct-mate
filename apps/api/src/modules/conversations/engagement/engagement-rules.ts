@@ -31,8 +31,12 @@ export type EngagementRule = (typeof ENGAGEMENT_RULES)[number];
 /** What the screen says about the new messages. */
 export const SCREEN_VERDICTS = ['client', 'job_seeker', 'vendor', 'team', 'client_in_work', 'personal', 'spam', 'unclear'] as const;
 export type ScreenVerdict = (typeof SCREEN_VERDICTS)[number];
-/** The verdicts the agent answers; any other is silence, with the verdict as its reason. */
-export const ANSWERED_VERDICTS: ReadonlySet<ScreenVerdict> = new Set(['client', 'job_seeker', 'vendor']);
+/**
+ * The verdicts the agent answers; any other is silence, with the verdict as its reason. A current client
+ * (`client_in_work`) is answered since stage 3e: the agent asks the team what it doesn't know and passes on what the
+ * team must act on.
+ */
+export const ANSWERED_VERDICTS: ReadonlySet<ScreenVerdict> = new Set(['client', 'job_seeker', 'vendor', 'client_in_work']);
 
 export type Standing = 'mute' | 'engage';
 /**

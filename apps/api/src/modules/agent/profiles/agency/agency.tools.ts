@@ -20,16 +20,24 @@ import { findService, type AgencyConfig } from './agency-config';
 export const STAY_SILENT_TOOL = 'stay_silent';
 
 /** Why the agent sends nothing, as it says it (`silent_reason` in the trace). */
-export const SILENCE_REASONS = ['team', 'client_in_work', 'personal', 'no_words', 'spam'] as const;
+export const SILENCE_REASONS = ['team', 'personal', 'no_words', 'spam'] as const;
 
-/** The only reasons the agency agent may hand off for. */
-export const AGENCY_HANDOFF_REASONS = ['customer_asked_for_human', 'lost_context', 'needs_person'] as const;
+/**
+ * The only reasons the agency agent may hand off for. `complaint` is a silent handoff (stage 3e): the runner sends the
+ * contact nothing, not even the announce line (runner flag `silentHandoffs`).
+ */
+export const AGENCY_HANDOFF_REASONS = ['customer_asked_for_human', 'lost_context', 'needs_person', 'complaint'] as const;
+
+/** After a `complaint` handoff the agent writes nothing: a person answers a complaint, not the AI. */
+export const COMPLAINT_HANDOFF_NOTE =
+  'Handoff recorded. Write nothing: for a complaint the contact gets no reply from you, a person from the team answers.';
 
 export const AGENCY_AFTER_HANDOFF_NOTE =
   'Handoff recorded. Now write your reply to the contact: answer what you can and say what the team will pick up. ' +
   "Don't write that the team will reply: that line is added automatically.";
 
 export const ASK_TEAM_TOOL = 'ask_team';
+export const TELL_TEAM_TOOL = 'tell_team';
 
 /** What a question to the team is about: the agency (a service, price, term) or this contact (their own arrangement). */
 export const TEAM_QUESTION_ABOUT = ['agency', 'contact'] as const;
@@ -41,7 +49,7 @@ const ANSWER_AS_BEFORE =
 
 export interface AgencyToolDeps {
   briefs: Pick<LeadBriefService, 'current' | 'update'>;
-  team: Pick<TeamQuestionsService, 'askCheck'>;
+  team: Pick<TeamQuestionsService, 'askCheck' | 'tellCheck'>;
 }
 
 export interface AgencyToolContext {
@@ -49,7 +57,7 @@ export interface AgencyToolContext {
   config: AgencyConfig;
   /** Everything the contact typed or dictated in this conversation's history: a nick or phone must be in it. */
   contactWords: string;
-  /** The turn runner lets the agent ask its team this turn (`AgentTurnInput.canAskTeam`). */
+  /** The turn runner lets the agent ask or tell its team this turn (`AgentTurnInput.canAskTeam`). */
   canAskTeam: boolean;
 }
 
@@ -64,6 +72,7 @@ export function buildAgencyTools(deps: AgencyToolDeps, ctx: AgencyToolContext) {
     send_service_details: inOrder(sendServiceDetailsTool(deps, ctx), serial),
     submit_lead: inOrder(submitLeadTool(deps, ctx), serial),
     [ASK_TEAM_TOOL]: askTeamTool(deps, ctx),
+    [TELL_TEAM_TOOL]: tellTeamTool(deps, ctx),
     [STAY_SILENT_TOOL]: staySilentTool(),
     [HANDOFF_TOOL]: agencyHandoffTool(),
   };
@@ -300,13 +309,51 @@ export function askTeamTool(deps: AgencyToolDeps, ctx: AgencyToolContext) {
   });
 }
 
+/**
+ * Tells the agency's team in Telegram what a current client sent that the team must act on but that needs no answer
+ * from the agent (stage 3e): edits, an approval to publish, materials, a reply to what a manager asked. Stages the
+ * message; the runner sends it (live) or records it (demo). One per turn, 5 a day per conversation, 50 live a day per
+ * store; refused, the agent hands off so a person still hears about it.
+ */
+export function tellTeamTool(deps: AgencyToolDeps, ctx: AgencyToolContext) {
+  let toldThisTurn = false;
+  return tool({
+    description:
+      "Pass on to the agency's team in Telegram what a current client sent that the team must see or act on, when " +
+      'they need no answer from you: edits to a draft, an approval to publish, materials or files, a choice between ' +
+      "options, a reply to what a manager asked. Write one short note in Ukrainian: what the team needs to know or do. " +
+      'Then tell the client in a sentence that the team has it. For a question that needs an answer, use ask_team.',
+    inputSchema: z.object({
+      note: z.string().trim().min(5).max(300).describe('What the team needs to know or do, in Ukrainian.'),
+    }),
+    execute: async ({ note }) => {
+      const handOff =
+        "Don't say you passed anything on: hand off (needs_person) with a summary of what they sent, so a person picks it up.";
+      if (!ctx.canAskTeam) return { ok: false, error: `The team can't get a message right now. ${handOff}` };
+      if (toldThisTurn) return { ok: false, error: 'You already passed a message to the team in this turn: put it all in one note.' };
+      toldThisTurn = true;
+      const check = await deps.team.tellCheck(ctx.scope);
+      if (!check.ok) {
+        toldThisTurn = false;
+        return { ok: false, error: `Today's messages to the team are used up. ${handOff}` };
+      }
+      const staged: StagedEffect = { type: 'tell_team', note: note.trim() };
+      return {
+        ok: true,
+        staged,
+        note: 'The message goes to the team when your reply is sent. Tell the client in a sentence that the team has it.',
+      };
+    },
+  });
+}
+
 export function staySilentTool() {
   return tool({
     description:
-      "Send nothing: the message isn't for you. The agency's team, actors or partners talking about work (team); a " +
-      'current client agreeing on work in progress or approving content (client_in_work); friends, memes or small ' +
-      'talk (personal); a reaction, sticker, emoji or mention with nothing to answer (no_words); spam, scams or ' +
-      "another business's bot (spam). It ends the turn: write nothing with it.",
+      "Send nothing: the message isn't for you. The agency's team, actors or partners talking about work (team); " +
+      'friends, memes or small talk (personal); a reaction, sticker, emoji or mention with nothing to answer ' +
+      "(no_words); spam, scams or another business's bot (spam). A current client is answered, never silenced. It " +
+      'ends the turn: write nothing with it.',
     inputSchema: z.object({ reason: z.enum(SILENCE_REASONS) }),
     execute: async ({ reason }) => ({ ok: true, silent: { reason } }),
   });
@@ -317,10 +364,11 @@ export function agencyHandoffTool() {
     description:
       'Pass the conversation to a person from the agency. Only when: they ask for a person, or say yes after you ' +
       'offered that the team answers (customer_asked_for_human); you can\'t follow the conversation even after ' +
-      'asking once what they mean (lost_context); they need what only a person can decide: a complaint, a dispute ' +
-      'about work or payment, a contract, moving or cancelling a call (needs_person). Never for anything else: not ' +
-      'for a request for a lower price, and not for a question you have no answer to (ask the team with ask_team). ' +
-      'After this call you write your reply.',
+      'asking once what they mean (lost_context); they need what only a person can decide: a contract, moving or ' +
+      'cancelling a call, stopping the work (needs_person); they complain: unhappy with the work, the deadlines, the ' +
+      'service or a payment, or accuse the agency (complaint). Never for anything else: not for a request for a lower ' +
+      'price, impatience («ну що там?») or a question you have no answer to (ask the team with ask_team). After a ' +
+      'complaint handoff write nothing: a person answers it. After any other, you write your reply.',
     inputSchema: z.object({
       reason: z.enum(AGENCY_HANDOFF_REASONS),
       summaryForManager: z
@@ -332,7 +380,7 @@ export function agencyHandoffTool() {
     execute: async ({ reason, summaryForManager }) => ({
       ok: true,
       handoff: { reason, summaryForManager },
-      note: AGENCY_AFTER_HANDOFF_NOTE,
+      note: reason === 'complaint' ? COMPLAINT_HANDOFF_NOTE : AGENCY_AFTER_HANDOFF_NOTE,
     }),
   });
 }

@@ -1,11 +1,13 @@
 import {
   ANSWER_COMMAND,
+  MAX_NOTICES_PER_CONVERSATION_PER_DAY,
+  MAX_NOTICES_PER_STORE_PER_DAY,
   MAX_QUESTIONS_PER_CONVERSATION_PER_DAY,
   MAX_QUESTIONS_PER_STORE_PER_DAY,
   TeamQuestionsService,
 } from './team-questions.service';
 import type { ReaderInput, TeamReading } from './team-message-reader';
-import { READ_FAILED_TEXT, SEVERAL_STORES_TEXT, USAGE_TEXT } from './team-questions-text';
+import { noticeText, READ_FAILED_TEXT, SEVERAL_STORES_TEXT, USAGE_TEXT } from './team-questions-text';
 
 const T = 't1';
 const CONV = 'c1';
@@ -110,6 +112,9 @@ interface Options {
   removed?: boolean;
   workerEnabled?: boolean;
   configured?: boolean;
+  /** The INSERT of a message to the team returns a row (stage 3e). */
+  noticeInserted?: boolean;
+  tellRow?: { conversation_today: number; store_today: number };
 }
 
 function setup(opts: Options = {}) {
@@ -120,6 +125,8 @@ function setup(opts: Options = {}) {
     queries.push({ sql: s, params });
     if (s.startsWith('SELECT pg_advisory_xact_lock')) return [{}];
     if (s.startsWith('INSERT INTO team_questions')) return opts.inserted === false ? [] : [{ id: 'q13', number: 13 }];
+    if (s.startsWith('INSERT INTO team_notices')) return opts.noticeInserted === false ? [] : [{ id: 'n7' }];
+    if (s.startsWith('SELECT (SELECT count(*)::int FROM team_notices')) return [opts.tellRow ?? { conversation_today: 0, store_today: 0 }];
     if (s.startsWith('INSERT INTO team_facts')) return [{ id: `f${++factNumber}`, number: factNumber }];
     if (s.startsWith('SELECT full_name, username FROM customers')) return [{ full_name: 'Олена', username: 'olena.cafe' }];
     if (s.startsWith('SELECT (SELECT number FROM team_questions')) {
@@ -283,6 +290,101 @@ describe('TeamQuestionsService: asking', () => {
     const [taken] = closing.find("UPDATE team_questions SET status = 'taken'");
     expect(taken.params).toEqual([T, CONV]);
     expect(taken.sql).toContain("(status = 'open' OR (status = 'answered' AND relayed_at IS NULL))");
+  });
+});
+
+describe('TeamQuestionsService: telling the team about a current client (stage 3e)', () => {
+  const TELL = {
+    tenantId: T,
+    conversationId: CONV,
+    customerId: CUST,
+    note: 'Клієнт погодив чорновий монтаж трьох рілсів: можна публікувати.',
+    contactWords: 'Все супер, публікуйте 👍',
+  };
+
+  it('records a live message in one INSERT that keeps the limits, under the store lock, sends it, and stores where it went', async () => {
+    const t = setup();
+    const told = await t.service.tell({ ...TELL, mode: 'live' });
+    expect(told).toEqual({ id: 'n7', note: TELL.note, text: expect.any(String) });
+    expect(told!.text).toBe(
+      [
+        '📌 Клієнт пише: Олена @olena.cafe',
+        'Клієнт погодив чорновий монтаж трьох рілсів: можна публікувати.',
+        '💬 «Все супер, публікуйте 👍»',
+        '',
+        'AI-агент відповів, що команда отримала. Відповісти можна в Direct.',
+        'https://platform.directmate.app/conversations/c1',
+      ].join('\n'),
+    );
+    const [insert] = t.find('INSERT INTO team_notices');
+    expect(insert.params).toEqual([T, CONV, CUST, 'live', TELL.note, TELL.contactWords, MAX_NOTICES_PER_CONVERSATION_PER_DAY, MAX_NOTICES_PER_STORE_PER_DAY]);
+    expect(insert.sql).toContain("conversation_id = $2::uuid AND created_at > now() - interval '1 day') < $7::int");
+    expect(insert.sql).toContain("$4::text <> 'live' OR");
+    expect(t.find('SELECT pg_advisory_xact_lock')[0].params).toEqual([`team_notices:${T}`]);
+    await flush();
+    expect(t.telegram.postToTenant).toHaveBeenCalledWith(T, told!.text);
+    expect(t.find('UPDATE team_notices SET telegram_messages')[0].params).toEqual(['n7', JSON.stringify([{ chatId: '111', messageId: 777 }])]);
+  });
+
+  it('records a demo message without sending it, and returns null when a limit was reached since the tool checked', async () => {
+    const demo = setup();
+    expect((await demo.service.tell({ ...TELL, mode: 'demo' }))?.id).toBe('n7');
+    await flush();
+    expect(demo.telegram.postToTenant).not.toHaveBeenCalled();
+
+    const full = setup({ noticeInserted: false });
+    expect(await full.service.tell({ ...TELL, mode: 'live' })).toBeNull();
+    await flush();
+    expect(full.telegram.postToTenant).not.toHaveBeenCalled();
+  });
+
+  it('cuts the note to 500 characters and the client\'s words to 1000, and stores no empty quote', async () => {
+    const t = setup();
+    await t.service.tell({ ...TELL, note: `  ${'н'.repeat(600)}  `, contactWords: 'с'.repeat(1200), mode: 'demo' });
+    const [insert] = t.find('INSERT INTO team_notices');
+    expect((insert.params[4] as string).length).toBe(500);
+    expect((insert.params[5] as string).length).toBe(1000);
+    const empty = setup();
+    await empty.service.tell({ ...TELL, contactWords: '   ', mode: 'demo' });
+    expect(empty.find('INSERT INTO team_notices')[0].params[5]).toBeNull();
+  });
+
+  it('says why the tool may not pass a message on: 5 a day per conversation, 50 live a day per store', async () => {
+    const scope = { tenantId: T, conversationId: CONV, customerId: CUST };
+    expect(MAX_NOTICES_PER_CONVERSATION_PER_DAY).toBe(5);
+    expect(MAX_NOTICES_PER_STORE_PER_DAY).toBe(50);
+    expect(await setup().service.tellCheck(scope)).toEqual({ ok: true });
+    expect(await setup({ tellRow: { conversation_today: 4, store_today: 49 } }).service.tellCheck(scope)).toEqual({ ok: true });
+    expect(await setup({ tellRow: { conversation_today: 5, store_today: 5 } }).service.tellCheck(scope)).toEqual({
+      ok: false,
+      reason: 'conversation_limit',
+    });
+    expect(await setup({ tellRow: { conversation_today: 1, store_today: 50 } }).service.tellCheck(scope)).toEqual({ ok: false, reason: 'store_limit' });
+    const t = setup();
+    await t.service.tellCheck(scope);
+    const [check] = t.find('SELECT (SELECT count(*)::int FROM team_notices');
+    expect(check.params).toEqual([T, CONV]);
+    expect(check.sql).toContain("tenant_id = $1 AND mode = 'live'");
+  });
+});
+
+describe('noticeText (stage 3e)', () => {
+  it("leaves out an empty quote and a missing link, and keeps the owner's word «AI-агент»", () => {
+    const text = noticeText({ contact: 'контакт без імені', note: 'Клієнт надіслав нові фото для рілсів.', contactWords: null }, null);
+    expect(text).toBe(
+      [
+        '📌 Клієнт пише: контакт без імені',
+        'Клієнт надіслав нові фото для рілсів.',
+        '',
+        'AI-агент відповів, що команда отримала. Відповісти можна в Direct.',
+      ].join('\n'),
+    );
+    expect(text).not.toMatch(/бот/i);
+  });
+
+  it("quotes up to 1000 characters of the client's words: they are the edits themselves", () => {
+    const text = noticeText({ contact: 'Олена', note: 'Правки до рілсів.', contactWords: `${'п'.repeat(1100)}` }, null);
+    expect(text).toContain(`💬 «${'п'.repeat(1000)}…»`);
   });
 });
 

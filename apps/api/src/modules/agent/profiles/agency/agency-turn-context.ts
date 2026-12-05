@@ -16,7 +16,7 @@ function dayOf(d: Date | null, timezone: string): string {
 
 /** What the turn context says about the team (stage 3c): the open question, new answers, this contact's facts. */
 export interface TeamContext {
-  /** The team can be asked this turn. */
+  /** The team can be asked (and, since 3e, told) this turn. */
   canAsk: boolean;
   open: { about: 'agency' | 'contact'; question: string } | null;
   /** The team's answers not yet passed on to the contact. */
@@ -45,8 +45,9 @@ function teamLines(team: TeamContext): string[] {
   }
   if (!team.canAsk && !team.open) {
     lines.push(
-      "- You can't ask the team now: for what the sheet, the notes and the team's facts don't answer, say the team " +
-        'will answer it and offer to pass it on.',
+      "- You can't ask the team now, nor pass anything on to it: for what the sheet, the notes and the team's facts " +
+        "don't answer, say the team will answer it and offer to pass it on; for what a current client sends the team " +
+        'to act on, hand off (needs_person) so a person picks it up.',
     );
   }
   return lines;

@@ -312,6 +312,9 @@ function printTurn(log: ScenarioTurnLog): void {
   if (log.teamQuestion) {
     for (const line of log.teamQuestion.text.split('\n')) console.log(`  ${c.dim}asks │ ${line}${c.reset}`);
   }
+  if (log.teamNotice) {
+    for (const line of log.teamNotice.text.split('\n')) console.log(`  ${c.dim}tells│ ${line}${c.reset}`);
+  }
   if (log.relayed?.length) console.log(`  ${c.yellow}passed on the team's answer: ${log.relayed.map((n) => `№${n}`).join(', ')}${c.reset}`);
   for (const item of log.shortlist) {
     const look = describeLook(item.attributes, { withColour: true }) ?? 'no look yet';

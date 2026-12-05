@@ -61,6 +61,10 @@ export class TestChatService {
     silentReason?: string;
     /** The agency agent asked its team (stage 3c): recorded here, never sent from the test chat. */
     teamQuestion?: { number: number; question: string };
+    /** The agency agent passed a current client's message on to its team (stage 3e): recorded here, never sent. */
+    teamNotice?: { note: string };
+    /** Why the turn handed off: a `complaint` (the agency, stage 3e) sends nothing at all, so the chat says why. */
+    handoffReason?: string;
   }> {
     const text = (input.text ?? '').trim().slice(0, 1000);
     if (!text && !input.photoUrl) throw new BadRequestException('Write a message or attach a photo');
@@ -101,6 +105,8 @@ export class TestChatService {
       ...(result.committed?.teamQuestion && {
         teamQuestion: { number: result.committed.teamQuestion.number, question: result.committed.teamQuestion.question },
       }),
+      ...(result.committed?.teamNotice && { teamNotice: { note: result.committed.teamNotice.note } }),
+      ...(result.handoff && { handoffReason: result.handoff.reason }),
     };
   }
 

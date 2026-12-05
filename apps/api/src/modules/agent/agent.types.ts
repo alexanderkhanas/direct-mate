@@ -30,9 +30,10 @@ export interface AgentTurnInput {
   /** Catalog in the prompt for this turn only (simulator `--catalog-prompt`); beats AGENT_CATALOG_PROMPT. */
   catalogPrompt?: 'list' | 'overview';
   /**
-   * The agency agent may ask its team this turn (`ask_team`, stage 3c). The turn runner decides it per mode: a live
-   * question needs a connected Telegram chat, demo and dry runs need none. Absent or false: the tool refuses, and the
-   * agent answers as it did before 3c. Only the agency profile reads it.
+   * The agency agent may ask its team this turn (`ask_team`, stage 3c) or pass a current client's message on to it
+   * (`tell_team`, stage 3e). The turn runner decides it per mode: a live message needs a connected Telegram chat, demo
+   * and dry runs need none. Absent or false: both tools refuse, and the agent answers as it did before 3c. Only the
+   * agency profile reads it.
    */
   canAskTeam?: boolean;
   now?: Date;
@@ -64,7 +65,13 @@ export type StagedEffect =
    * or this contact. The runner sends it to the store's Telegram chats (live), records it (demo), or only traces it
    * (dry run).
    */
-  | { type: 'ask_team'; about: 'agency' | 'contact'; question: string };
+  | { type: 'ask_team'; about: 'agency' | 'contact'; question: string }
+  /**
+   * What a current client sent that the agency's team must act on, with no answer expected (tell_team, stage 3e):
+   * edits, an approval, materials. The runner sends it to the store's Telegram chats (live), records it (demo), or only
+   * traces it (dry run).
+   */
+  | { type: 'tell_team'; note: string };
 
 /** New or changed details of a brief already with the team. */
 export interface LeadChanges {
@@ -82,8 +89,10 @@ export type HandoffReason =
   | 'payment_check'
   | 'complaint_or_return'
   | 'order_change'
-  // The agency profile's own, besides the first two above:
+  // The agency profile's own, besides the first two above. `complaint` (stage 3e) is a silent handoff: the runner
+  // sends the contact nothing (runner flag `silentHandoffs`).
   | 'needs_person'
+  | 'complaint'
   // Set by the agent itself, not by the model:
   | 'ungrounded_reply'
   | 'step_limit'
@@ -107,6 +116,8 @@ export interface GroundingViolation {
    * `call`: the reply says a call is booked; the agent can't book one.
    * `lead`: the reply says the request went to the team, but it didn't.
    * `team`: the reply says the agent is checking with the team, but it asked nothing and no question is open.
+   * `told`: the reply says what the contact sent went to the team («передали команді»), but nothing this turn passed
+   *   it on (tell_team, ask_team, submit_lead, an addition to the brief, or a handoff).
    * `human`: the reply claims or implies the agent is a person («я людина», «я не бот», «я менеджер»).
    */
   kind:
@@ -122,6 +133,7 @@ export interface GroundingViolation {
     | 'call'
     | 'lead'
     | 'team'
+    | 'told'
     | 'human';
   value: string;
 }

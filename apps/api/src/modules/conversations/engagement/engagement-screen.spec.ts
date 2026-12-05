@@ -81,6 +81,12 @@ describe('what the engagement screen is shown', () => {
     expect(SCREEN_INSTRUCTIONS).toContain('someone an agency team member was already working with is client_in_work or team, not a new client');
   });
 
+  it("says the assistant answers current clients, so a colleague or an actor is team, never client_in_work (3e)", () => {
+    expect(SCREEN_INSTRUCTIONS).toContain("The assistant answers prospective clients, the agency's current clients, job seekers and vendors");
+    expect(SCREEN_INSTRUCTIONS).toContain('(a colleague, someone on the shoot, a contractor). Never client_in_work');
+    expect(SCREEN_INSTRUCTIONS).toContain('a current client of the agency (a business the agency works for)');
+  });
+
   it('keeps a lead who writes again a client: the assistant passing a request on makes no one a current client', () => {
     expect(SCREEN_INSTRUCTIONS).toContain("The AI assistant's own replies never make someone a current client.");
     expect(SCREEN_INSTRUCTIONS).toContain('when they ask for news or add details, that is client');

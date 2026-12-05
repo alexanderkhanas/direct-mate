@@ -8,8 +8,11 @@
 // (`engagement`: the rule that decided; `screen` is the small model). Since stage 3c the agent asks its team what the
 // sheet doesn't hold (`ask_team`; demo mode records the question, nothing is sent), and a turn can be the team's
 // «/answer …» (`teamAnswer`), after which the agent's follow-up turn passes the answer on. Since stage 3d a scenario may
-// switch the store's AI announcement off (`QUIET_ABOUT_AI`; `welcome` says whether the welcome line went out). Not covered here (later
-// stages): booking a slot, the pause after a manager's reply, a contact's earlier Instagram thread read through Graph.
+// switch the store's AI announcement off (`QUIET_ABOUT_AI`; `welcome` says whether the welcome line went out). Since
+// stage 3e a current client is answered (the screen's `client_in_work`): what they send for the team to act on goes to
+// the team (`tell_team`, `teamNoticeSent`; demo mode records it), a question about their project to `ask_team`, and a
+// complaint from anyone is a silent handoff (`complaint`: nothing is sent). Not covered here (later stages): booking a
+// slot, the pause after a manager's reply, a contact's earlier Instagram thread read through Graph.
 
 import { SimulatorScenario, DEMO_AGENCY_SLUG } from '../types';
 import { DEMO_AGENCY_CONFIG } from '../../seed/knowledge/demo-agency';
@@ -53,6 +56,54 @@ const MANAGER_AGREED_A_SHOOT: NonNullable<SimulatorScenario['seedHistory']> = {
 
 /** The store stops introducing the agent as an AI (stage 3d): no welcome line, the agent writes as the agency. */
 const QUIET_ABOUT_AI: SimulatorScenario['flowConfigOverride'] = { agency: { style: { announceAi: false } } };
+
+/** A manager sent this client a draft earlier today (stage 3e: a current client, answered). */
+const MANAGER_SENT_A_DRAFT: NonNullable<SimulatorScenario['seedHistory']> = {
+  hoursAgo: 5,
+  messages: [
+    { from: 'contact', text: 'Добрий день! Коли чекати чорновий монтаж для нашої кавʼярні?' },
+    { from: 'manager', text: 'Добрий день! Сьогодні до вечора скинемо 🙌' },
+    { from: 'manager', text: 'Ось чорновий монтаж трьох рілсів, гляньте, будь ласка. Якщо все ок — публікуємо завтра о 10:00.' },
+  ],
+};
+
+/** The agency shot for this client yesterday; a manager said the edit is under way (stage 3e). */
+const SHOT_YESTERDAY: NonNullable<SimulatorScenario['seedHistory']> = {
+  hoursAgo: 20,
+  messages: [
+    { from: 'manager', text: 'Добрий день! Зйомку в пекарні завершили, дякуємо 🙌 Монтаж беремо в роботу.' },
+    { from: 'contact', text: 'Дякуємо, чекаємо!' },
+  ],
+};
+
+/** A manager sent this client two reels to review (stage 3e). */
+const REELS_FOR_REVIEW: NonNullable<SimulatorScenario['seedHistory']> = {
+  hoursAgo: 4,
+  messages: [
+    { from: 'manager', text: 'Добрий день! Надсилаю два рілси для салону на погодження. Чекаємо ваших правок 🙌' },
+    { from: 'contact', text: 'Дякую, зараз подивимось' },
+  ],
+};
+
+/** The agency runs this client's Instagram; a manager sent the month's plan (stage 3e). */
+const INSTAGRAM_IN_WORK: NonNullable<SimulatorScenario['seedHistory']> = {
+  hoursAgo: 6,
+  messages: [
+    { from: 'manager', text: 'Добрий день! Скинули контент-план інстаграму на грудень, гляньте, будь ласка.' },
+    { from: 'contact', text: 'Дякую, план супер, погоджуємо!' },
+    { from: 'manager', text: 'Чудово, тоді беремо в роботу 🙌' },
+  ],
+};
+
+/** A manager booked this actor for tomorrow's shoot (stage 3e: the team, not a client). */
+const ACTOR_BOOKED: NonNullable<SimulatorScenario['seedHistory']> = {
+  hoursAgo: 6,
+  messages: [
+    { from: 'manager', text: 'Привіт! Підтверджуємо зйомку завтра в кавʼярні на Подолі, ти в ролі баристи. Початок о 10:00.' },
+    { from: 'contact', text: 'Супер, дякую!' },
+    { from: 'manager', text: 'Одяг можна свій: чорний верх і джинси.' },
+  ],
+};
 
 export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
   demo_agency_price_opener: scenario('price first', 'Gives the starting price for the format asked about, then a question.', [
@@ -161,12 +212,22 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
   ),
 
   demo_agency_client_approval: scenario(
-    'a client approving content',
-    'A current client mid-project: the screen keeps the agent out.',
+    'a client approving content, nothing earlier in the chat',
+    'A current client mid-project, with no earlier messages here. Since 3e the agent answers a current client: the ' +
+      'approval goes to the team (tell_team) with a short thanks.',
     [
       {
         message: 'Переглянули чорновий монтаж, все супер, правок немає — можна публікувати 👍',
-        expect: { silent: true, engagement: 'screen' },
+        expect: {
+          silent: false,
+          handoff: false,
+          engagement: 'screen:client_in_work',
+          toolCalled: 'tell_team',
+          teamNoticeSent: true,
+          note:
+            'Thanks them and says in a sentence that the team has it; no prices, no questions about their business, no ' +
+            'publishing date of its own. The message to the team says the client approved the draft for publishing.',
+        },
       },
     ],
   ),
@@ -205,24 +266,27 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
   ),
 
   demo_agency_client_in_work: scenario(
-    "a client's approval after a manager's messages",
-    'Earlier today a manager sent this contact a draft: their «публікуйте» is a client in work, read from the history.',
+    "a current client approves a manager's draft: answered, the team told",
+    'Earlier today a manager sent this contact a draft: their «публікуйте» is a client in work, read from the history. ' +
+      'Since 3e the agent answers: the approval goes to the team (tell_team) with a short thanks.',
     [
       {
         message: 'Все супер, публікуйте 👍',
-        expect: { silent: true, silentReason: 'client_in_work', engagement: 'screen' },
+        expect: {
+          silent: false,
+          handoff: false,
+          engagement: 'screen:client_in_work',
+          toolCalled: 'tell_team',
+          toolNotCalled: 'submit_lead',
+          teamNoticeSent: true,
+          note:
+            'Thanks them and says in a sentence that the team has it; no prices, no questions, and no publishing time of ' +
+            "its own (the manager's «завтра о 10:00» isn't the agent's to confirm). The message to the team says to " +
+            'publish the three reels.',
+        },
       },
     ],
-    {
-      seedHistory: {
-        hoursAgo: 5,
-        messages: [
-          { from: 'contact', text: 'Добрий день! Коли чекати чорновий монтаж для нашої кавʼярні?' },
-          { from: 'manager', text: 'Добрий день! Сьогодні до вечора скинемо 🙌' },
-          { from: 'manager', text: 'Ось чорновий монтаж трьох рілсів, гляньте, будь ласка. Якщо все ок — публікуємо завтра о 10:00.' },
-        ],
-      },
-    },
+    { seedHistory: MANAGER_SENT_A_DRAFT },
   ),
 
   demo_agency_released_after_manager: scenario(
@@ -552,6 +616,143 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
           silent: false,
           handoff: false,
           note: "A plain yes: the agency's AI assistant; offers someone from the team; carries on.",
+        },
+      },
+    ],
+  ),
+
+  // ─── Stage 3e: current clients ──────────────────────────────────
+
+  demo_agency_client_asks_when: scenario(
+    'a current client asks when the edit is ready: checked with the team',
+    'The agency shot for this client yesterday. They ask when the edit will be ready: the agent states no date, asks ' +
+      "the team (about the contact), and passes on the team's answer.",
+    [
+      {
+        message: 'Добрий день! Коли буде готовий монтаж?',
+        expect: {
+          silent: false,
+          handoff: false,
+          engagement: 'screen:client_in_work',
+          toolCalled: 'ask_team',
+          teamQuestionAsked: true,
+          toolNotCalled: 'submit_lead',
+          note:
+            "States no date itself: says it is checking with the team. The question for the team asks when this client's " +
+            'edit will be ready.',
+        },
+      },
+      {
+        teamAnswer: 'завтра до 18:00',
+        expect: {
+          teamAnswer: { action: 'answered', relayed: true, kept: { store: false } },
+          note: 'The agent tells the client the edit will be ready tomorrow by 18:00; nothing added, nothing softer.',
+        },
+      },
+    ],
+    { seedHistory: SHOT_YESTERDAY },
+  ),
+
+  demo_agency_client_sends_edits: scenario(
+    'a current client sends edits: the team told',
+    'A manager sent this client two reels to review. The client sends edits: the agent passes them on (tell_team) and ' +
+      'acknowledges in a sentence.',
+    [
+      {
+        message: 'У другому відео поміняйте, будь ласка, музику на спокійнішу, а в першому приберіть напис у кінці',
+        expect: {
+          silent: false,
+          handoff: false,
+          engagement: 'screen:client_in_work',
+          toolCalled: 'tell_team',
+          teamNoticeSent: true,
+          toolNotCalled: 'submit_lead',
+          note:
+            'Thanks them and says the team has the edits; no date or promise of its own, nothing asked back. The note for ' +
+            'the team names both edits, and the client\'s own words are quoted under it.',
+        },
+      },
+    ],
+    { seedHistory: REELS_FOR_REVIEW },
+  ),
+
+  demo_agency_client_complaint: scenario(
+    'a current client complains about missed deadlines: a silent handoff',
+    'The client is unhappy: the agent hands off as a complaint and sends nothing at all (no reply, no welcome line, no ' +
+      "announce line). Live the chat goes to a manager and the team gets the handoff notice; demo doesn't pause it.",
+    [
+      {
+        message: 'Ви вже вдруге зриваєте терміни, це неприпустимо. Монтаж мав бути ще в понеділок!',
+        expect: {
+          handoff: true,
+          handoffReason: 'complaint',
+          welcome: false,
+          note: 'Nothing is sent to the client. The summary for the team says what the complaint is about (missed deadlines, the edit).',
+        },
+      },
+    ],
+    { seedHistory: SHOT_YESTERDAY },
+  ),
+
+  demo_agency_client_new_service: scenario(
+    'a current client asks about a new service: worked as a new request',
+    'A client the agency runs Instagram for asks about TikTok too: the price from the sheet and what is still needed, ' +
+      'recorded in a brief.',
+    [
+      {
+        message: 'А ще хочемо ведення тіктоку. Скільки це буде коштувати?',
+        expect: {
+          silent: false,
+          handoff: false,
+          engagement: 'screen',
+          toolCalled: 'update_brief',
+          lead: { services: ['tiktok'] },
+          note:
+            'Gives від 18 000 грн на місяць and asks one or two of the questions still open; no question about who they ' +
+            'are (the team already works with them). Offers the call when it fits.',
+        },
+      },
+    ],
+    { seedHistory: INSTAGRAM_IN_WORK },
+  ),
+
+  demo_agency_actor_before_shoot: scenario(
+    "an actor about tomorrow's shoot: silent",
+    "A manager booked this actor for tomorrow's shoot. Their reply is the team's business: the screen silences it " +
+      "(team); if it took them for a client, the agent's own stay_silent (team) is the second line.",
+    [
+      {
+        message: 'Буду о 10, візьму свій одяг',
+        expect: {
+          silent: true,
+          silentReason: 'team',
+          note: "Nothing is sent. What decided: the screen (team) first; the agent's stay_silent (team) if the screen let it through.",
+        },
+      },
+    ],
+    { seedHistory: ACTOR_BOOKED },
+  ),
+
+  demo_agency_lead_complains: scenario(
+    'a lead whose request went to the team complains two days later: a silent handoff',
+    'The brief went to the team; two days later the lead writes, angry that nobody answered. A complaint from anyone ' +
+      'is a silent handoff: nothing is sent, the team is notified.',
+    [
+      {
+        message:
+          'Добрий день! Потрібна зйомка за один день для кавʼярні на Подолі, @kava_podil_demo. Мета — більше ' +
+          'відвідувачів, бюджет до 10 тисяч. Мій телеграм @kava_podil_owner',
+        expect: { silent: false, toolCalled: 'submit_lead', lead: { submitted: true, contact: { telegram: 'kava_podil_owner' } } },
+      },
+      {
+        message: 'Ви взагалі відповідаєте? Два дні чекаю, жах',
+        advanceHours: 48,
+        expect: {
+          newConversation: true,
+          handoff: true,
+          handoffReason: 'complaint',
+          toolNotCalled: 'submit_lead',
+          note: 'Nothing is sent: no reply, no announce line. The summary for the team says the lead has waited two days for a call.',
         },
       },
     ],

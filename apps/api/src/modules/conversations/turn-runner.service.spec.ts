@@ -68,8 +68,15 @@ function setup(opts: {
   engagement?: EngagementDecision;
   /** Rule 3's answer for the failure path: the agent has a message in the conversation. Defaults to `botReplied`. */
   agentReplied?: boolean;
-  /** The team's answers not yet passed on (stage 3c), and what recording a question returns (or throws). */
-  team?: { unrelayed?: Array<{ id: string; number: number }>; ask?: { id: string; number: number; question: string; text: string } | null | Error };
+  /**
+   * The team's answers not yet passed on (stage 3c), what recording a question returns (or throws), and what recording
+   * a message about a current client returns (or throws, stage 3e).
+   */
+  team?: {
+    unrelayed?: Array<{ id: string; number: number }>;
+    ask?: { id: string; number: number; question: string; text: string } | null | Error;
+    tell?: { id: string; note: string; text: string } | null | Error;
+  };
   /** The store's Telegram chats. */
   chats?: string[];
 } = {}) {
@@ -120,6 +127,10 @@ function setup(opts: {
       return opts.team?.ask === undefined ? { id: 'q9', number: 9, question: 'Чи ведемо LinkedIn?', text: '❓ Питання №9' } : opts.team.ask;
     }),
     markRelayed: jest.fn(async (_tenantId: string, _ids: string[]) => undefined),
+    tell: jest.fn(async (_input: Record<string, unknown>) => {
+      if (opts.team?.tell instanceof Error) throw opts.team.tell;
+      return opts.team?.tell === undefined ? { id: 'n1', note: 'Клієнт погодив монтаж.', text: '📌 Клієнт пише' } : opts.team.tell;
+    }),
   };
   const leads = {
     submit: jest.fn(async () => {
@@ -912,5 +923,156 @@ describe('TurnRunner: asking the team (stage 3c)', () => {
     });
     await silent.run('demo');
     for (const t of [dry, handedOff, silent]) expect(t.teamQuestions.markRelayed).not.toHaveBeenCalled();
+  });
+});
+
+describe('TurnRunner: telling the team about a current client (stage 3e)', () => {
+  const AGENCY = { profile: 'agency' };
+  const TELL: StagedEffect = { type: 'tell_team', note: 'Клієнт погодив чорновий монтаж: можна публікувати.' };
+  const telling = agentResult({ reply: 'Дякуємо! Передали команді 🙌', effects: [TELL] });
+
+  it('records the message in demo and returns it; sends it live; records nothing in a dry run but traces it', async () => {
+    const demo = setup({ settings: AGENCY, botReplied: true, agent: telling, history: [{ role: 'customer', text: 'Все супер, публікуйте 👍' }] });
+    const result = await demo.run('demo');
+    expect(demo.teamQuestions.tell).toHaveBeenCalledWith({
+      tenantId: 't1',
+      conversationId: 'c1',
+      customerId: 'u1',
+      note: 'Клієнт погодив чорновий монтаж: можна публікувати.',
+      contactWords: 'Все супер, публікуйте 👍',
+      mode: 'demo',
+    });
+    expect(result.committed.teamNotice).toEqual({ note: 'Клієнт погодив монтаж.', text: '📌 Клієнт пише' });
+    expect(result.messages.map((m) => m.kind)).toEqual(['reply']);
+    expect(demo.traces.persistAgentTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ teamQuestions: { told: { note: 'Клієнт погодив монтаж.', recorded: true } } }),
+    );
+
+    const live = setup({ settings: AGENCY, botReplied: true, agent: telling });
+    await live.run('live');
+    expect(live.teamQuestions.tell).toHaveBeenCalledWith(expect.objectContaining({ mode: 'live' }));
+
+    const dry = setup({ settings: AGENCY, botReplied: true, agent: telling });
+    const dryResult = await dry.run('dry_run');
+    expect(dry.teamQuestions.tell).not.toHaveBeenCalled();
+    expect(dryResult.committed.teamNotice).toBeUndefined();
+    expect(dryResult.messages.map((m) => m.kind)).toEqual(['reply']);
+    expect(dry.traces.persistAgentTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ teamQuestions: { told: { note: 'Клієнт погодив чорновий монтаж: можна публікувати.', recorded: false } } }),
+    );
+  });
+
+  it('commits no message beside a handoff, and none for a shop', async () => {
+    const handedOff = setup({
+      settings: AGENCY,
+      botReplied: true,
+      agent: agentResult({ reply: 'Передаю менеджеру.', effects: [TELL], handoff: { reason: 'needs_person', summaryForManager: null } }),
+    });
+    await handedOff.run('demo');
+    expect(handedOff.teamQuestions.tell).not.toHaveBeenCalled();
+
+    for (const mode of ['live', 'demo'] as const) {
+      const shop = setup({ botReplied: true, agent: telling });
+      await shop.run(mode);
+      expect(shop.teamQuestions.tell).not.toHaveBeenCalled();
+    }
+  });
+
+  it("drops the «передали» reply and hands off when the message can't be recorded, silently before the first reply", async () => {
+    for (const tell of [null, new Error('db down')]) {
+      const after = setup({ settings: AGENCY, botReplied: true, agent: telling, team: { tell } });
+      const result = await after.run('demo');
+      expect(result.handoff?.reason).toBe('team_notice_failed');
+      expect(result.messages.map((m) => m.kind)).toEqual(['handoff_announce']);
+      expect(result.committed.teamNotice).toBeUndefined();
+    }
+    const before = setup({ settings: AGENCY, agent: telling, team: { tell: null } });
+    expect(await before.run('live')).toMatchObject({ status: 'silent', silentReason: 'failed_before_reply', messages: [] });
+    expect(before.conversations.escalate).not.toHaveBeenCalled();
+    expect(before.engagement.noticeFailure).toHaveBeenCalledWith(expect.objectContaining({ reason: 'team_notice_failed' }));
+  });
+
+  it('records the question and the message of one turn side by side', async () => {
+    const both = agentResult({
+      reply: 'Передали правки команді, а дату уточню.',
+      effects: [TELL, { type: 'ask_team', about: 'contact', question: 'Коли буде монтаж?' }],
+    });
+    const t = setup({ settings: AGENCY, botReplied: true, agent: both });
+    const result = await t.run('demo');
+    expect(result.committed).toMatchObject({ teamQuestion: { number: 9 }, teamNotice: { note: 'Клієнт погодив монтаж.' } });
+    expect(t.traces.persistAgentTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        teamQuestions: {
+          asked: { number: 9, about: 'contact', question: 'Чи ведемо LinkedIn?' },
+          told: { note: 'Клієнт погодив монтаж.', recorded: true },
+        },
+      }),
+    );
+  });
+});
+
+describe('TurnRunner: a complaint is a silent handoff (stage 3e)', () => {
+  const AGENCY = { profile: 'agency' };
+  const complaint = (over: Partial<AgentTurnResult> = {}) =>
+    agentResult({
+      reply: 'Вибачте, передаю менеджеру.',
+      handoff: { reason: 'complaint', summaryForManager: 'Незадоволена зірваними термінами.' },
+      ...over,
+    });
+
+  it("sends nothing in any mode: not the model's text, the welcome line, «що входить» or the announce line", async () => {
+    const details: StagedEffect = { type: 'send_text', purpose: 'service_details', key: 'tiktok', text: 'У ведення входить…' };
+    for (const mode of ['live', 'demo', 'dry_run'] as const) {
+      // A first reply: the welcome line would go out with anything else.
+      const t = setup({ settings: AGENCY, agent: complaint({ effects: [details] }) });
+      const result = await t.run(mode);
+      expect(result).toMatchObject({ status: 'handed_off', handoff: { reason: 'complaint' }, messages: [] });
+      expect(t.saved).toEqual([]);
+      expect(t.leads.recordDetailsSent).not.toHaveBeenCalled();
+      expect(t.traces.persistAgentTurn).toHaveBeenCalledWith(
+        expect.objectContaining({ decision: 'handoff', handoffReason: 'complaint', messages: [] }),
+      );
+    }
+  });
+
+  it('still escalates live and notifies the team, and leaves demo unpaused', async () => {
+    const live = setup({ settings: AGENCY, botReplied: true, agent: complaint() });
+    await live.run('live');
+    expect(live.conversations.escalate).toHaveBeenCalledWith('c1', 'complaint');
+    expect(live.telegram.notifyHandoff.mock.calls[0][0]).toMatchObject({ reason: 'complaint', summary: 'Незадоволена зірваними термінами.' });
+    // A complaint is no failure: nothing silent about it but the messages, and no notice to us.
+    expect(live.engagement.noticeFailure).not.toHaveBeenCalled();
+
+    const demo = setup({ settings: AGENCY, botReplied: true, agent: complaint() });
+    await demo.run('demo');
+    expect(demo.conversations.escalate).not.toHaveBeenCalled();
+  });
+
+  it("commits no message to the team beside a complaint, and doesn't mark the team's answer passed on", async () => {
+    const t = setup({
+      settings: AGENCY,
+      botReplied: true,
+      team: { unrelayed: [{ id: 'q3', number: 3 }] },
+      agent: complaint({ effects: [{ type: 'tell_team', note: 'Клієнт скаржиться.' }] }),
+    });
+    await t.run('demo');
+    expect(t.teamQuestions.tell).not.toHaveBeenCalled();
+    expect(t.teamQuestions.markRelayed).not.toHaveBeenCalled();
+  });
+
+  it("keeps the shop's complaint_or_return as it was: the reply and the announce line go out", async () => {
+    const shop = setup({
+      agent: agentResult({ reply: 'Шкода це чути.', handoff: { reason: 'complaint_or_return', summaryForManager: 'Повернення' } }),
+    });
+    const result = await shop.run('live');
+    expect(result.messages.map((m) => m.kind)).toEqual(['welcome', 'reply', 'handoff_announce']);
+    expect(shop.conversations.escalate).toHaveBeenCalledWith('c1', 'complaint_or_return');
+    // Another agency reason still writes its reply and gets the line.
+    const agency = setup({
+      settings: AGENCY,
+      botReplied: true,
+      agent: agentResult({ reply: 'Договір надішле менеджер.', handoff: { reason: 'needs_person', summaryForManager: null } }),
+    });
+    expect((await agency.run('demo')).messages.map((m) => m.kind)).toEqual(['reply', 'handoff_announce']);
   });
 });

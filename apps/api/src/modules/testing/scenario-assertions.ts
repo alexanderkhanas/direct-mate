@@ -47,6 +47,8 @@ export interface TurnOutcome {
   engagementVerdict?: string | null;
   /** The question this turn put to the team (agency, stage 3c). */
   teamQuestion?: { number: number } | null;
+  /** What this turn passed to the team about a current client (agency, stage 3e). */
+  teamNotice?: { note: string } | null;
   /**
    * A `teamAnswer` turn: what the team's message did, whether a follow-up turn of the agent ran and passed the answer
    * on, and the scopes of the facts it kept.
@@ -80,6 +82,7 @@ export type OutcomeExpect = Pick<
   | 'lead'
   | 'skipped'
   | 'teamQuestionAsked'
+  | 'teamNoticeSent'
   | 'teamAnswer'
   | 'welcome'
 >;
@@ -133,6 +136,7 @@ const FAILURE_HANDOFFS = new Set([
   'order_failed',
   'lead_failed',
   'team_question_failed',
+  'team_notice_failed',
 ]);
 
 /** Engine-memory fields with no outcome equivalent; reported when dropped. */
@@ -325,6 +329,9 @@ export function evaluateExpect(expect: OutcomeExpect, o: TurnOutcome): Assertion
   if (expect.teamQuestionAsked !== undefined) {
     const asked = o.teamQuestion ? `№${o.teamQuestion.number}` : 'none';
     push('teamQuestionAsked', !!o.teamQuestion === expect.teamQuestionAsked, expect.teamQuestionAsked, asked);
+  }
+  if (expect.teamNoticeSent !== undefined) {
+    push('teamNoticeSent', !!o.teamNotice === expect.teamNoticeSent, expect.teamNoticeSent, o.teamNotice ? 'sent' : 'none');
   }
   if (expect.welcome !== undefined) {
     const sent = o.messages.some((m) => m.kind === 'welcome');

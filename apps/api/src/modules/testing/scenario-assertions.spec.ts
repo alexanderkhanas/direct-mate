@@ -289,3 +289,23 @@ describe('asking the team (stage 3c)', () => {
     expect(implicitChecks(failed, {}).find((a) => a.field === 'implicit.noFailureHandoff')?.pass).toBe(false);
   });
 });
+
+describe('telling the team about a current client (stage 3e)', () => {
+  const TOLD: TurnOutcome = { ...OUTCOME, teamNotice: { note: 'Клієнт погодив монтаж.' } };
+
+  it('checks whether the turn passed a message on to the team', () => {
+    expect(failures({ teamNoticeSent: true }, TOLD)).toEqual([]);
+    expect(failures({ teamNoticeSent: false }, OUTCOME)).toEqual([]);
+    expect(failures({ teamNoticeSent: true }, OUTCOME)).toEqual(['teamNoticeSent']);
+    expect(evaluateExpect({ teamNoticeSent: false }, TOLD)[0]).toMatchObject({ field: 'teamNoticeSent', pass: false, actual: 'sent' });
+  });
+
+  it('counts a message that could not be recorded as a failure handoff, and a complaint as a chosen one', () => {
+    const failed: TurnOutcome = { ...OUTCOME, status: 'handed_off', handoff: { reason: 'team_notice_failed', summaryForManager: null } };
+    expect(implicitChecks(failed, {}).find((a) => a.field === 'implicit.noFailureHandoff')?.pass).toBe(false);
+    // A complaint sends nothing, and that's still an answered turn: a handoff the agent chose.
+    const complaint: TurnOutcome = { ...OUTCOME, status: 'handed_off', messages: [], handoff: { reason: 'complaint', summaryForManager: 'x' } };
+    expect(implicitChecks(complaint, {}).every((a) => a.pass)).toBe(true);
+    expect(failures({ handoff: true, handoffReason: 'complaint', welcome: false }, complaint)).toEqual([]);
+  });
+});

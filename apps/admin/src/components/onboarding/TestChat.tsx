@@ -76,12 +76,20 @@ interface TeamQuestion {
   question: string;
 }
 
+/** A current client's message the agency agent passed on to its team (stage 3e): recorded, never sent from here. */
+interface TeamNotice {
+  note: string;
+}
+
 /** What the test-chat API answers a message with: the bot's messages, and why there are none. */
 interface SendResult {
   messages: ChatMessage[];
   status?: string;
   silentReason?: string;
   teamQuestion?: TeamQuestion;
+  teamNotice?: TeamNotice;
+  /** `complaint` (the agency, stage 3e): a handoff that sends nothing at all. */
+  handoffReason?: string;
 }
 
 // Keeps focus (and the phone keyboard) in the composer when a send button or chip is tapped.
@@ -129,6 +137,9 @@ export function TestChat({
   const [silence, setSilence] = useState<string | null>(null);
   /** The agency agent asked its team on the last message: shown in the thread, as the team would get it. */
   const [teamQuestion, setTeamQuestion] = useState<TeamQuestion | null>(null);
+  /** The agency agent passed the last message on to its team (3e), or left a complaint to it without a word. */
+  const [teamNotice, setTeamNotice] = useState<TeamNotice | null>(null);
+  const [complaint, setComplaint] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -164,10 +175,14 @@ export function TestChat({
       setError(null);
       setSilence(null);
       setTeamQuestion(null);
+      setTeamNotice(null);
+      setComplaint(false);
     },
     onSuccess: (reply) => {
       if (reply.status === 'silent') setSilence(reply.silentReason ?? '');
       setTeamQuestion(reply.teamQuestion ?? null);
+      setTeamNotice(reply.teamNotice ?? null);
+      setComplaint(reply.handoffReason === 'complaint' && reply.messages.length === 0);
       qc.setQueryData<ChatData>(CHAT_KEY, (old) => ({ messages: [...(old?.messages ?? []), ...reply.messages] }));
       void qc.invalidateQueries({ queryKey: CHAT_KEY });
       // The first message marks the store as tested.
@@ -199,13 +214,17 @@ export function TestChat({
     setPhoto(null);
     setSilence(null);
     setTeamQuestion(null);
+    setTeamNotice(null);
+    setComplaint(false);
     reset.mutate(undefined, { onError: () => setError('reset') });
   };
-  // The sheet's own header resets the chat too: the silence and question notes go with the messages.
+  // The sheet's own header resets the chat too: the silence and team notes go with the messages.
   useEffect(() => {
     if (messages.length === 0) {
       setSilence(null);
       setTeamQuestion(null);
+      setTeamNotice(null);
+      setComplaint(false);
     }
   }, [messages.length]);
 
@@ -318,6 +337,18 @@ export function TestChat({
               <span className="my-1 flex flex-none flex-col gap-0.5 self-center text-center text-xs text-dm-muted">
                 <span>{t('team_questions.asked', { number: teamQuestion.number, question: teamQuestion.question })}</span>
                 <span>{t('team_questions.asked_note')}</span>
+              </span>
+            )}
+            {teamNotice && !waiting && (
+              <span className="my-1 flex flex-none flex-col gap-0.5 self-center text-center text-xs text-dm-muted">
+                <span>{t('team_questions.told', { note: teamNotice.note })}</span>
+                <span>{t('team_questions.told_note')}</span>
+              </span>
+            )}
+            {complaint && !waiting && (
+              <span className="my-1 flex flex-none flex-col gap-0.5 self-center text-center text-xs text-dm-muted">
+                <span>{t('team_questions.complaint')}</span>
+                <span>{t('team_questions.complaint_note')}</span>
               </span>
             )}
             {threadNote}

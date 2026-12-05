@@ -102,6 +102,7 @@ function renderTurn(t: ScenarioTurnLog): string[] {
   if (t.leadCard) out.push('', 'Team card:', '```', t.leadCard, '```');
   if (t.leadUpdate) out.push('', 'Team update:', '```', t.leadUpdate, '```');
   if (t.teamQuestion) out.push('', 'Question to the team (recorded, not sent):', '```', t.teamQuestion.text, '```');
+  if (t.teamNotice) out.push('', 'Message to the team (recorded, not sent):', '```', t.teamNotice.text, '```');
 
   if (t.lookFor.length) out.push('', '**Look for**', ...t.lookFor.map((n) => `- ${n}`));
   const flags = flagsOf(t);

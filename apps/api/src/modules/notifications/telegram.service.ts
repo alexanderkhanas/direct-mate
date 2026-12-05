@@ -667,9 +667,11 @@ export class TelegramService {
       order_change: 'Зміна вже оформленого замовлення',
       payment_check: 'Клієнт надіслав підтвердження оплати — перевірте',
       // agency profile
-      needs_person: 'Питання, яке вирішує людина (скарга, умови, договір, перенесення дзвінка)',
+      needs_person: 'Питання, яке вирішує людина (умови, договір, перенесення дзвінка, зупинка роботи)',
+      complaint: 'Скарга: AI-агент нічого не відповів',
       lead_failed: 'Не вдалося передати заявку команді',
       team_question_failed: 'Не вдалося передати питання AI-агента команді',
+      team_notice_failed: 'Не вдалося передати команді повідомлення клієнта',
       team_question_taken: 'Команда відповідає клієнту сама',
       team_question_expired: 'Команда не відповіла на питання AI-агента за 24 години',
       // Reasons the model no longer has, kept for handoffs made before Nov 21 2026:

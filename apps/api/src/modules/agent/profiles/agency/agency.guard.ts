@@ -13,9 +13,11 @@ import { configAmounts, configTexts, type AgencyConfig } from './agency-config';
  *   any config text, or a number in the contact's latest words.
  * - Links, @handles, phones and emails: the agency's own (config, notes) or the contact's (anything they wrote).
  * - The agent never claims to be a person («я людина», «я не бот», «я менеджер»), whatever the store's switch (3d).
- * - Claims: a call is never «booked» (no calendar before stage 4); «передала команді» needs submit_lead this turn, a
- *   handoff, or a brief that already went to the team; «записала / зберегла» needs a successful update_brief;
- *   «уточню в команди» needs ask_team this turn, or a question to the team open or answered here (stage 3c).
+ * - Claims: a call is never «booked» (no calendar before stage 4); «передала вашу заявку команді» needs submit_lead
+ *   this turn, a handoff, or a brief that already went to the team; «записала / зберегла» needs a successful
+ *   update_brief; «уточню в команди» needs ask_team this turn, or a question to the team open or answered here (stage
+ *   3c); anything else said to have gone to the team («передали ваші правки команді») needs something this turn that
+ *   passed it on: tell_team, ask_team, submit_lead, an addition to the brief, or a handoff (stage 3e).
  * - Promises and percentages as in the shop's check, with the config's texts counted as notes; the prompt canary.
  * - What the team said (the answers this turn passes on, the kept facts) counts like the store notes (stage 3c).
  */
@@ -65,6 +67,46 @@ const CALL_BOOKED =
 /** «передала вашу заявку команді», «ваш запит уже в менеджера»: the request is with the team. */
 const LEAD_PASSED =
   /(?<!\p{L})(?:передал\p{L}*|передано|передаю|відправил\p{L}*|надіслал\p{L}*)\s+(?:(?:вашу|ваш|ваші|цю|ці)\s+)?(?:заявк\p{L}*|бриф\p{L}*|запит\p{L}*|контакт\p{L}*|дані|інформаці\p{L}*|нік\p{L}*)\s+(?:(?:нашій|нашим|нашому)\s+)?(?:команд\p{L}*|менеджер\p{L}*|продюсер\p{L}*)(?!\p{L})/iu;
+const LEAD_PASSED_ALL = new RegExp(LEAD_PASSED.source, 'giu');
+
+/** A verb saying something went somewhere: done, being done or about to be («передали», «передаю», «передам»). */
+const TOLD_VERB = String.raw`(?:передав|передал\p{L}*|передано|переда(?:ю|ємо|м|мо)|переслав|переслал\p{L}*|переслано|перешл(?:ю|емо)|відправив|відправил\p{L}*|відправлено|надіслав|надіслал\p{L}*|надіслано|скинув|скинул\p{L}*)`;
+/**
+ * The team as the one it went to: the dative («команді», «менеджеру») or «до команди». Not «в команду»: «передам ваше
+ * запитання в команду разом із заявкою» is the brief's offer.
+ */
+const TOLD_TO = String.raw`(?:(?:нашій|нашим|нашому)\s+)?(?:команді|менеджер(?:у|ові|ці|ам|кам)|продюсер(?:у|ові|ці|ам)|колегам|до\s+(?:нашої\s+)?команди|до\s+(?:нашого\s+)?менеджера)`;
+/**
+ * «передали ваші правки команді», «передала менеджеру», «команді вже передали», «передам команді»: what the contact
+ * sent went to the team (stage 3e). A finite verb, not negated, so an offer («можу передати команді») or «не
+ * передаємо» isn't a claim, and the team as the receiver, so «команда вам напише» isn't either.
+ */
+const TOLD = new RegExp(
+  String.raw`(?<!\p{L})(?:(?<!(?:не|ні)\s+)${TOLD_VERB}(?:\s+[^\s.!?…]+){0,4}?\s+${TOLD_TO}|${TOLD_TO}(?:\s+[^\s.!?…]+){0,2}?\s+${TOLD_VERB})(?!\p{L})`,
+  'giu',
+);
+/** Their request or brief, the lead check's subject: «ваш запит уже передали команді». Not «запитання», a question. */
+const LEAD_OBJECT = /(?<!\p{L})(?:заявк\p{L}*|бриф\p{L}*|запит(?!анн)\p{L}*|контакт\p{L}*|дані|інформаці\p{L}*|нік(?:а|у|ом|и)?)(?!\p{L})/iu;
+/** What this turn passed on to the team: a message, a question, the brief or an addition to it (a handoff counts too). */
+const PASSED_ON: ReadonlySet<string> = new Set(['tell_team', 'ask_team', 'submit_lead', 'lead_update']);
+
+/** «передам», «перешлемо»: a promise to pass it on, not a claim that it went. */
+const TOLD_FUTURE = /(?<!\p{L})(?:переда(?:м|мо)|перешл(?:ю|емо))(?!\p{L})/iu;
+
+/**
+ * The «went to the team» claims in a text, each with whether its sentence is about their request or brief, and whether
+ * it is a promise in the future tense.
+ */
+function toldClaims(text: string): Array<{ value: string; aboutLead: boolean; future: boolean }> {
+  return [...text.matchAll(TOLD)].map((m) => {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    const from = Math.max(...['.', '!', '?', '\n'].map((stop) => text.lastIndexOf(stop, start))) + 1;
+    const next = text.slice(end).search(/[.!?\n]/);
+    const sentence = text.slice(from, next < 0 ? text.length : end + next);
+    return { value: m[0].trim(), aboutLead: LEAD_OBJECT.test(sentence), future: TOLD_FUTURE.test(m[0]) };
+  });
+}
 
 /**
  * «уточню в команди», «запитаю в менеджера», «перевірю з колегами»: the agent says it is checking with the team. Verb
@@ -224,6 +266,14 @@ export function checkAgencyGrounding(reply: string, steps: StepLike[], input: Ag
   if (passed && !input.submittedBefore && !handoff && !effects.some((e) => e.type === 'submit_lead')) {
     violations.push({ kind: 'lead', value: passed[0] });
   }
+  // Anything else said to have gone to the team (3e), the lead check's phrases left to it: something this turn passed
+  // it on. A sentence about their request or brief («ваш запит уже передали команді») is also true once it went earlier,
+  // and a promise about it («залиште нік — і я передам ваш запит команді») is the lead flow: submit_lead follows.
+  const passedOn = !!handoff || effects.some((e) => PASSED_ON.has(e.type));
+  const told = toldClaims(reply.replace(LEAD_PASSED_ALL, ' ')).find(
+    (c) => !passedOn && !(c.aboutLead && (input.submittedBefore || c.future)),
+  );
+  if (told) violations.push({ kind: 'told', value: told.value });
   const saved = reply.match(DRAFT_SAVED);
   const briefSaved = steps.some((s) =>
     s.toolResults.some((r) => r.toolName === 'update_brief' && (r.output as { ok?: boolean } | null)?.ok === true),

@@ -29,6 +29,12 @@ function problem(v: GroundingViolation): string {
         `It says you are checking with the team («${v.value}»), but ask_team was not called and no question to the ` +
         "team is open. Call ask_team first, or, when it refuses, say the team will answer and offer to pass it on."
       );
+    case 'told':
+      return (
+        `It says something went to the team («${v.value}»), but nothing this turn passed it on. For a current ` +
+        "client's edits, approval or materials, call tell_team with a short note for the team; for a question, " +
+        "ask_team; for a lead's request, submit_lead once the brief has a contact. Otherwise don't say it."
+      );
     case 'human':
       return (
         `It says or implies you are a person («${v.value}»). You are the agency's AI assistant: never claim to be a ` +

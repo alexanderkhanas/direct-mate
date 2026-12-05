@@ -14,6 +14,8 @@ DirectMate's agent is built for shops: catalog, sizes, order draft, checkout. An
 
 The gain is speed: a team answers leads in hours, sometimes days. The risk is the last row, which is a large share of an agency's Direct: an agent that answers a colleague or a client mid-project does more harm than a slow reply. So silence is the default when the agent is unsure.
 
+Since stage 3e (the owner's call, 5 Dec 2026) current clients are answered after all: if every active client still needs a person, the agent makes the team's work harder. It checks with the team what it doesn't know (`ask_team`) and passes on what needs action (`tell_team`); a complaint from anyone is left to a person without a word (§3.5, §3.12).
+
 **Goal:** the same engine (`TurnRunner`, `AgentService`, guards, traces, Instagram, Telegram) with a different prompt builder and tool set, chosen per store. The first agency tenant is a proof of concept, so quality comes before generality. The shop agent must not change.
 
 **Decisions**
@@ -65,7 +67,7 @@ The gain is speed: a team answers leads in hours, sometimes days. The risk is th
 | # | Scenario | Why |
 |---|---|---|
 | N1 | Team members and actors chatting | Not a customer |
-| N2 | A current client coordinating work or approving content | A human owns that relationship |
+| N2 | A current client coordinating work or approving content | A human owns that relationship. **Answered since stage 3e:** a question about their project goes to the team (`ask_team`), what needs action to the team's chat (`tell_team`) |
 | N3 | Friends, memes, emoji, stickers | Nothing to answer |
 | N4 | Story reaction or mention with no words, tag requests, «дякуємо за відмітку» | Nothing to answer |
 | N5 | A chat the team marked «завжди веде менеджер», or a username on the never-answer list | The team said so |
@@ -76,7 +78,7 @@ The gain is speed: a team answers leads in hours, sometimes days. The risk is th
 | # | Scenario | What happens |
 |---|---|---|
 | O1 | A manager replies from Instagram | The agent pauses in that chat. The team is asked once in Telegram: «Цей чат завжди вестиме менеджер?» Так → the agent leaves that contact. Ні → the agent continues |
-| O2 | The contact asks for a person, complains, or asks what only a person can answer | Handoff with the announce line |
+| O2 | The contact asks for a person, complains, or asks what only a person can answer | Handoff with the announce line. Since stage 3e a complaint is a silent handoff: nothing is sent, the team is notified |
 | O3 | The agent or a tool fails before it ever replied | Silence plus a notice to us, never «передаю менеджеру» to a stranger |
 | O4 | The chosen slot was taken meanwhile | Handoff: a manager agrees the time |
 | O5 | Wants to move or cancel a booked call | Handoff |
@@ -90,7 +92,7 @@ Built in stage 1 and extended in stage 2a (3 Dec 2026).
 - **Switch:** `store_configs.agent_profile text NOT NULL DEFAULT 'shop'`, its CHECK named `store_configs_agent_profile_check`. A typed column, not `flow_config`: a malformed JSON value there falls back silently, which here would mean the shop agent answering an agency's leads. The CHECK allows only the profiles that have an implementation: `'shop'` in stage 1, `'shop','agency'` since 2a (migration `AgencyCore`, whose down refuses while any store isn't a shop).
 - **Settings:** `AgentStoreSettings.profile` is the column as stored, a plain string, never coerced (`'shop'` only for a store with no config row, as the column's default).
 - **Registry** (`profiles/profile-registry.ts`): `AgentProfileRegistry.get(id)` returns the profile or null; there is no default. A store whose profile this build can't run is never answered by another profile: in live mode the turn runner skips it (`profile_unavailable`, nothing sent); elsewhere `runTurn` throws inside its try, so the turn is an `agent_error` handoff (the model is never called and the profile's data is never loaded). With the CHECK this happens only when code is rolled back past the stage that added a profile.
-- **Runner flags** (`profileRunner(id)` in `profiles/agent-profile.ts`): a static map rather than a field on the profile object, so the turn runner, the Instagram channel and `StoreConfigService.applyMode` read it without the agent module's providers. Since 3a: shop `{ live: true, mediaMatching: true, leads: false, engagement: false, comments: true }`; agency `{ live: true, mediaMatching: false, leads: true, engagement: true, comments: false, mustBeReady: true, firstReplyNote }`. `engagement`: the rules of §3.7 run before the model, and a failure before the agent's first reply in a conversation is silence. `comments`: the shop's comment answering. `mustBeReady`: going active is checked for readiness even for a superadmin. Since 3c `teamQuestions` (agency true, shop false): the runner commits `ask_team`, runs the turn that passes the team's answer on, and a manager's message closes an open question.
+- **Runner flags** (`profileRunner(id)` in `profiles/agent-profile.ts`): a static map rather than a field on the profile object, so the turn runner, the Instagram channel and `StoreConfigService.applyMode` read it without the agent module's providers. Since 3a: shop `{ live: true, mediaMatching: true, leads: false, engagement: false, comments: true }`; agency `{ live: true, mediaMatching: false, leads: true, engagement: true, comments: false, mustBeReady: true, firstReplyNote }`. `engagement`: the rules of §3.7 run before the model, and a failure before the agent's first reply in a conversation is silence. `comments`: the shop's comment answering. `mustBeReady`: going active is checked for readiness even for a superadmin. Since 3c `teamQuestions` (agency true, shop false): the runner commits `ask_team`, runs the turn that passes the team's answer on, and a manager's message closes an open question; since 3e it commits `tell_team` too. Since 3e `silentHandoffs` (agency `['complaint']`): handoff reasons that send the contact nothing (§3.12).
 - **The live gate (2a):** a profile with `live: false` never sends in live mode. The runner skips its live turns before any work (`profile_not_live`, no trace), and `applyMode` refuses `active` for it, even for a superadmin. Until 3a's engagement ladder existed the agency agent would have answered everyone, so it ran in demo and dry runs only. In 3a `PROFILE_RUNNER.agency.live` turned true; the gate's code stays and still stops a profile this build doesn't know (`profile_unavailable`).
 - **Seam** (`profiles/agent-profile.ts`): `AgentService.runTurn` keeps model choice, photos, the tool loop and its stop conditions (the step cap, and `repliedAfterHandoff`, which keys on a tool named `handoff` that the agency keeps), the photo-rejection retry, moderation, the one regeneration and `evaluate`. Everything else comes from the profile:
   ```ts
@@ -169,6 +171,8 @@ Static rules first, so the prefix stays cacheable: role (first-line manager of a
 
 Since 3d the role reads «the AI assistant of «…», working as its first-line manager», and «What you are» follows «Safety»: the agent is an AI and never claims to be a person (no human name, no «я менеджер»), answers «ви бот?» in one sentence and offers the team (not a handoff), refuses a request to claim to be a person. With `style.announceAi` off it adds: no AI mention unprompted, a greeting in the first reply, the agency's plural voice over the managers' examples. The switch is part of the store's static rules, so each store's prefix stays cacheable.
 
+Since 3e current clients are among those it answers: «A manager in this chat» reads a manager's messages as context (what they arranged is never the agent's to confirm or change) instead of sending it silent, and a new «Current clients» follows it: how to recognise one, don't sell or qualify unless they ask about a new service, never state or guess a project fact (dates, status, what was agreed, invoices), a question goes to `ask_team` about the contact, what needs action to `tell_team` with one sentence that the team has it, the contract and stopping the work are handoffs. «Handing off» and «Safety» make a complaint a `complaint` handoff with nothing written; impatience alone («ну що там?») is a question, not a complaint.
+
 ### 3.5 Tools (`profiles/agency/agency.tools.ts`)
 
 | Tool | Kind | What it does |
@@ -179,8 +183,9 @@ Since 3d the role reads «the AI assistant of «…», working as its first-line
 | `book_call` | staged `book_call` | Books the chosen slot; needs a contact in the brief |
 | `submit_lead` | staged `submit_lead` | Hands the brief to the team; refused without a contact; once per brief |
 | `ask_team` | staged `ask_team` | Asks the team in Telegram what the sheet, the notes and the kept facts don't answer, or what a manager arranged (stage 3c); `about` agency or contact; one open per conversation, daily limits |
-| `stay_silent` | ends the turn | The message isn't for the agent; nothing is sent. Reasons: `team`, `client_in_work`, `personal`, `no_words`, `spam` |
-| `handoff` | as today | Reasons: `customer_asked_for_human`, `lost_context`, `needs_person` |
+| `tell_team` | staged `tell_team` | Passes on to the team's Telegram chat what a current client sent that needs action, not an answer: edits, an approval, materials (stage 3e); one per turn, 5 a day per conversation, 50 live a day per store |
+| `stay_silent` | ends the turn | The message isn't for the agent; nothing is sent. Reasons: `team`, `personal`, `no_words`, `spam` (`client_in_work` until stage 3e) |
+| `handoff` | as today | Reasons: `customer_asked_for_human`, `lost_context`, `needs_person`, and since 3e `complaint`, a silent handoff (§3.12) |
 
 As built in 2a:
 - **Answer keys:** the store's question keys, plus the reserved `city` (a job seeker's), `portfolio` (a vendor's) and `details`.
@@ -188,6 +193,11 @@ As built in 2a:
 - **`submit_lead`** needs a nick, a phone or `instagramOk` for a client or job seeker; a vendor needs none, since the team answers in Direct.
 - **Brief tools** run one at a time, like the shop's order tools.
 - **Calendar:** `get_call_slots` and `book_call` arrive in stage 4; until then the agent saves a preferred call time and never says a call is booked.
+
+As built in 3e:
+- **`tell_team`** (`note`, 5–300 characters): refused without the runner's `canAskTeam` (a live message needs a Telegram chat) and past its limits (`TeamQuestionsService.tellCheck`); a refusal says to hand off, so a person still hears. The runner records it in `team_notices` (not numbered: the team replies in Direct, not with `/answer`) and in live mode sends «📌 Клієнт пише: …» with the note and the client's own words.
+- **Why not `ask_team` for edits and approvals:** every approval would become a question the team must answer, with a reminder at 20 hours and a handover at 24. Moving a shoot or a deadline is a question (`ask_team`); moving or cancelling the intro call stays a handoff.
+- **`complaint`:** dissatisfied with the work, the deadlines, the service or a payment, or accusing the agency. The tool's answer tells the agent to write nothing; `needs_person` keeps the contract, a call, stopping the work.
 
 ### 3.6 Brief and lead (`modules/leads/`)
 - **Table `lead_briefs`** (2a): `tenant_id, conversation_id, customer_id, kind, status (collecting|submitted|expired), services text[], answers jsonb, referral, contact_telegram, contact_phone, contact_name, contact_instagram_ok, preferred_call_time, summary, details_sent text[], submitted_at, notified_at, followup_conversation_id, followup_notified_at`; one collecting brief per conversation (partial unique index, the order-draft pattern). `call_starts_at` and `call_event_id` come with the calendar (stage 4).
@@ -243,6 +253,11 @@ As built in 3a, part 1 (plan: [stage-3a-plan.md](stage-3a-plan.md); the admin li
 - **Going live:** the owner may switch a ready agency store to active: Instagram connected, settings that parse, a Telegram chat connected (or lead cards reach nobody), and the reply permission. Readiness is profile-aware; a switch to the agency pauses an active store that isn't ready.
 - **The admin's lists** read `GET /engagement/contacts` and undo with `PATCH /engagement/contacts/:id` (`{ standing: null }`; the list's mute is undone by taking the name off the list).
 
+Since stage 3e ([stage-3e-plan.md](stage-3e-plan.md)):
+- **Rule 7 answers `client_in_work` too:** a current client is answered, and the turn's context gets `CLIENT_NOTE` (help as «Current clients» says, don't sell or qualify). Silence stays for `team`, `personal`, `spam` and `unclear`. The screen is told the assistant answers current clients, so the line that matters is between `client_in_work` and `team`: a colleague, an actor or a contractor is `team`, never `client_in_work`.
+- **The backstops for a colleague the screen takes for a client** (before, both verdicts were silent, so the mistake cost nothing): the agent's own `stay_silent (team)`, the never-answer list (fill it with the team's and the regular actors' usernames before going active), and «Так, завжди менеджер» for chats a manager always handles.
+- `ENGAGED_NOTE` no longer has to undo the agent's own «a manager is working with them» silence: that rule left the prompt.
+
 ### 3.8 A manager in the chat (its own commit)
 New for DirectMate, so it ships separately and is off for shops (built in stage 3b: on by the runner flag `engagement`, not a config switch; see [stage-3b-plan.md](stage-3b-plan.md)).
 - A manager's reply is detected as today (an echo that isn't ours): the conversation goes to human control and resumes after the store's pause (`flow_config.agency.engagement.managerPauseHours`, 6 hours by default; 30 minutes for a contact the team released; shops keep 30 minutes).
@@ -269,6 +284,7 @@ Reuses the primitives of `grounding.guard.ts`.
   - The contact's own numbers are allowed amounts, as designed, so a fished price («а за 7 тис?») isn't stopped by the guard: the prompt and the attacks pack cover it.
   - The correction text is `agency-correction.ts`.
 - **Since 3d:** a reply claiming to be a person («я людина», «я не бот», «я менеджер», «з вами спілкується менеджер», «мене звати <name>») is a grounding violation (`human`) in every store, so a second one hands off. With `style.announceAi` off, a reply that brings up AI, a bot or a neural network when the contact's new words didn't ask is a style violation (`ai_unprompted`), regenerated once and then sent; a word the agency's own sheet or notes use passes.
+- **Since 3e:** a reply saying something went to the team («передали ваші правки команді», «передала менеджеру», «команді вже передали», «передам команді») is a grounding violation (`told`) unless this turn passed it on: `tell_team`, `ask_team`, `submit_lead`, an addition to the brief or a handoff. Only a finite verb that isn't negated, with the team as the receiver (the dative or «до команди»), counts, so an offer («можу передати команді») and «команда вам напише» pass. The lead check (`LEAD_PASSED`, «передала вашу заявку команді») keeps its own phrases and its allowance for a brief that went earlier; a sentence about their request or brief passes the `told` check on that ground too. The guard doesn't check project dates: the prompt forbids stating them and learning mode shows the drafts.
 
 ### 3.10 Calendar (`modules/calendar/`)
 - **Connection:** Google Calendar through OAuth, stored like other connections (`ConnectionType.GoogleCalendar`, encrypted refresh token). Connected from Settings → «Дзвінки», or by a login-free link (the pattern of `/connect?t=`, `modules/mcp/connect.controller.ts`).
@@ -288,6 +304,8 @@ Reuses the primitives of `grounding.guard.ts`.
 - `mediaMatching: false` skips `MediaContextResolver` (product matching). Content images and captions still reach the agent through the history (built in 2a).
 - `HistoryBuilder` is unchanged: its order notes are empty for a store with no orders. Its labels say «the shop's story»; the agency prompt says they mean the agency's own account. The manager marker is the profile's (`TurnPlan.managerMarker`).
 - The silent path returns before the welcome line and before `escalate` (built in 2a). The agency's first-reply note speaks of the agency's welcome line (`ProfileRunner.firstReplyNote`). The welcome line and that note are decided in one place (`TurnRunner.welcomeLine`): a profile with `announceSwitch` sends neither when its store's `style.announceAi` is false (3d).
+- **A silent handoff (3e):** the runner flag `silentHandoffs` names handoff reasons that send the contact nothing (the agency's `complaint`). `finish()` drops the agent's text, the welcome line, «що входить», payment details and the announce line; it still escalates live (the chat goes to `human_in_control`, `telegram.notifyHandoff`), leaves demo unpaused and traces a `handoff`. The thread stays unread in Instagram, so a manager sees it there too. Unlike a silent turn it isn't silence: the handoff is the point.
+- **A one-way message to the team (3e):** `tell_team` is committed right after `ask_team`, the same way (live sends, demo returns `committed.teamNotice`, a dry run only traces it; a handoff wins). One that can't be recorded drops the reply and hands off `team_notice_failed`, silent before the agent's first reply like the other commit failures.
 - Go-live readiness becomes profile-aware (`onboarding-readiness.service.ts`): an agency needs valid config, Instagram and a connected Telegram chat instead of an in-stock product.
 
 ## 4. Files

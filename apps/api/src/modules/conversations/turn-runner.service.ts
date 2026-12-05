@@ -118,6 +118,11 @@ export interface TurnRunResult {
     teamQuestion?: { number: number; question: string; text: string };
     /** The team's answers (by question №) this turn passed on to the contact. */
     teamAnswersRelayed?: number[];
+    /**
+     * What this turn passed to the team about a current client (stage 3e), with its Telegram message: sent in live
+     * mode, only recorded in demo mode (test chat, simulator). A dry run records none; its trace shows the note.
+     */
+    teamNotice?: { note: string; text: string };
   };
   agent: AgentTurnResult | null;
   traceId: string;
@@ -139,11 +144,12 @@ const SILENT_FAILURES: ReadonlySet<string> = new Set([
   'empty_reply',
   'lead_failed',
   'team_question_failed',
+  'team_notice_failed',
   'rate_limited',
 ]);
 
 /** Failures of a commit after the agent's reply was written: the reply likely says it happened, so it isn't sent. */
-const COMMIT_FAILURES: ReadonlySet<string> = new Set(['lead_failed', 'team_question_failed']);
+const COMMIT_FAILURES: ReadonlySet<string> = new Set(['lead_failed', 'team_question_failed', 'team_notice_failed']);
 
 const LEASE_SECONDS = 120;
 const WELCOME_AGAIN_AFTER_DAYS = 30;
@@ -188,7 +194,8 @@ interface ConversationRow {
  *  5. drop the reply if the customer wrote again meanwhile (Instagram only);
  *  6. commit staged effects for the mode, then compose and save the messages
  *     — welcome line first on a first reply, the store's announce line last
- *     on a handoff;
+ *     on a handoff; none at all for a handoff the profile keeps silent (the
+ *     agency's `complaint`);
  *  7. trace, release the lease.
  *
  * Any failure becomes an announced handoff, never a partial reply. For a
@@ -658,8 +665,42 @@ export class TurnRunner {
       }
       break;
     }
-    // Nothing else was committed for the agency before its lead or its question: a failed commit before its first
-    // reply is silence too.
+    // What a current client sent for the team to act on goes on record before the reply that says the team has it
+    // (stage 3e). Live sends it to the store's Telegram chats; demo records it and returns its message; a dry run only
+    // traces it. A handoff in the same turn wins, as for a question: a person takes the conversation.
+    let teamTold: { note: string; recorded: boolean } | null = null;
+    for (const effect of effects) {
+      if (effect.type !== 'tell_team' || handoff || !runner?.teamQuestions) continue;
+      if (input.mode === 'dry_run') {
+        teamTold = { note: effect.note, recorded: false };
+        break;
+      }
+      try {
+        const told = await this.teamQuestions.tell({
+          tenantId: input.tenantId,
+          conversationId: conversation.id,
+          customerId: conversation.customer_id,
+          note: effect.note,
+          contactWords: trailingCustomerText(history),
+          mode: input.mode,
+        });
+        // Not recorded: a daily limit was reached since the tool checked.
+        if (!told) throw new Error('the notice was not recorded');
+        committed.teamNotice = { note: told.note, text: told.text };
+        teamTold = { note: told.note, recorded: true };
+      } catch (err) {
+        this.logger.error(`Telling the team for conversation ${conversation.id} failed: ${(err as Error).message}`);
+        // The reply likely says the team has it; nobody was told, so a person takes over.
+        reply = null;
+        handoff = {
+          reason: 'team_notice_failed',
+          summaryForManager: 'Не вдалося передати команді повідомлення клієнта: перегляньте розмову.',
+        };
+      }
+      break;
+    }
+    // Nothing else was committed for the agency before its lead, its question or its message to the team: a failed
+    // commit before its first reply is silence too.
     if (handoff && COMMIT_FAILURES.has(handoff.reason) && (await this.failsSilently(input, conversation, settings, handoff))) {
       return this.silentFailure(input, conversation, history, startedAt, traceId, outcome, handoff);
     }
@@ -685,6 +726,14 @@ export class TurnRunner {
         }
       }
     }
+    // A handoff the profile keeps silent (the agency's `complaint`, stage 3e): nothing goes to the contact, not the
+    // agent's text, the welcome line, «що входить» or the announce line; a person answers. It is escalated, notified
+    // and traced like any other handoff.
+    const silentHandoff = !!handoff && !!runner?.silentHandoffs?.some((reason) => reason === handoff?.reason);
+    if (silentHandoff) {
+      reply = null;
+      paymentText = null;
+    }
     // The agency's «що входить» texts, word for word, each as its own message after the reply.
     const serviceTexts = reply
       ? effects.filter((e): e is Extract<StagedEffect, { type: 'send_text' }> => e.type === 'send_text')
@@ -697,7 +746,7 @@ export class TurnRunner {
       .slice(0, MAX_IMAGES);
 
     const messages: OutgoingMessage[] = [];
-    const welcome = outcome.firstReply ? this.welcomeLine(settings) : null;
+    const welcome = outcome.firstReply && !silentHandoff ? this.welcomeLine(settings) : null;
     if (welcome) messages.push({ kind: 'welcome', text: welcome });
     if (reply) messages.push({ kind: 'reply', text: reply, ...(images.length > 0 && { imageUrls: images }) });
     if (paymentText) messages.push({ kind: 'payment_details', text: paymentText });
@@ -710,7 +759,7 @@ export class TurnRunner {
         );
       }
     }
-    if (handoff) {
+    if (handoff && !silentHandoff) {
       messages.push({ kind: 'handoff_announce', text: settings?.handoffAnnounce ?? DEFAULT_HANDOFF_ANNOUNCE });
     }
 
@@ -763,10 +812,11 @@ export class TurnRunner {
       outcome.error ?? null,
       {
         engagement: outcome.engagement,
-        ...((teamAsked || committed.teamAnswersRelayed) && {
+        ...((teamAsked || committed.teamAnswersRelayed || teamTold) && {
           teamQuestions: {
             ...(teamAsked && { asked: teamAsked }),
             ...(committed.teamAnswersRelayed && { relayed: committed.teamAnswersRelayed }),
+            ...(teamTold && { told: teamTold }),
           },
         }),
       },
@@ -1045,13 +1095,18 @@ export class TurnRunner {
     /**
      * `silentReason`: a silence decided outside the agent (the engagement rules, a failure before the first reply);
      * it makes the decision `silent` even with an error. `engagement`: the rule that decided, for the trace.
-     * `teamQuestions`: the question this turn put to the team (no number in a dry run, which records none) and the
-     * answers it passed on (stage 3c).
+     * `teamQuestions`: the question this turn put to the team (no number in a dry run, which records none), the
+     * answers it passed on (stage 3c), and what it told the team about a current client (`recorded` false in a dry run,
+     * stage 3e).
      */
     extra: {
       silentReason?: string;
       engagement?: EngagementDecision | null;
-      teamQuestions?: { asked?: { number: number | null; about: string; question: string }; relayed?: number[] };
+      teamQuestions?: {
+        asked?: { number: number | null; about: string; question: string };
+        relayed?: number[];
+        told?: { note: string; recorded: boolean };
+      };
     } = {},
   ): Promise<void> {
     await this.traces.persistAgentTurn({

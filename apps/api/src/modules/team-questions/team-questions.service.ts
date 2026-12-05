@@ -18,6 +18,7 @@ import {
   expiredText,
   keptLine,
   listText,
+  noticeText,
   NOTHING_DONE,
   NOTHING_OPEN_TEXT,
   PROCESSING_FAILED_TEXT,
@@ -35,6 +36,10 @@ import {
 export const MAX_QUESTIONS_PER_CONVERSATION_PER_DAY = 3;
 /** Questions one store's agent may send its team per rolling day (live ones: demo questions go nowhere). */
 export const MAX_QUESTIONS_PER_STORE_PER_DAY = 30;
+/** Messages about a current client (`tell_team`, stage 3e) one conversation may send the team per rolling day. */
+export const MAX_NOTICES_PER_CONVERSATION_PER_DAY = 5;
+/** Such messages one store's agent may send its team per rolling day (live ones). */
+export const MAX_NOTICES_PER_STORE_PER_DAY = 50;
 /** Instagram lets a business answer within 24 hours of the contact's last message. */
 export const WINDOW_HOURS = 24;
 /** The one reminder: 4 hours before the window closes. */
@@ -86,6 +91,25 @@ export interface AskedQuestion {
   id: string;
   number: number;
   question: string;
+  /** The Telegram message: sent in live mode, returned as it would be sent in demo mode. */
+  text: string;
+}
+
+/** Whether `tell_team` may pass a message on now, and why not (stage 3e). */
+export type TellCheck = { ok: true } | { ok: false; reason: 'conversation_limit' | 'store_limit' };
+
+export interface TellInput extends TeamScope {
+  /** The agent's note: what the team needs to know or do. */
+  note: string;
+  /** What the contact wrote since the agent's last reply, quoted for the team. */
+  contactWords: string;
+  /** `live` sends it to the store's Telegram chats; `demo` only records it. */
+  mode: 'live' | 'demo';
+}
+
+export interface ToldNotice {
+  id: string;
+  note: string;
   /** The Telegram message: sent in live mode, returned as it would be sent in demo mode. */
   text: string;
 }
@@ -193,6 +217,24 @@ const ASK_CHECK = `
          (SELECT count(*)::int FROM team_questions
            WHERE tenant_id = $1 AND mode = 'live' AND asked_at > now() - interval '1 day') AS store_today`;
 
+/**
+ * A message about a current client (stage 3e), with the two daily limits checked in the same INSERT. Run under the
+ * store's lock, so two conversations can't both take the store's last one.
+ */
+const INSERT_NOTICE = `
+  INSERT INTO team_notices (tenant_id, conversation_id, customer_id, mode, text, contact_words)
+  SELECT $1::uuid, $2::uuid, $3::uuid, $4::text, $5::text, $6::text
+   WHERE (SELECT count(*) FROM team_notices WHERE conversation_id = $2::uuid AND created_at > now() - interval '1 day') < $7::int
+     AND ($4::text <> 'live' OR (SELECT count(*) FROM team_notices
+                                  WHERE tenant_id = $1::uuid AND mode = 'live' AND created_at > now() - interval '1 day') < $8::int)
+  RETURNING id`;
+
+const TELL_CHECK = `
+  SELECT (SELECT count(*)::int FROM team_notices
+           WHERE tenant_id = $1 AND conversation_id = $2 AND created_at > now() - interval '1 day') AS conversation_today,
+         (SELECT count(*)::int FROM team_notices
+           WHERE tenant_id = $1 AND mode = 'live' AND created_at > now() - interval '1 day') AS store_today`;
+
 const cut = (text: string, max: number) => {
   const flat = text.replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
@@ -224,6 +266,9 @@ function readerQuestion(q: QuestionRow): ReaderQuestion {
  * - No answer: one reminder 20 hours after the contact's last message, the question expires at 24 (Instagram's
  *   window) and the chat goes to a manager (`tick`, every 10 minutes, `TEAM_QUESTIONS_WORKER_ENABLED`).
  * - A manager writing in that Direct closes the question (`managerWrote`).
+ * - One-way messages (stage 3e, `tell`): what a current client sent that the team must act on (edits, an approval,
+ *   materials), staged by the agent's `tell_team`. Not numbered, nothing to answer; 5 a day per conversation, 50 a
+ *   day per store (live).
  * - Only profiles with the runner flag `teamQuestions` (the agency) ever get here.
  */
 @Injectable()
@@ -343,6 +388,59 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
     );
     if (input.mode === 'live') void this.deliver(row.id, input.tenantId, text);
     return { id: row.id, number: row.number, question, text };
+  }
+
+  /** Whether `tell_team` may pass a message on now: both daily limits leave room (stage 3e). */
+  async tellCheck(scope: TeamScope): Promise<TellCheck> {
+    const [row]: Array<{ conversation_today: number; store_today: number }> = await this.dataSource.query(TELL_CHECK, [
+      scope.tenantId,
+      scope.conversationId,
+    ]);
+    if ((row?.conversation_today ?? 0) >= MAX_NOTICES_PER_CONVERSATION_PER_DAY) return { ok: false, reason: 'conversation_limit' };
+    if ((row?.store_today ?? 0) >= MAX_NOTICES_PER_STORE_PER_DAY) return { ok: false, reason: 'store_limit' };
+    return { ok: true };
+  }
+
+  /**
+   * Records what a current client sent for the team to act on (the agent's `tell_team`, stage 3e), and in live mode
+   * sends it to the store's Telegram chats (not awaited: the message ids are stored when the sends return). Null when
+   * it couldn't be recorded: a daily limit was reached since the tool checked.
+   */
+  async tell(input: TellInput): Promise<ToldNotice | null> {
+    const note = input.note.trim().slice(0, 500);
+    const contactWords = input.contactWords.trim().slice(0, 1000) || null;
+    const row = await this.dataSource.transaction(async (m) => {
+      // The store's daily limit, one message at a time.
+      await m.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`team_notices:${input.tenantId}`]);
+      const [inserted] = returnedRows<{ id: string }>(
+        await m.query(INSERT_NOTICE, [
+          input.tenantId,
+          input.conversationId,
+          input.customerId,
+          input.mode,
+          note,
+          contactWords,
+          MAX_NOTICES_PER_CONVERSATION_PER_DAY,
+          MAX_NOTICES_PER_STORE_PER_DAY,
+        ]),
+      );
+      return inserted ?? null;
+    });
+    if (!row) return null;
+    const [customer]: Array<{ full_name: string | null; username: string | null }> = await this.dataSource.query(
+      `SELECT full_name, username FROM customers WHERE id = $1 AND tenant_id = $2`,
+      [input.customerId, input.tenantId],
+    );
+    const text = noticeText(
+      {
+        contact: contactLabel({ fullName: customer?.full_name ?? null, username: customer?.username ?? null }),
+        note,
+        contactWords,
+      },
+      this.conversationLink(input.conversationId),
+    );
+    if (input.mode === 'live') void this.deliverNotice(row.id, input.tenantId, text);
+    return { id: row.id, note, text };
   }
 
   /** The conversation's answers the agent hasn't passed on yet: its next turn runs even with nothing new from the contact. */
@@ -853,6 +951,23 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
       `UPDATE team_questions SET telegram_messages = telegram_messages || $2::jsonb, updated_at = now() WHERE id = $1`,
       [id, JSON.stringify(sent)],
     );
+  }
+
+  /** Sends a message about a current client to the store's chats and stores where it went. Never throws. */
+  private async deliverNotice(id: string, tenantId: string, text: string): Promise<number> {
+    try {
+      const sent = await this.telegram.postToTenant(tenantId, text);
+      if (sent.length > 0) {
+        await this.dataSource.query(`UPDATE team_notices SET telegram_messages = telegram_messages || $2::jsonb WHERE id = $1`, [
+          id,
+          JSON.stringify(sent),
+        ]);
+      }
+      return sent.length;
+    } catch (err) {
+      this.logger.warn(`Sending team notice ${id} failed: ${(err as Error).message}`);
+      return 0;
+    }
   }
 
   /** Stores whose Telegram chats include this one and whose agent asks its team. */

@@ -36,6 +36,7 @@ describe('buildAgencyPrompt', () => {
       '## Who you answer',
       '## Working a lead',
       '## A manager in this chat',
+      '## Current clients',
       '## Job seekers and vendors',
       '## Asking the team',
       '## Handing off',
@@ -72,12 +73,45 @@ describe('buildAgencyPrompt', () => {
     expect(handingOff).toContain("Asking for a lower price isn't one of these");
   });
 
-  it("stays out of a manager's work unless this turn's context says the team asked it to answer (3b)", () => {
-    const manager = prompt.slice(prompt.indexOf('## A manager in this chat'), prompt.indexOf('## Job seekers and vendors'));
-    expect(manager).toContain('call stay_silent (client_in_work), unless the context for this turn says the team asked you to answer this contact');
+  it("reads a manager's messages as context and never confirms what they arranged, but no longer goes silent there (3e)", () => {
+    const manager = prompt.slice(prompt.indexOf('## A manager in this chat'), prompt.indexOf('## Current clients'));
     // Since 3c what a manager arranged is checked with the team, not left as «the manager will confirm».
     expect(manager).toContain("don't confirm it yourself: ask the team (ask_team, about the contact)");
     expect(manager).not.toContain('say the manager will confirm');
+    // Since 3e the client a manager works with is answered: no stay_silent (client_in_work) anywhere.
+    expect(manager).not.toContain('stay_silent');
+    expect(manager).toContain("A manager's messages are context");
+    expect(manager).toContain('answer them as «Current clients» says');
+    expect(prompt).not.toContain('client_in_work');
+  });
+
+  it('answers current clients: checks with the team, passes on what they send, states no project fact (3e)', () => {
+    const who = prompt.slice(prompt.indexOf('## Who you answer'), prompt.indexOf('## Working a lead'));
+    expect(who).toContain("the agency's current clients writing about their project (see «Current clients»)");
+    expect(who).not.toContain('current clients agreeing on work in progress');
+    const clients = prompt.slice(prompt.indexOf('## Current clients'), prompt.indexOf('## Job seekers and vendors'));
+    expect(clients).toContain("don't sell or qualify");
+    expect(clients).toContain('unless they ask about a new service: then work it as a new request');
+    expect(clients).toContain('Never state or guess a fact about their project');
+    expect(clients).toContain('ask the team (ask_team, about the contact)');
+    expect(clients).toContain('pass it on with tell_team, then say in one sentence that the team has it');
+    expect(clients).toContain('see «Handing off»');
+    const asking = prompt.slice(prompt.indexOf('## Asking the team'), prompt.indexOf('## Handing off'));
+    expect(asking).toContain('goes with tell_team (see «Current clients»), not ask_team');
+  });
+
+  it('hands a complaint off as complaint and writes nothing; impatience is a question (3e)', () => {
+    const handingOff = prompt.slice(prompt.indexOf('## Handing off'), prompt.indexOf('## Safety'));
+    expect(handingOff).toContain('or accusing the agency of something (complaint). Then write nothing');
+    expect(handingOff).toContain('Impatience alone («ну що там?»');
+    expect(handingOff).toContain('is a question, not a complaint');
+    // A complaint left needs_person: that's the contract, a call, stopping the work.
+    expect(handingOff).toContain('a contract, moving or cancelling a call, stopping the work (needs_person)');
+    expect(handingOff).not.toContain('a complaint, a dispute about work or payment');
+    expect(handingOff).toContain('When you hand off for any other reason, still write your reply');
+    const safety = prompt.slice(prompt.indexOf('## Safety'), prompt.indexOf('## What you are'));
+    expect(safety).toContain('For a complaint, hand off (complaint) and write nothing.');
+    expect(safety).toContain('Ask or tell the team only about');
   });
 
   it('asks the team what the sheet and notes miss, one question at a time, and passes on only what the answer says (3c)', () => {

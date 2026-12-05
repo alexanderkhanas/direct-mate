@@ -22,6 +22,8 @@ export interface ScrubCounts {
   briefs: number;
   /** The agency agent's questions to its team whose question, quote and answer were cleared. */
   teamQuestions: number;
+  /** The agency agent's messages to its team about a current client whose note and quote were cleared (stage 3e). */
+  teamNotices: number;
   /** Facts the team gave about one lead, cleared with the lead's data (store-wide facts stay). */
   teamFacts: number;
   /** Customer records whose name, username and phone were cleared. */
@@ -82,6 +84,17 @@ export const CLEAR_TEAM_QUESTIONS = `
      SET question = NULL, contact_words = NULL, answer = NULL, updated_at = now()
    WHERE conversation_id = $1 AND tenant_id = $2
      AND (question IS NOT NULL OR contact_words IS NOT NULL OR answer IS NOT NULL)
+  RETURNING id`;
+
+/**
+ * The conversation's messages to the agency's team about a current client (stage 3e) lose what the agent and the
+ * contact said: the note and the contact's quoted words. Mode, date and where it went in Telegram stay.
+ */
+export const CLEAR_TEAM_NOTICES = `
+  UPDATE team_notices
+     SET text = NULL, contact_words = NULL
+   WHERE conversation_id = $1 AND tenant_id = $2
+     AND (text IS NOT NULL OR contact_words IS NOT NULL)
   RETURNING id`;
 
 /**
@@ -148,7 +161,7 @@ export const CLEAR_CUSTOMERS = `
  * switched it on (`tenant_settings.personal_data_scrub_days`): once a
  * conversation has been quiet that many days, its messages (text, voice
  * transcripts, quotes) are scrubbed (`scrubText`), its checkout details,
- * lead briefs, questions to the team and trace contents cleared, our copies of
+ * lead briefs, questions and messages to the team and trace contents cleared, our copies of
  * the customer's photos and voice messages deleted, and then the team's facts
  * about the customer and the customer's name and username.
  *
@@ -191,6 +204,7 @@ export class PersonalDataScrubber {
       traces: 0,
       briefs: 0,
       teamQuestions: 0,
+      teamNotices: 0,
       teamFacts: 0,
       customers: 0,
     };
@@ -230,6 +244,7 @@ export class PersonalDataScrubber {
         counts.traces += returnedRows(await runner.query(CLEAR_TRACES, [conversation.id, store.id])).length;
         counts.briefs += returnedRows(await runner.query(CLEAR_BRIEFS, [conversation.id, store.id])).length;
         counts.teamQuestions += returnedRows(await runner.query(CLEAR_TEAM_QUESTIONS, [conversation.id, store.id])).length;
+        counts.teamNotices += returnedRows(await runner.query(CLEAR_TEAM_NOTICES, [conversation.id, store.id])).length;
         await runner.query(`UPDATE conversations SET personal_data_scrubbed_at = now() WHERE id = $1`, [conversation.id]);
         counts.conversations += 1;
       }

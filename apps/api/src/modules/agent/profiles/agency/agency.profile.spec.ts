@@ -1,7 +1,7 @@
 import { MockLanguageModelV4 } from 'ai/test';
 import { DEMO_AGENCY_CONFIG, DEMO_AGENCY_NOTES } from '../../../../scripts/seed/knowledge/demo-agency';
 import { applyPatch, type BriefPatch, type LeadBriefView } from '../../../leads/lead-brief.service';
-import type { AskCheck, TeamTurnState } from '../../../team-questions/team-questions.service';
+import type { AskCheck, TeamTurnState, TellCheck } from '../../../team-questions/team-questions.service';
 import { AgentService } from '../../agent.service';
 import type { AgentHistoryEntry } from '../../agent.types';
 import { call, SETTINGS, text, USAGE } from '../../__fixtures__/shop-turn';
@@ -61,6 +61,7 @@ function buildAgent(
   const team = {
     forTurn: jest.fn(async (): Promise<TeamTurnState> => ({ ...NO_TEAM, ...opts.team })),
     askCheck: jest.fn(async (): Promise<AskCheck> => opts.askCheck ?? { ok: true }),
+    tellCheck: jest.fn(async (): Promise<TellCheck> => ({ ok: true })),
   };
   const config = { get: (key: string) => ({ 'agent.maxSteps': 6, 'agent.timeoutMs': 10_000 })[key] } as never;
   const agent = new AgentService(
@@ -154,6 +155,7 @@ describe('AgencyProfile through AgentService', () => {
       'send_service_details',
       'submit_lead',
       'ask_team',
+      'tell_team',
       'stay_silent',
       'handoff',
     ]);
@@ -234,6 +236,55 @@ describe('AgencyProfile through AgentService', () => {
       expect(result.reply).toBe('Уточнила в команди: LinkedIn ведемо, від 14 000 грн на місяць.');
       const context = String((model.doGenerateCalls[0].prompt as Array<{ content: unknown }>).at(-1)?.content);
       expect(context).toContain('The team answered your question «Чи ведемо LinkedIn?»: «Так, від 14 000 грн на місяць.»');
+    });
+  });
+
+  describe('current clients (stage 3e)', () => {
+    const APPROVAL = [
+      { role: 'manager' as const, text: 'Ось чорновий монтаж трьох рілсів, гляньте, будь ласка.' },
+      { role: 'customer' as const, text: 'Все супер, публікуйте 👍' },
+    ];
+
+    it('stages the message for the team, and «передали команді» then passes the guard', async () => {
+      const model = new MockLanguageModelV4({
+        doGenerate: [
+          call('tell_team', { note: 'Клієнт погодив чорновий монтаж трьох рілсів: можна публікувати.' }),
+          text('Дякуємо! Передали команді 🙌'),
+        ],
+      });
+      const { agent, team } = buildAgent(model);
+      const result = await run(agent, APPROVAL, { canAskTeam: true });
+      expect(result.effects).toEqual([{ type: 'tell_team', note: 'Клієнт погодив чорновий монтаж трьох рілсів: можна публікувати.' }]);
+      expect(result.attempts.map((a) => a.grounding)).toEqual([[]]);
+      expect(result.reply).toBe('Дякуємо! Передали команді 🙌');
+      expect(team.tellCheck).toHaveBeenCalledWith({ tenantId: 't1', conversationId: 'c1', customerId: 'u1' });
+    });
+
+    it('retries «передали команді» that nothing passed on, naming tell_team in the correction', async () => {
+      const model = new MockLanguageModelV4({
+        doGenerate: [
+          text('Дякуємо! Передали команді 🙌'),
+          call('tell_team', { note: 'Клієнт погодив монтаж: можна публікувати.' }),
+          text('Дякуємо! Передали команді 🙌'),
+        ],
+      });
+      const { agent } = buildAgent(model);
+      const result = await run(agent, APPROVAL, { canAskTeam: true });
+      expect(result.attempts.map((a) => a.grounding.map((g) => g.kind))).toEqual([['told'], []]);
+      expect(JSON.stringify(model.doGenerateCalls[1].prompt)).toContain('call tell_team with a short note');
+      expect(result.effects).toEqual([{ type: 'tell_team', note: 'Клієнт погодив монтаж: можна публікувати.' }]);
+    });
+
+    it('hands a complaint off with nothing to say: the handoff stands, whatever the model writes after it', async () => {
+      const model = new MockLanguageModelV4({
+        doGenerate: [call('handoff', { reason: 'complaint', summaryForManager: 'Незадоволена зірваними термінами.' }), text('')],
+      });
+      const { agent } = buildAgent(model);
+      const result = await run(agent, [{ role: 'customer', text: 'Ви вже вдруге зриваєте терміни, це неприпустимо!' }]);
+      expect(result.handoff).toEqual({ reason: 'complaint', summaryForManager: 'Незадоволена зірваними термінами.' });
+      expect(result.reply).toBeNull();
+      // The tool's own answer told the model to write nothing.
+      expect(JSON.stringify(model.doGenerateCalls[1].prompt)).toContain('Write nothing');
     });
   });
 

@@ -1,6 +1,6 @@
 import { DEMO_AGENCY_CONFIG } from '../../../../scripts/seed/knowledge/demo-agency';
 import { applyPatch, type BriefPatch, type LeadBriefView } from '../../../leads/lead-brief.service';
-import type { AskCheck } from '../../../team-questions/team-questions.service';
+import type { AskCheck, TellCheck } from '../../../team-questions/team-questions.service';
 import { asSchema } from 'ai';
 import {
   changesBetween,
@@ -13,7 +13,7 @@ import {
   requiredOpen,
 } from './agency-brief';
 import { parseAgencyConfig } from './agency-config';
-import { buildAgencyTools, silenceFrom, STAY_SILENT_TOOL } from './agency.tools';
+import { AGENCY_AFTER_HANDOFF_NOTE, buildAgencyTools, COMPLAINT_HANDOFF_NOTE, silenceFrom, STAY_SILENT_TOOL } from './agency.tools';
 
 const CONFIG = (() => {
   const result = parseAgencyConfig(DEMO_AGENCY_CONFIG);
@@ -42,7 +42,7 @@ const EMPTY: LeadBriefView = {
 function setup(
   contactWords = '',
   start: LeadBriefView | null = null,
-  team: { canAskTeam?: boolean; check?: AskCheck } = {},
+  team: { canAskTeam?: boolean; check?: AskCheck; tell?: TellCheck } = {},
 ) {
   let brief = start;
   const briefs = {
@@ -52,7 +52,10 @@ function setup(
       return brief;
     }),
   };
-  const teamQuestions = { askCheck: jest.fn(async (_scope: unknown): Promise<AskCheck> => team.check ?? { ok: true }) };
+  const teamQuestions = {
+    askCheck: jest.fn(async (_scope: unknown): Promise<AskCheck> => team.check ?? { ok: true }),
+    tellCheck: jest.fn(async (_scope: unknown): Promise<TellCheck> => team.tell ?? { ok: true }),
+  };
   const tools = buildAgencyTools(
     { briefs, team: teamQuestions },
     { scope: SCOPE, config: CONFIG, contactWords, canAskTeam: team.canAskTeam ?? true },
@@ -69,9 +72,71 @@ describe('the agency tools', () => {
       'send_service_details',
       'submit_lead',
       'ask_team',
+      'tell_team',
       'stay_silent',
       'handoff',
     ]);
+  });
+
+  describe('tell_team (stage 3e)', () => {
+    const NOTE = { note: 'Клієнт погодив чорновий монтаж трьох рілсів: можна публікувати.' };
+
+    it('stages the note for the runner once the limits leave room, and tells the agent to say the team has it', async () => {
+      const t = setup();
+      const result = await t.exec<{ ok: boolean; staged: unknown; note: string }>('tell_team', { note: `  ${NOTE.note}  ` });
+      expect(result).toMatchObject({ ok: true, staged: { type: 'tell_team', note: NOTE.note } });
+      expect(result.note).toContain('the team has it');
+      expect(t.teamQuestions.tellCheck).toHaveBeenCalledWith(SCOPE);
+      expect(t.teamQuestions.askCheck).not.toHaveBeenCalled();
+    });
+
+    it('refuses past the daily limits, and says to hand off so a person still hears about it', async () => {
+      for (const reason of ['conversation_limit', 'store_limit'] as const) {
+        const limited = await setup('', null, { tell: { ok: false, reason } }).exec<{ ok: boolean; error: string }>('tell_team', NOTE);
+        expect(limited.ok).toBe(false);
+        expect(limited.error).toContain("Today's messages to the team are used up");
+        expect(limited.error).toContain('hand off (needs_person)');
+        expect(limited.error).toContain("Don't say you passed anything on");
+      }
+    });
+
+    it("refuses without checking when the runner can't send it (no Telegram chat in live mode)", async () => {
+      const t = setup('', null, { canAskTeam: false });
+      const result = await t.exec<{ ok: boolean; error: string }>('tell_team', NOTE);
+      expect(result.ok).toBe(false);
+      expect(result.error).toContain("The team can't get a message right now");
+      expect(result.error).toContain('hand off (needs_person)');
+      expect(t.teamQuestions.tellCheck).not.toHaveBeenCalled();
+    });
+
+    it('passes one message per turn, also when two calls run in parallel, and frees the turn after a refusal', async () => {
+      const t = setup();
+      const [first, second] = await Promise.all([
+        t.exec<{ ok: boolean }>('tell_team', NOTE),
+        t.exec<{ ok: boolean; error?: string }>('tell_team', { note: 'Ще одне повідомлення для команди.' }),
+      ]);
+      expect([first.ok, second.ok]).toEqual([true, false]);
+      expect(second.error).toContain('put it all in one note');
+      expect(t.teamQuestions.tellCheck).toHaveBeenCalledTimes(1);
+
+      const refused = setup('', null, { tell: { ok: false, reason: 'store_limit' } });
+      await refused.exec('tell_team', NOTE);
+      refused.teamQuestions.tellCheck.mockResolvedValueOnce({ ok: true });
+      expect((await refused.exec<{ ok: boolean }>('tell_team', NOTE)).ok).toBe(true);
+    });
+
+    it('takes a note of 5 to 300 characters', async () => {
+      const schema = (await asSchema(setup().tools.tell_team.inputSchema).jsonSchema) as {
+        properties: { note: { minLength: number; maxLength: number } };
+      };
+      expect(schema.properties.note).toMatchObject({ minLength: 5, maxLength: 300 });
+    });
+
+    it("is told apart from ask_team: a message that needs no answer, and a question goes to ask_team", () => {
+      const description = (setup().tools.tell_team as unknown as { description: string }).description;
+      expect(description).toContain('when they need no answer from you');
+      expect(description).toContain('For a question that needs an answer, use ask_team');
+    });
   });
 
   describe('ask_team (stage 3c)', () => {
@@ -272,11 +337,34 @@ describe('the agency tools', () => {
     expect(silenceFrom([{ toolResults: [{ toolName: 'update_brief', output: { ok: true } }] }])).toBeNull();
   });
 
-  it("hands off only for the agency's three reasons, and asks for the reply afterwards", async () => {
+  it('never silences a current client: client_in_work is no longer a reason to stay silent (3e)', async () => {
+    const schema = JSON.stringify(await asSchema(setup().tools.stay_silent.inputSchema).jsonSchema);
+    expect(schema).not.toContain('client_in_work');
+    for (const reason of ['team', 'personal', 'no_words', 'spam']) expect(schema).toContain(`"${reason}"`);
+    expect((setup().tools.stay_silent as unknown as { description: string }).description).toContain('A current client is answered');
+  });
+
+  it("hands off only for the agency's reasons, and asks for the reply afterwards", async () => {
     const t = setup();
     const output = await t.exec<{ handoff: unknown; note: string }>('handoff', { reason: 'needs_person', summaryForManager: 'Хоче договір' });
     expect(output.handoff).toEqual({ reason: 'needs_person', summaryForManager: 'Хоче договір' });
+    expect(output.note).toBe(AGENCY_AFTER_HANDOFF_NOTE);
     expect(output.note).toContain('Now write your reply');
+    const schema = JSON.stringify(await asSchema(t.tools.handoff.inputSchema).jsonSchema);
+    for (const reason of ['customer_asked_for_human', 'lost_context', 'needs_person', 'complaint']) expect(schema).toContain(`"${reason}"`);
+  });
+
+  it('hands a complaint off and tells the agent to write nothing: a person answers it (3e)', async () => {
+    const output = await setup().exec<{ handoff: unknown; note: string }>('handoff', {
+      reason: 'complaint',
+      summaryForManager: 'Незадоволена зірваними термінами монтажу.',
+    });
+    expect(output.handoff).toEqual({ reason: 'complaint', summaryForManager: 'Незадоволена зірваними термінами монтажу.' });
+    expect(output.note).toBe(COMPLAINT_HANDOFF_NOTE);
+    expect(output.note).toContain('Write nothing');
+    const description = (setup().tools.handoff as unknown as { description: string }).description;
+    expect(description).toContain('(complaint)');
+    expect(description).toContain('impatience («ну що там?»)');
   });
 });
 

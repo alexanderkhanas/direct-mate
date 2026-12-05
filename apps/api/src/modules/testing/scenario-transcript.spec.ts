@@ -152,3 +152,37 @@ describe('renderTranscript: asking the team (stage 3c)', () => {
     expect(md).toContain('### Turn 4 (second contact)');
   });
 });
+
+describe('renderTranscript: current clients (stage 3e)', () => {
+  const TOLD = turn({
+    message: 'Все супер, публікуйте 👍',
+    engagement: { rule: 'screen', verdict: 'client_in_work' },
+    toolCalls: [{ attempt: 1, toolName: 'tell_team', input: { note: 'Клієнт погодив монтаж: можна публікувати.' } }],
+    messages: [{ kind: 'reply', text: 'Дякуємо! Передали команді 🙌' }],
+    teamNotice: {
+      note: 'Клієнт погодив монтаж: можна публікувати.',
+      text: '📌 Клієнт пише: Олена @olena.cafe\nКлієнт погодив монтаж: можна публікувати.\n💬 «Все супер, публікуйте 👍»',
+    },
+  });
+  const COMPLAINT = turn({
+    turnIndex: 1,
+    message: 'Ви вже вдруге зриваєте терміни!',
+    status: 'handed_off',
+    handoff: { reason: 'complaint', summaryForManager: 'Незадоволена зірваними термінами.' },
+  });
+  const md = renderTranscript(
+    [{ scenario: 'demo_agency_client', name: 'client', tenantId: 't', flaky: false, expectedFailure: null, timestamp: '', turns: [TOLD, COMPLAINT] }],
+    { label: 'demo-agency', startedAt: '2026-12-05T10:00:00.000Z' },
+  );
+
+  it('shows the message to the team as the team would get it', () => {
+    expect(md).toContain('*decided by screen (client_in_work) · replied · 3.2 s*');
+    expect(md).toContain('Message to the team (recorded, not sent):\n```\n📌 Клієнт пише: Олена @olena.cafe');
+  });
+
+  it('shows a complaint as a handoff with no message from the agent', () => {
+    const complaint = md.slice(md.indexOf('### Turn 2'));
+    expect(complaint).toContain('**Handoff:** complaint — Незадоволена зірваними термінами.');
+    expect(complaint).not.toContain('**Agent**');
+  });
+});

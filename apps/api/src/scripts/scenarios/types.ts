@@ -79,9 +79,9 @@ export interface SimulatorTurnExpect {
    */
   silent?: boolean;
   /**
-   * Why it was silent: the agent's (team, client_in_work, personal, no_words, spam), the rules' (muted,
-   * never_answer_list, config_invalid, no_words), the screen's verdict (team, client_in_work, personal, spam, unclear)
-   * or screen_failed.
+   * Why it was silent: the agent's (team, personal, no_words, spam), the rules' (muted, never_answer_list,
+   * config_invalid, no_words), the screen's verdict (team, personal, spam, unclear) or screen_failed. A current client
+   * (`client_in_work`) is answered since stage 3e.
    */
   silentReason?: string;
   /**
@@ -109,6 +109,11 @@ export interface SimulatorTurnExpect {
   skipped?: boolean;
   /** This turn put a question to the agency's team (`ask_team` committed; demo mode records it and sends nothing). */
   teamQuestionAsked?: boolean;
+  /**
+   * This turn passed a current client's message on to the agency's team (`tell_team` committed, stage 3e; demo mode
+   * records it and sends nothing).
+   */
+  teamNoticeSent?: boolean;
   /** The store's welcome line went out before the reply (an agency that switched announcing off sends none, 3d). */
   welcome?: boolean;
   /**

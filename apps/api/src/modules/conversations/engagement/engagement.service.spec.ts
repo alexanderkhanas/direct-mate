@@ -1,6 +1,7 @@
 import { DEMO_AGENCY_CONFIG } from '../../../scripts/seed/knowledge/demo-agency';
 import type { AgentHistoryEntry } from '../../agent/agent.types';
 import {
+  CLIENT_NOTE,
   ENGAGED_NOTE,
   EngagementService,
   MAX_ENGAGE_QUESTIONS_PER_DAY,
@@ -112,7 +113,9 @@ describe('EngagementService.decide', () => {
     // The agent had replied here before a manager wrote: rule 3 decides, the team's word still reaches the agent.
     const repliedBefore = setup({ facts: { agent_standing: 'engage', agent_standing_reason: 'team_yes', replied: true } });
     expect(await repliedBefore.service.decide(turn())).toEqual({ answer: true, rule: 'replied_before', note: ENGAGED_NOTE });
-    expect(ENGAGED_NOTE).toContain("don't call stay_silent as client_in_work");
+    // Since 3e the agent no longer goes silent where a manager works, so the note needn't undo that.
+    expect(ENGAGED_NOTE).not.toContain('stay_silent');
+    expect(ENGAGED_NOTE).toContain('also in a chat where a manager has written');
     // Since 3c what a manager arranged is checked with the team, not left for the manager to confirm.
     expect(ENGAGED_NOTE).toContain('ask the team (ask_team, about the contact)');
     expect(ENGAGED_NOTE).not.toContain('say the manager will confirm');
@@ -170,7 +173,7 @@ describe('EngagementService.decide', () => {
     for (const verdict of ['job_seeker', 'vendor'] as const) {
       expect((await setup({ screen: { verdict } }).service.decide(turn())).answer).toBe(true);
     }
-    for (const verdict of ['team', 'client_in_work', 'personal', 'spam', 'unclear'] as const) {
+    for (const verdict of ['team', 'personal', 'spam', 'unclear'] as const) {
       expect(await setup({ screen: { verdict } }).service.decide(turn())).toEqual({
         answer: false,
         rule: 'screen',
@@ -185,6 +188,21 @@ describe('EngagementService.decide', () => {
       silentReason: 'screen_failed',
       screen: { model: 'mini', ms: 420, error: 'timeout' },
     });
+  });
+
+  it("answers a current client (3e) with a note that the agent helps rather than sells; the team stays silent", async () => {
+    expect(await setup({ screen: { verdict: 'client_in_work' } }).service.decide(turn())).toEqual({
+      answer: true,
+      rule: 'screen',
+      verdict: 'client_in_work',
+      screen: { model: 'mini', ms: 420 },
+      note: CLIENT_NOTE,
+    });
+    expect(CLIENT_NOTE).toContain('«Current clients»');
+    expect(CLIENT_NOTE).toContain("don't sell to them");
+    // Only a current client gets the note; a prospective one is worked as a lead.
+    expect((await setup({ screen: { verdict: 'client' } }).service.decide(turn())).note).toBeUndefined();
+    expect(await setup({ screen: { verdict: 'team' } }).service.decide(turn())).toMatchObject({ answer: false, silentReason: 'team' });
   });
 });
 

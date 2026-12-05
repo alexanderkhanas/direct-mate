@@ -37,11 +37,13 @@ interface ConversationTrace {
 
 /**
  * `guard_results.teamQuestions` (the agency agent, stage 3c): the question this turn put to the team (`number` null in
- * a learning draft, which records none) and the team's answers it passed on.
+ * a learning draft, which records none), the team's answers it passed on, and since 3e what it told the team about a
+ * current client (`recorded` false in a learning draft).
  */
 interface TeamQuestionsResult {
   asked?: { number: number | null; about: string; question: string };
   relayed?: number[];
+  told?: { note: string; recorded: boolean };
 }
 
 /** `guard_results.engagement`: the rule, and the screen's verdict, model, time and error when it ran. */
@@ -94,16 +96,20 @@ function engagementLine(t: ConversationTrace): string | null {
   return parts.join(' · ');
 }
 
-/** «asked №12 (agency): «…»», «would ask (contact): «…»» in a learning draft, «passed on №12»: the team's part. */
+/**
+ * «asked №12 (agency): «…»», «would ask (contact): «…»» in a learning draft, «passed on №12», «told «…»» (would tell,
+ * in a learning draft): the team's part.
+ */
 function teamLine(t: ConversationTrace): string | null {
   const team = t.guardResults?.teamQuestions;
-  if (!team?.asked && !team?.relayed?.length) return null;
+  if (!team?.asked && !team?.relayed?.length && !team?.told) return null;
   const parts: string[] = [];
   if (team.asked) {
     const who = team.asked.number != null ? `asked №${team.asked.number}` : 'would ask';
     parts.push(`${who} (${team.asked.about}): «${team.asked.question}»`);
   }
   if (team.relayed?.length) parts.push(`passed on ${team.relayed.map((n) => `№${n}`).join(', ')}`);
+  if (team.told) parts.push(`${team.told.recorded ? 'told' : 'would tell'} «${team.told.note}»`);
   return parts.join(' · ');
 }
 

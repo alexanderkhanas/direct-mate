@@ -209,6 +209,18 @@ describe('TelegramService: the agency lead card', () => {
     for (const call of calls) expect(Object.keys(call.body as object).sort()).toEqual(['chat_id', 'text']);
   });
 
+  it('says a complaint was left unanswered, and names a message to the team that failed (3e)', async () => {
+    const { service, calls } = setup(['111']);
+    await service.notifyHandoff({ tenantId: 't1', customerName: 'Олена', reason: 'complaint', conversationId: 'c1' });
+    await service.notifyHandoff({ tenantId: 't1', customerName: 'Олена', reason: 'team_notice_failed', conversationId: 'c1' });
+    await service.notifyHandoff({ tenantId: 't1', customerName: 'Олена', reason: 'needs_person', conversationId: 'c1' });
+    const texts = calls.map((c) => (c.body as { text: string }).text);
+    expect(texts[0]).toContain('⚠️ Скарга: AI-агент нічого не відповів');
+    expect(texts[1]).toContain('⚠️ Не вдалося передати команді повідомлення клієнта');
+    // A complaint has its own reason now: «скарга» left the person-decides one.
+    expect(texts[2]).toContain('⚠️ Питання, яке вирішує людина (умови, договір, перенесення дзвінка, зупинка роботи)');
+  });
+
   it('writes «➕ Доповнення до заявки» with only what was added', () => {
     const { service } = setup();
     const text = service.leadUpdateMessage({

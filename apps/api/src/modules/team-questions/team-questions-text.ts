@@ -1,7 +1,8 @@
 /**
  * What the AI agent's Telegram bot says about the team's questions (stage 3c): the question, the reminder, the expiry,
- * and its answers to «/answer …». Plain text, no parse mode: contacts' words and the team's are quoted as they are.
- * Owner-facing copy calls it «AI-агент».
+ * and its answers to «/answer …»; since stage 3e also the one-way message about a current client (`noticeText`).
+ * Plain text, no parse mode: contacts' words and the team's are quoted as they are. Owner-facing copy calls it
+ * «AI-агент».
  */
 
 export interface QuestionCopy {
@@ -64,6 +65,35 @@ export function questionText(q: QuestionCopy, link: string | null): string {
     HOW_TO_ANSWER,
     ...(link ? [link] : []),
   ].join('\n');
+}
+
+/** A current client's message the team must act on (stage 3e). */
+export interface NoticeCopy {
+  /** «Олена @olena.cafe». */
+  contact: string;
+  /** The agent's note: what the team needs to know or do. */
+  note: string;
+  /** What the client wrote. */
+  contactWords: string | null;
+}
+
+/**
+ * «📌 Клієнт пише»: what a current client sent that the team must act on (edits, an approval, materials), to the
+ * store's Telegram chats. No answer is expected: the team replies to the client in Direct. The client's words are the
+ * edits themselves, so they are quoted at up to 1000 characters.
+ */
+export function noticeText(n: NoticeCopy, link: string | null): string {
+  const said = n.contactWords ? cut(n.contactWords, 1000) : '';
+  return cutMessage(
+    [
+      `📌 Клієнт пише: ${n.contact}`,
+      cut(n.note, 500),
+      ...(said ? [`💬 «${said}»`] : []),
+      '',
+      'AI-агент відповів, що команда отримала. Відповісти можна в Direct.',
+      ...(link ? [link] : []),
+    ].join('\n'),
+  );
 }
 
 /**
