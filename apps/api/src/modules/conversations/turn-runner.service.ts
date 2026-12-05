@@ -320,6 +320,8 @@ export class TurnRunner {
       const notes = [
         ...mediaNotes,
         ...(firstReply && settings.welcomeLine ? [runner?.firstReplyNote ?? FIRST_REPLY_NOTE] : []),
+        // The engagement rules' word for the agent (a contact the team said to answer); a shop has no decision.
+        ...(engagement?.note ? [engagement.note] : []),
         ...(input.notes ?? []),
       ];
 

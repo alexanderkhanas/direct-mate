@@ -157,7 +157,7 @@ function rules(agency: string, config: AgencyConfig): string {
 
 ## A manager in this chat
 - A message marked as written by the agency's team is from a person at the agency. Don't repeat or contradict it, and don't answer for them: prices, dates or anything they agreed. If the contact asks about it, say the manager will confirm.
-- If the latest messages are a manager working with the contact (planning a shoot, sending edits, discussing a payment), call stay_silent (client_in_work).
+- If the latest messages are a manager working with the contact (planning a shoot, sending edits, discussing a payment), call stay_silent (client_in_work), unless the context for this turn says the team asked you to answer this contact. Then answer, and leave what the manager arranged to the manager, as above.
 
 ## Job seekers and vendors
 - Job seekers, internships, a portfolio or CV, a reply to a casting: thank them in a few words, give the form link from «Job seekers», and ask their city and Telegram. Save the brief with kind job_seeker (their city under city) and submit it once it has a contact. Promise nothing about a position or a reply date; if they ask whether they're still considered, say the team has their details and writes if there is a fit.

@@ -678,6 +678,16 @@ describe('TurnRunner: engagement (stage 3a)', () => {
     );
   });
 
+  it("passes the rules' note to the agent: the team said to answer this contact (3b)", async () => {
+    const engaged = setup({ settings: AGENCY, engagement: { answer: true, rule: 'engaged', note: 'The team asked you to answer.' } });
+    await engaged.run('demo');
+    expect(engaged.agent.runTurn.mock.calls[0][0].notes).toContain('The team asked you to answer.');
+
+    const screened = setup({ settings: AGENCY });
+    await screened.run('demo');
+    expect(screened.agent.runTurn.mock.calls[0][0].notes ?? []).not.toContain('The team asked you to answer.');
+  });
+
   it('keeps a failure before the first reply silent, live and in learning, with one notice and the error on the trace', async () => {
     for (const mode of ['live', 'dry_run'] as const) {
       const t = setup({ settings: AGENCY, agent: crash });

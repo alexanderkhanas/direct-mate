@@ -60,7 +60,7 @@ To the store's Telegram chats with `TelegramService.askTenant`:
 - The card «Кому AI-агент не відповідає»: the number field with a hint on what the taps change; the contact lists word the two new reasons.
 
 ## 5. The agent itself
-No change: a `mute` is rule 1, an `engage` rule 6; the prompt's «A manager in this chat» already says not to repeat or contradict a manager. A new scenario checks it in a released chat.
+A `mute` is rule 1, an `engage` rule 6. The plan said the prompt needn't change; the scenario for a released chat showed it must (the agent stayed silent as `client_in_work`). Changed after the run: for a contact with standing `engage`, the engagement decision carries `ENGAGED_NOTE` into the agent's turn context, and the prompt's «a manager is working with them» silence applies only without it. What a manager arranged stays the manager's to confirm; asking the manager is stage 3c.
 
 ## Not in this stage
 Stage 3c (asking the team for missing context), stage 3d (the agent not announcing itself as an AI), «Беру» on the lead card, a pause setting for shops.

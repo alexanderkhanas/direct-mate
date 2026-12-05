@@ -67,7 +67,18 @@ export interface EngagementDecision {
   screen?: { model: string; ms: number; error?: string };
   /** `config_invalid`: what doesn't parse, for the trace (as the agent's own silence carried it before 3a). */
   detail?: string;
+  /** A line for the agent's turn context: the team said to answer this contact (`ENGAGED_NOTE`). */
+  note?: string;
 }
+
+/**
+ * For a contact the team said to answer (`engage`: «Так, відповідати», or «Ні, AI-агент може відповідати» after a
+ * manager wrote). Without it the agent's prompt sends it silent wherever a manager is working with the contact.
+ */
+export const ENGAGED_NOTE =
+  "The agency's team asked you to answer this contact, also in a chat where a manager has written: don't call " +
+  "stay_silent as client_in_work. What a manager arranged (dates, prices, anything extra) you still don't confirm or " +
+  'change: say the manager will confirm it.';
 
 /** A contact with a standing, for the admin's lists («Кому AI-агент не відповідає»). */
 export interface EngagementContact {
@@ -193,6 +204,9 @@ export class EngagementService implements OnModuleInit {
       this.logger.warn(`The agency config of tenant ${turn.tenantId} is invalid, so the turn stays silent: ${parsed.errors.slice(0, 3).join('; ')}`);
       return { ...decision, detail: parsed.errors.slice(0, 10).join('; ') };
     }
+    // The team said to answer this contact: the agent hears it, or its own «a manager is working with them» silence
+    // would undo the team's word (rule 3 may have decided first, so this goes by the standing, not the rule).
+    if (decision?.answer && row?.agent_standing === 'engage' && !change) return { ...decision, note: ENGAGED_NOTE };
     if (decision || !config) return decision ?? { answer: false, rule: 'config_invalid', silentReason: 'config_invalid' };
 
     // 7. The screen.

@@ -123,7 +123,8 @@ The owner judged it good enough to move on; these wait for a later pass with one
   - **Simulator:** `contact.reason` sets the standing's code; scenario `demo_agency_released_after_manager`.
   - **Differences from the design:** on for the agency by its runner flag, not `takeover.askOwnership`; the pause lives in the agency config (`engagement.managerPauseHours`, in hours), not `takeover.autoResumeMinutes`; shops keep their 30 minutes with no setting.
   - **Checked:** in a browser on `demo-agency` with two invented contacts: the field refuses 200 («Від 1 до 168»), saves 12 and reloads it; both new reasons show their words; «Повернути» on a manager-owned row clears it. Local data restored.
-  - **Not verified:** a real manager reply from the Instagram app and a real tap (needs a deploy and a test store); the new scenario (the owner's paid run).
+  - **After the owner's run of `demo_agency_released_after_manager` (5 Dec):** the agent stayed silent (`client_in_work`) in a chat the team had released: its prompt sends it silent where a manager works with the contact, and nothing told it about the team's word. Now `decide` adds `ENGAGED_NOTE` to the turn's context for any contact with standing `engage` (by the standing, not the rule: rule 3 may decide first), and the prompt's silence rule yields to it. What a manager arranged is still the manager's to confirm; telling the manager the contact is waiting is stage 3c.
+  - **Not verified:** a real manager reply from the Instagram app and a real tap (needs a deploy and a test store); the re-run of the new scenario.
   - **Known:** past the daily cap a contact is paused without a question, and asked at the manager's next reply on a later day; another auto-reply tool on the same account looks like a manager; a misread echo now costs 6 hours, not 30 minutes (the question makes it visible, «Ні» releases the chat).
 
 ### 3c. Asking the team for missing context

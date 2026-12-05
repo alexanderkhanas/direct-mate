@@ -1,6 +1,7 @@
 import { DEMO_AGENCY_CONFIG } from '../../../scripts/seed/knowledge/demo-agency';
 import type { AgentHistoryEntry } from '../../agent/agent.types';
 import {
+  ENGAGED_NOTE,
   EngagementService,
   MAX_ENGAGE_QUESTIONS_PER_DAY,
   MAX_OWNERSHIP_QUESTIONS_PER_DAY,
@@ -103,6 +104,20 @@ describe('EngagementService.decide', () => {
     expect(t.queries[0].sql).toContain("delivery_status IS DISTINCT FROM 'failed'");
     expect(t.queries[0].sql).toContain('cu.tenant_id = $2');
     expect(t.screen.classify).not.toHaveBeenCalled();
+  });
+
+  it('tells the agent when the team said to answer this contact, whichever rule let the turn through (3b)', async () => {
+    const engaged = setup({ facts: { agent_standing: 'engage', agent_standing_reason: 'manager_released' } });
+    expect(await engaged.service.decide(turn())).toEqual({ answer: true, rule: 'engaged', note: ENGAGED_NOTE });
+    // The agent had replied here before a manager wrote: rule 3 decides, the team's word still reaches the agent.
+    const repliedBefore = setup({ facts: { agent_standing: 'engage', agent_standing_reason: 'team_yes', replied: true } });
+    expect(await repliedBefore.service.decide(turn())).toEqual({ answer: true, rule: 'replied_before', note: ENGAGED_NOTE });
+    expect(ENGAGED_NOTE).toContain("don't call stay_silent as client_in_work");
+
+    const plain = setup({ facts: { replied: true } });
+    expect((await plain.service.decide(turn())).note).toBeUndefined();
+    const listed = setup({ facts: { username: 'Olya_Team', agent_standing: 'engage', agent_standing_reason: 'team_yes' } });
+    expect(await listed.service.decide(turn())).toEqual({ answer: false, rule: 'never_answer_list', silentReason: 'never_answer_list' });
   });
 
   it('writes the mute the never-answer list makes, and lifts it once the name is off the list', async () => {

@@ -99,7 +99,9 @@ rules: the classifier + template engine was deleted in Phase 5 (Nov 2026). Histo
   The first time a manager replies to a contact, the team is asked once «Цей чат завжди вестиме менеджер?» (active and
   learning, not paused; 10 contacts a day per store; `customers.ownership_asked_at`): «Так, завжди менеджер» mutes
   (`manager_owned`), «Ні, AI-агент може відповідати» engages (`manager_released`) and releases the chat at once. Taps
-  (`own:`) count only from the store's chats (`EngagementService.managerReplied`, `answerOwnershipTap`).
+  (`own:`) count only from the store's chats (`EngagementService.managerReplied`, `answerOwnershipTap`). For any contact
+  with standing `engage` the agent's turn context says the team asked it to answer (`ENGAGED_NOTE`), so its own
+  «a manager is working with them» silence doesn't undo the team's word.
 - **The team corrects it in Telegram** (live only): the card's «Не лід — не відповідати» mutes the contact; after a turn the screen silenced but whose words hold a price word or a service name, «Відповідати цьому контакту?» («Так» / «Ні»; once a week per contact, 10 contacts a day per store) asks; «Так» re-arms the reply while the contact's last message is under 24 hours old. Taps (`eg:`) count only from a chat the contact's store connected. The admin lists contacts with a standing (`GET /engagement/contacts`) and undoes one (`PATCH /engagement/contacts/:id`, `{ standing: null }`).
 - **Its guard:** prices only from the config, notes or the contact's words; links, handles and phones only the agency's or the contact's; no «booked» call; no «передала команді» without `submit_lead`.
 - **Live since 3a:** the owner, or a superadmin, switches it to active once the store is ready: Instagram connected, settings that parse, a Telegram chat connected (lead cards must reach someone), the reply permission (`applyMode` checks readiness even for a superadmin; `OnboardingReadiness` is profile-aware: `agency_config`, `telegram`). It ignores comments (`comments: false`), and its Instagram replies wait `engagement.replyDelaySeconds` (5–300) when set instead of 5 s. Product matching is skipped for it.

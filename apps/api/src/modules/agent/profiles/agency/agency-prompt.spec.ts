@@ -70,6 +70,12 @@ describe('buildAgencyPrompt', () => {
     expect(handingOff).toContain("Asking for a lower price isn't one of these");
   });
 
+  it("stays out of a manager's work unless this turn's context says the team asked it to answer (3b)", () => {
+    const manager = prompt.slice(prompt.indexOf('## A manager in this chat'), prompt.indexOf('## Job seekers and vendors'));
+    expect(manager).toContain('call stay_silent (client_in_work), unless the context for this turn says the team asked you to answer this contact');
+    expect(manager).toContain('leave what the manager arranged to the manager');
+  });
+
   it('offers a service that fits after saying what the agency does not do', () => {
     expect(prompt).toContain('offer the one service on the sheet closest to what they wanted');
   });
