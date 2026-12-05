@@ -11,8 +11,8 @@ import { LoadingState } from '../ui/Spinner';
 import { useT } from '../../i18n';
 
 /*
- * Store settings forms shared by the Settings page and the setup flow. Each
- * loads its own data and saves on its own, so either page can embed it.
+ * Store settings forms of the Settings page. Each loads its own data and saves
+ * on its own, so a page can place it anywhere.
  */
 
 export function BrandToneSection({ settings }: { settings: TenantSettings }) {
@@ -51,10 +51,10 @@ export function BrandToneSection({ settings }: { settings: TenantSettings }) {
 /**
  * What the agent answers from besides the catalog, and the fixed lines it
  * sends. Each is stored on the store config; an empty field clears it.
- * `agency`: an agency store's notes, without the shop's payment details (left
- * as stored: not sent at all).
+ * A shop's: an agency store edits the same notes and lines in its own cards
+ * (`agency/StoreTextCards.tsx`), without the payment details.
  */
-export function KnowledgeSection({ agency = false }: { agency?: boolean } = {}) {
+export function KnowledgeSection() {
   const { t } = useT();
   const qc = useQueryClient();
 
@@ -81,7 +81,7 @@ export function KnowledgeSection({ agency = false }: { agency?: boolean } = {}) 
     mutationFn: () =>
       api.patch('/engine/config', {
         knowledgeDoc: notes,
-        ...(!agency && { checkoutConfig: { paymentDetails: paymentDetails.trim() || null } }),
+        checkoutConfig: { paymentDetails: paymentDetails.trim() || null },
         brandConfig: { welcomeLine: welcomeLine.trim() || null },
         handoffConfig: { announceText: handoffLine.trim() || null },
       }),
@@ -91,29 +91,27 @@ export function KnowledgeSection({ agency = false }: { agency?: boolean } = {}) 
   return (
     <Card>
       <h2 className="text-sm font-semibold text-gray-900 mb-1">{t('settings_ext.knowledge_title')}</h2>
-      <p className="text-xs text-gray-500 mb-4">{t(agency ? 'agency.knowledge_desc' : 'settings_ext.knowledge_desc')}</p>
+      <p className="text-xs text-gray-500 mb-4">{t('settings_ext.knowledge_desc')}</p>
       <div className="space-y-4">
         <div>
           <Textarea
-            label={t(agency ? 'agency.store_notes' : 'settings_ext.store_notes')}
+            label={t('settings_ext.store_notes')}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             rows={12}
-            placeholder={t(agency ? 'agency.store_notes_placeholder' : 'settings_ext.store_notes_placeholder')}
+            placeholder={t('settings_ext.store_notes_placeholder')}
           />
-          <p className="text-xs text-gray-400 mt-1">{t(agency ? 'agency.store_notes_desc' : 'settings_ext.store_notes_desc')}</p>
+          <p className="text-xs text-gray-400 mt-1">{t('settings_ext.store_notes_desc')}</p>
         </div>
-        {!agency && (
-          <div>
-            <Textarea
-              label={t('settings_ext.payment_details')}
-              value={paymentDetails}
-              onChange={(e) => setPaymentDetails(e.target.value)}
-              rows={4}
-            />
-            <p className="text-xs text-gray-400 mt-1">{t('settings_ext.payment_details_desc')}</p>
-          </div>
-        )}
+        <div>
+          <Textarea
+            label={t('settings_ext.payment_details')}
+            value={paymentDetails}
+            onChange={(e) => setPaymentDetails(e.target.value)}
+            rows={4}
+          />
+          <p className="text-xs text-gray-400 mt-1">{t('settings_ext.payment_details_desc')}</p>
+        </div>
         <div>
           <Input
             label={t('settings_ext.welcome_line')}

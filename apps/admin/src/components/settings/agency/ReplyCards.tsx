@@ -1,0 +1,124 @@
+import { Input } from '../../ui/Input';
+import { useT } from '../../../i18n';
+import { ALLOWABLE_RULES, fieldId, type AgencyDraft } from './draft';
+import { AgencyCard, Check, ErrorText, Hint, type CardProps } from './parts';
+
+/** «Стиль відповідей»: the longest reply and the call-centre phrases a store may allow. */
+export function StyleCard({ draft, update, err }: CardProps) {
+  const { t } = useT();
+  return (
+    <AgencyCard title={t('agency.style')} description={t('agency.style_desc')}>
+      <div className="max-w-xs">
+        <Input
+          id={fieldId('style.maxReplyChars')}
+          label={t('agency.style_max_chars')}
+          placeholder={t('agency.style_max_chars_ph')}
+          type="number"
+          inputMode="numeric"
+          min={300}
+          max={1500}
+          step={50}
+          value={draft.style.maxReplyChars ?? ''}
+          aria-invalid={!!err('style.maxReplyChars')}
+          error={err('style.maxReplyChars')}
+          onChange={(e) => update((d) => void (d.style.maxReplyChars = e.target.value === '' ? '' : Number(e.target.value)))}
+        />
+      </div>
+      <div id={fieldId('style.allowRules')} className="space-y-1.5">
+        <p className="text-sm font-medium text-gray-700">{t('agency.style_allow')}</p>
+        {ALLOWABLE_RULES.map((rule) => (
+          <Check
+            key={rule}
+            checked={(draft.style.allowRules ?? []).includes(rule)}
+            onChange={(on) =>
+              update((d) => {
+                const rules = (d.style.allowRules ?? []).filter((r) => r !== rule);
+                d.style.allowRules = on ? [...rules, rule] : rules;
+              })
+            }
+            label={t(`agency.allow_${rule}`)}
+          />
+        ))}
+        <Hint>{t('agency.style_allow_hint')}</Hint>
+        {err('style.allowRules') && <ErrorText>{err('style.allowRules')}</ErrorText>}
+      </div>
+    </AgencyCard>
+  );
+}
+
+type EngagementNumber = 'replyDelaySeconds' | 'managerPauseHours';
+
+/** One whole number of `engagement`, with its unit after the box; empty means the default (the placeholder). */
+function EngagementNumberCard({
+  field,
+  title,
+  description,
+  unit,
+  placeholder,
+  min,
+  max,
+  draft,
+  update,
+  err,
+}: CardProps & { field: EngagementNumber; title: string; description: string; unit: string; placeholder: string; min: number; max: number }) {
+  const path = `engagement.${field}`;
+  const value: AgencyDraft['engagement'] = draft.engagement;
+  return (
+    <AgencyCard title={title} description={description}>
+      <div className="flex items-start gap-2">
+        <div className="w-32">
+          <Input
+            id={fieldId(path)}
+            aria-label={title}
+            placeholder={placeholder}
+            type="number"
+            inputMode="numeric"
+            min={min}
+            max={max}
+            value={value?.[field] ?? ''}
+            aria-invalid={!!err(path)}
+            error={err(path)}
+            onChange={(e) =>
+              update((d) => void (d.engagement = { ...(d.engagement ?? {}), [field]: e.target.value === '' ? '' : Number(e.target.value) }))
+            }
+          />
+        </div>
+        <span className="pt-2 text-sm text-gray-500">{unit}</span>
+      </div>
+    </AgencyCard>
+  );
+}
+
+/** «Затримка перед відповіддю» (`engagement.replyDelaySeconds`, 5–300). */
+export function ReplyDelayCard(props: CardProps) {
+  const { t } = useT();
+  return (
+    <EngagementNumberCard
+      {...props}
+      field="replyDelaySeconds"
+      title={t('agency.reply_delay_title')}
+      description={t('agency.reply_delay_hint')}
+      unit={t('agency.unit_seconds')}
+      placeholder={t('agency.reply_delay_ph')}
+      min={5}
+      max={300}
+    />
+  );
+}
+
+/** «Пауза після відповіді менеджера» (`engagement.managerPauseHours`, 1–168). */
+export function ManagerPauseCard(props: CardProps) {
+  const { t } = useT();
+  return (
+    <EngagementNumberCard
+      {...props}
+      field="managerPauseHours"
+      title={t('agency.manager_pause_title')}
+      description={t('agency.manager_pause_hint')}
+      unit={t('agency.unit_hours')}
+      placeholder={t('agency.manager_pause_ph')}
+      min={1}
+      max={168}
+    />
+  );
+}

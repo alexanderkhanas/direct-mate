@@ -89,7 +89,7 @@ export default function App() {
           <Route path="simulator" element={<SimulatorPage />} />
           <Route path="content-linking" element={<ContentLinkingPage />} />
           <Route path="size-charts" element={<SizeChartsPage />} />
-          <Route path="settings" element={<SettingsPage />} />
+          <Route path="settings/:section?" element={<SettingsPage />} />
           <Route path="logs" element={<LogsPage />} />
           <Route path="admin/stores" element={<TenantsPage />} />
           <Route path="admin/stores/:id" element={<TenantDetailPage />} />

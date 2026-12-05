@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, Plus, Trash2, X } from '../../icons';
 import { Card } from '../../ui/Card';
 import { Button } from '../../ui/Button';
@@ -21,14 +21,116 @@ export interface CardProps {
   superadmin: boolean;
 }
 
-/** A card of the agency group, in the existing settings sections' look. */
-export function AgencyCard({ title, description, children }: { title: string; description: string; children: ReactNode }) {
+/**
+ * A card of the agency settings, in the other settings cards' look. `aside` sits right of the title (a small control
+ * the card's hint refers to); a card that is one list takes its `path`: the scroll target and the list's own error.
+ */
+export function AgencyCard({
+  title,
+  description,
+  aside,
+  path,
+  error,
+  children,
+}: {
+  title: string;
+  description?: string;
+  aside?: ReactNode;
+  path?: string;
+  error?: string;
+  children: ReactNode;
+}) {
   return (
-    <Card>
-      <h2 className="text-sm font-semibold text-gray-900 mb-1">{title}</h2>
-      <p className="text-xs text-gray-500 mb-4">{description}</p>
-      <div className="space-y-6">{children}</div>
-    </Card>
+    <section id={path ? fieldId(path) : undefined}>
+      <Card>
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-sm font-semibold text-gray-900">{title}</h2>
+            {description && <p className="mt-1 text-xs text-gray-500">{description}</p>}
+          </div>
+          {aside}
+        </div>
+        <div className="space-y-6">{children}</div>
+        {error && <ErrorText>{error}</ErrorText>}
+      </Card>
+    </section>
+  );
+}
+
+/**
+ * Which items of a list are open. `initial` (new and blank items) start open; an item in `broken` (an error under it)
+ * is open, and stays open once its error is fixed, so the row doesn't fold under the cursor mid-typing.
+ */
+export function useOpenItems(initial: () => string[], broken: string[]) {
+  const [open, setOpen] = useState<Set<string>>(() => new Set(initial()));
+  const brokenKey = broken.join(' ');
+  useEffect(() => {
+    if (broken.length === 0) return;
+    setOpen((current) => (broken.every((id) => current.has(id)) ? current : new Set([...current, ...broken])));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [brokenKey]);
+  return {
+    isOpen: (id: string) => open.has(id) || broken.includes(id),
+    toggle: (id: string) =>
+      setOpen((current) => {
+        const next = new Set(current);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      }),
+    add: (id: string) => setOpen((current) => (current.has(id) ? current : new Set(current).add(id))),
+  };
+}
+
+/**
+ * A list item as one line that opens to its fields: the chevron, an optional number, the title, a grey `meta` (a
+ * price, «обов’язкове · для всіх послуг»), then the item's controls. A broken item has a red border.
+ */
+export function CollapsibleItem({
+  expanded,
+  onToggle,
+  broken,
+  index,
+  title,
+  meta,
+  badge,
+  controls,
+  error,
+  children,
+}: {
+  expanded: boolean;
+  onToggle: () => void;
+  broken?: boolean;
+  /** Shown as «1.» before the title, for lists whose order matters. */
+  index?: number;
+  title: string;
+  meta?: string;
+  /** After the meta, inside the toggle (a superadmin's key). */
+  badge?: ReactNode;
+  controls: ReactNode;
+  /** The item's own error, shown folded too. */
+  error?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={cn('rounded-lg border', broken ? 'border-red-200' : 'border-gray-200')}>
+      <div className="flex items-center gap-2 py-1.5 pl-3 pr-1.5">
+        <button type="button" aria-expanded={expanded} onClick={onToggle} className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left">
+          {expanded ? <ChevronUp className="h-4 w-4 flex-none text-gray-400" /> : <ChevronDown className="h-4 w-4 flex-none text-gray-400" />}
+          {index !== undefined && <span className="flex-none text-sm text-gray-400">{index + 1}.</span>}
+          <span className="max-w-[70%] flex-none truncate text-sm font-medium text-gray-900">{title}</span>
+          {meta && <span className="min-w-0 truncate text-xs text-gray-500">{meta}</span>}
+          {badge}
+        </button>
+        {controls}
+      </div>
+      {error && (
+        <div className="px-3 pb-2">
+          <ErrorText>{error}</ErrorText>
+        </div>
+      )}
+      {expanded && <div className="space-y-4 border-t border-gray-100 px-3 pb-4 pt-3">{children}</div>}
+    </div>
   );
 }
 
@@ -161,9 +263,12 @@ export function TagInput({
   maxLength,
   placeholder,
   error,
+  hideLabel,
 }: {
   id: string;
   label: string;
+  /** The card's title already says it: the label is for screen readers only. */
+  hideLabel?: boolean;
   hint?: string;
   values: string[];
   onChange: (values: string[]) => void;
@@ -184,12 +289,13 @@ export function TagInput({
   };
   return (
     <div>
-      <label htmlFor={id} className="text-sm font-medium text-gray-700">
+      <label htmlFor={id} className={hideLabel ? 'sr-only' : 'text-sm font-medium text-gray-700'}>
         {label}
       </label>
       <div
         className={cn(
-          'mt-1 flex flex-wrap items-center gap-1.5 rounded-lg border bg-white px-2 py-1.5 focus-within:ring-2 focus-within:ring-gray-900',
+          !hideLabel && 'mt-1',
+          'flex flex-wrap items-center gap-1.5 rounded-lg border bg-white px-2 py-1.5 focus-within:ring-2 focus-within:ring-gray-900',
           error ? 'border-red-500' : 'border-gray-300',
         )}
       >
