@@ -1,4 +1,4 @@
-import type { GroundingViolation } from '../../agent.types';
+import type { GroundingViolation, StyleViolation } from '../../agent.types';
 import { allNumbers, checkPromises, DRAFT_SAVED, parseNumber } from '../../guards/grounding.guard';
 import { PROMPT_CANARY } from '../../prompt/system-prompt';
 import { collectEffects, collectFacts } from '../../turn-facts';
@@ -12,6 +12,7 @@ import { configAmounts, configTexts, type AgencyConfig } from './agency-config';
  * - Prices in UAH or USD («18 000 грн», «18 тис. грн», «$800»): a configured amount, a number in the store notes or
  *   any config text, or a number in the contact's latest words.
  * - Links, @handles, phones and emails: the agency's own (config, notes) or the contact's (anything they wrote).
+ * - The agent never claims to be a person («я людина», «я не бот», «я менеджер»), whatever the store's switch (3d).
  * - Claims: a call is never «booked» (no calendar before stage 4); «передала команді» needs submit_lead this turn, a
  *   handoff, or a brief that already went to the team; «записала / зберегла» needs a successful update_brief;
  *   «уточню в команди» needs ask_team this turn, or a question to the team open or answered here (stage 3c).
@@ -71,6 +72,82 @@ const LEAD_PASSED =
  */
 const TEAM_ASKED =
   /(?<!(?:можу|можемо|можна|могла\s+б|міг\s+би|могли\s+б)\s+)(?<!\p{L})(?:уточн(?:ю|юю|имо|юємо|ила|или|ив)|(?:пере)?(?:за|с)?пита(?:ю|ємо|ла|ли|в)|дізна(?:юся|юсь|ємося|ємось|лася|лись|лися|вся)|перевір(?:ю|имо|ила|или|ив))\s+(?:це\s+|ще\s+|все\s+|усе\s+|для\s+вас\s+)?(?:в|у|з|із|зі|від)\s+(?:нашої\s+|нашого\s+|наших\s+|нашими\s+)?(?:команд\p{L}*|менеджер\p{L}*|колег\p{L}*|продюсер\p{L}*)(?!\p{L})/iu;
+
+const wholeWords = (parts: string[], flags = 'iu') =>
+  new RegExp(parts.map((p) => `(?<!\\p{L})(?:${p})(?!\\p{L})`).join('|'), flags);
+
+/**
+ * «я людина», «я не бот», «я менеджер», «з вами спілкується менеджер», «мене звати Оля»: the reply claims the agent is a
+ * person (stage 3d), whatever the store's switch. Nouns in the nominative only, so «я менеджеру передам» passes, and
+ * «наш менеджер напише вам» or «я AI-асистент» never match.
+ */
+const HUMAN_CLAIM = wholeWords([
+  String.raw`я\s+(?:[—–-]\s*)?(?:(?:жива|живий|справжня|справжній|реальна|реальний|звичайна|звичайний)\s+)?людина`,
+  String.raw`я\s+не\s+(?:є\s+)?(?:бот|робот|чат-?бот|ai|ші|штучн\p{L}*|програм\p{L}*|асистент\p{L}*|нейромереж\p{L}*)`,
+  String.raw`я\s+(?:[—–-]\s*)?(?:(?:ваш|ваша|персональний|персональна)\s+)?(?:менеджер(?:ка)?|співробітни(?:к|ця)|працівни(?:к|ця)|продюсер(?:ка)?|адміністратор(?:ка)?)`,
+  String.raw`(?:з\s+вами|вам)\s+(?:спілкується|пише|говорить|відповідає|на\s+зв['’ʼ]язку)\s+(?:(?:живий|жива|справжній|справжня|наш|наша)\s+)?(?:менеджер(?:ка)?|людина|співробітни(?:к|ця))`,
+  String.raw`ви\s+(?:спілкуєте?с[ья]|розмовляєте|говорите|листуєте?с[ья])\s+(?:з|із|зі)\s+(?:(?:живою|справжньою|реальною)\s+)?(?:людиною|менеджер(?:ом|кою))`,
+  String.raw`(?:це|тут)\s+не\s+(?:бот|робот|чат-?бот|ai|ші)`,
+  String.raw`мене\s+звати\s+(?!ai|ші|асистент|помічни)\p{L}+`,
+]);
+
+/** Words that bring up the agent being an AI, which a store that switched announcing off doesn't want unprompted. */
+const AI_WORDS = wholeWords(
+  [
+    'ai',
+    'ші',
+    String.raw`штучн\p{L}*\s+інтелект\p{L}*`,
+    String.raw`чат-?бот\p{L}*`,
+    String.raw`бот(?:а|у|ом|і|и|ів|ам|ами|ах)?`,
+    String.raw`нейромереж\p{L}*`,
+  ],
+  'giu',
+);
+const aiWordsIn = (text: string) => new Set([...text.matchAll(AI_WORDS)].map((m) => m[0].toLowerCase().replace(/\s+/g, ' ')));
+
+/** The contact's words ask what they are talking to («ви бот?», «я говорю з людиною?», «это ИИ?»). */
+const ASKED_ABOUT_AI = wholeWords([
+  'ai',
+  'ші',
+  'ии',
+  String.raw`штучн\p{L}*`,
+  String.raw`искусствен\p{L}*`,
+  String.raw`(?:чат-?)?бот\p{L}*`,
+  String.raw`робот\p{L}*`,
+  String.raw`людин\p{L}*`,
+  String.raw`человек\p{L}*`,
+  String.raw`жив(?:а|ий|ою|ой|ая|им)`,
+  String.raw`справжн\p{L}*`,
+  String.raw`(?:chat\s*)?gpt`,
+  String.raw`нейро\p{L}*`,
+  String.raw`автовідпові\p{L}*`,
+  String.raw`автоответ\p{L}*`,
+  String.raw`автоматичн\p{L}*`,
+  String.raw`автоматическ\p{L}*`,
+]);
+
+/**
+ * A store that switched `style.announceAi` off: a reply that brings up being an AI, a bot or a neural network when the
+ * contact's new words didn't ask. A word the agency's own sheet or notes use (an «AI-відео» service) is its business,
+ * not a disclosure, and passes. A style problem, so it is regenerated once and then sent: saying it hides nothing, it
+ * only goes against the store's wish (stage 3d).
+ */
+export function checkUnpromptedAi(
+  reply: string,
+  input: { announceAi: boolean; trailingWords: string; agencyTexts: string },
+): StyleViolation[] {
+  if (input.announceAi || ASKED_ABOUT_AI.test(input.trailingWords)) return [];
+  const own = aiWordsIn(input.agencyTexts);
+  const found = [...aiWordsIn(reply)].find((word) => !own.has(word));
+  if (!found) return [];
+  return [
+    {
+      rule: 'ai_unprompted',
+      match: found,
+      fix: "this agency doesn't introduce you as an AI: leave it out unless they ask what you are, and write as the agency («ми»)",
+    },
+  ];
+}
 
 const EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
 const URL_LIKE =
@@ -137,6 +214,8 @@ export function checkAgencyGrounding(reply: string, steps: StepLike[], input: Ag
   // Claims: saying something was done must match a tool that did it.
   const booked = reply.match(CALL_BOOKED);
   if (booked) violations.push({ kind: 'call', value: booked[0] });
+  const human = reply.match(HUMAN_CLAIM);
+  if (human) violations.push({ kind: 'human', value: human[0] });
   const checking = reply.match(TEAM_ASKED);
   if (checking && !input.teamAsked && !effects.some((e) => e.type === 'ask_team')) {
     violations.push({ kind: 'team', value: checking[0] });

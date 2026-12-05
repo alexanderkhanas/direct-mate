@@ -146,7 +146,7 @@ describe('StoreConfigController and the agency settings', () => {
     expect(flow.historyImport).toEqual({ conversations: 10 });
     expect(flow.agency.services[0]).toMatchObject({ key: 'tiktok', title: 'Ведення TikTok під ключ' });
     expect(flow.agency.services.at(-1)).toMatchObject({ key: 'vedennia_threads', title: 'Ведення Threads' });
-    expect(flow.agency.style).toEqual({ questionsPerMessage: 2 });
+    expect(flow.agency.style).toEqual({ questionsPerMessage: 2, announceAi: true });
   });
 
   it("won't clear an agency store's config; a shop may drop a leftover one", async () => {

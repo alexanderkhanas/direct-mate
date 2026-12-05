@@ -107,8 +107,22 @@ export interface GroundingViolation {
    * `call`: the reply says a call is booked; the agent can't book one.
    * `lead`: the reply says the request went to the team, but it didn't.
    * `team`: the reply says the agent is checking with the team, but it asked nothing and no question is open.
+   * `human`: the reply claims or implies the agent is a person («я людина», «я не бот», «я менеджер»).
    */
-  kind: 'price' | 'size' | 'color' | 'order' | 'draft' | 'promise' | 'leak' | 'unsafe' | 'link' | 'call' | 'lead' | 'team';
+  kind:
+    | 'price'
+    | 'size'
+    | 'color'
+    | 'order'
+    | 'draft'
+    | 'promise'
+    | 'leak'
+    | 'unsafe'
+    | 'link'
+    | 'call'
+    | 'lead'
+    | 'team'
+    | 'human';
   value: string;
 }
 

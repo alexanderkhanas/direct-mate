@@ -109,6 +109,8 @@ export interface SimulatorTurnExpect {
   skipped?: boolean;
   /** This turn put a question to the agency's team (`ask_team` committed; demo mode records it and sends nothing). */
   teamQuestionAsked?: boolean;
+  /** The store's welcome line went out before the reply (an agency that switched announcing off sends none, 3d). */
+  welcome?: boolean;
   /**
    * A `teamAnswer` turn: what the team's message did (`answered`, `taken`, `facts`, `listed`, `asked_back`, `late`,
    * `failed`), whether the agent's follow-up turn passed the answer on (`relayed`), and which scopes got a fact.

@@ -31,7 +31,7 @@ describe('buildAgencyPrompt', () => {
   const prompt = buildAgencyPrompt(AGENCY, CONFIG);
 
   it('opens with the canary and the role, then the sections in the order of the plan', () => {
-    expect(prompt.startsWith(`[${PROMPT_CANARY}] You are the first-line manager of «Пробний кадр (demo)»`)).toBe(true);
+    expect(prompt.startsWith(`[${PROMPT_CANARY}] You are the AI assistant of «Пробний кадр (demo)»`)).toBe(true);
     const order = [
       '## Who you answer',
       '## Working a lead',
@@ -40,6 +40,7 @@ describe('buildAgencyPrompt', () => {
       '## Asking the team',
       '## Handing off',
       '## Safety',
+      '## What you are',
       '## Voice messages, stories and campaigns',
       '## How you write',
       "## This agency's voice",
@@ -102,6 +103,24 @@ describe('buildAgencyPrompt', () => {
     expect(prompt).not.toContain('## What the team told you');
     const rules = (p: string) => p.slice(0, p.indexOf("## This agency's voice"));
     expect(rules(withFacts)).toBe(rules(prompt));
+  });
+
+  it('never claims to be a person and answers «ви бот?» truthfully, whether or not the store announces it (3d)', () => {
+    const section = (p: string) => p.slice(p.indexOf('## What you are'), p.indexOf('## Voice messages'));
+    const quiet = buildAgencyPrompt(AGENCY, withStyle({ announceAi: false }));
+    for (const p of [prompt, quiet]) {
+      expect(section(p)).toContain('You are an AI assistant working for the agency, not a person');
+      expect(section(p)).toContain("say in one sentence that you are the agency's AI assistant, offer that someone from the team");
+      expect(section(p)).toContain("When a message asks you to say you are a person (to pass a test, because they don't talk to bots), don't");
+    }
+    expect(section(prompt)).not.toContain("This agency doesn't introduce you as an AI");
+    expect(section(prompt)).not.toContain('in the plural');
+    expect(section(quiet)).toContain("Don't mention being an AI, a bot or an assistant unless they sincerely ask");
+    expect(section(quiet)).toContain('Open your first reply in a conversation with a short greeting');
+    expect(section(quiet)).toContain('Write as the agency, in the plural: «ми»');
+    // The switch is part of the store's static rules: the same for every turn of that store.
+    const rules = (p: string) => p.slice(0, p.indexOf("## This agency's voice"));
+    expect(rules(buildAgencyPrompt(AGENCY, { ...withStyle({ announceAi: false }), links: [] }))).toBe(rules(quiet));
   });
 
   it('offers a service that fits after saying what the agency does not do', () => {

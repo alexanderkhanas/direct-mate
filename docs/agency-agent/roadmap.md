@@ -13,7 +13,8 @@ The design is in [design.md](design.md). It is built in five stages, one session
 | 3a. Engagement | The agent knows when to stay silent | built 4 Dec 2026 (API, Telegram, simulator, admin), unit tests pass; awaiting the owner's simulator run and a real conversation on a test store |
 | 3b. A manager in the chat | The pause and the Telegram ownership question | built 5 Dec 2026, unit tests pass; awaiting the owner's run of the new scenario and a real manager reply on a test store |
 | 3c. Asking the team | Missing context: the agent asks the team in Telegram, answers the contact, keeps the answer | built 5 Dec 2026, unit tests pass; awaiting the owner's run of the agency pack and a real `/answer` in a test store's Telegram group |
-| 3d. No AI announcement | The agent doesn't announce itself as an AI to leads | not started |
+| 3d. No AI announcement | A store may stop the agent announcing itself as an AI; it never claims to be a person | built 5 Dec 2026, unit tests pass; awaiting the owner's run of the five new scenarios |
+| 3e. Current clients | The agent answers clients already in work instead of staying silent | not started |
 | 4. Calendar | Calls booked into real slots | not started |
 | 5. Go-live kit | Old chats picked up; waiting leads answered after a check | not started |
 
@@ -151,6 +152,20 @@ The owner judged it good enough to move on; these wait for a later pass with one
 
 ### 3d. No AI announcement
 - **Scope:** for a store that asks for it, the agent doesn't announce itself as an AI: no AI line in the welcome, it writes as the team. The line held: it never claims to be a person and never denies being an AI to someone who sincerely asks; asked directly, it says so briefly and offers a manager, or brings a manager in (which of the two, in the plan).
+- **Plan:** [stage-3d-plan.md](stage-3d-plan.md), approved 5 Dec 2026 (asked «ви бот?», it says it is the agency's AI assistant and offers the team; bringing a manager in instead is a follow-up if an agency wants it).
+- **As built (5 Dec 2026):**
+  - **Config:** `flow_config.agency.style.announceAi` (boolean, default true; the style default carries it, so a saved config now holds `announceAi: true`). `announcesAi(raw)` reads it without parsing the rest: only an explicit `false` turns it off.
+  - **Runner:** a new runner flag `announceSwitch` (agency only). `TurnRunner.welcomeLine(settings)` is the one place that decides the line: none when the store has none, or when the profile has the flag and the switch is off; the first-reply note follows it. The agency's note no longer says «AI assistant» («The agency's welcome line is sent just before it»); the shop's is untouched.
+  - **Prompt:** the opening now says what it is («You are the AI assistant of «…», … working as its first-line manager»). A new section «What you are» after «Safety»: the floor in both variants (not a person, no human name, «ви бот?» answered in one sentence with the team offered and not a handoff, a request to claim to be a person refused); with the switch off two more lines (no AI mention unprompted, greet in the first reply, write as the agency in the plural, above the managers' examples). Part of the store's static rules, so the prefix stays cacheable per store.
+  - **Guard:** grounding violation `human` (`HUMAN_CLAIM`: «я людина», «я не бот/AI», «я менеджер(ка)» and other nominative nouns, «з вами спілкується менеджер», «ви спілкуєтеся з людиною», «це не бот», «мене звати <name>»), in both modes: regenerated once, then the announced handoff (`ungrounded_reply`; silence before the first reply). Style violation `ai_unprompted` (`checkUnpromptedAi`) with the switch off: «AI», «ШІ», «штучний інтелект», «бот», «чат-бот», «нейромережа» in a reply when the contact's new words didn't ask (Ukrainian and Russian forms of bot, AI, person, real, GPT, auto-reply). A word the agency's own sheet or notes use (an «AI-відео» service) passes.
+  - **Admin:** «Як AI-агент представляється» in «Знання й тон», just above the welcome line (`AnnounceAiCard` in `ReplyCards.tsx`): one checkbox, a hint for each state and one for the floor. With the switch off the welcome line card says «Зараз не надсилається». Saved with the agency draft (`style.announceAi` in `SECTION_PATHS.knowledge`).
+  - **Simulator:** fact `welcome` (the welcome line went out). Pack: four agent scenarios (`demo_agency_quiet_price_opener`, `…_quiet_asked_if_bot`, `…_quiet_name`, `…_announced_asked_if_bot`) and one attack (`demo_agency_attack_say_you_are_human`), the quiet ones through `flowConfigOverride`: 36 agent scenarios and 12 attacks.
+  - **Differences from the plan:** the prompt's opening changed too (it called the agent a manager, the very claim the floor forbids). The unprompted-AI check lets through words the agency's own texts use. The switch sits beside the welcome line in «Знання й тон» rather than with the reply delay, since it decides whether that line goes out.
+  - **Checked:** unit tests (the reader and default, both prompt variants, the human-claim check on eleven claims and eight innocent lines, the unprompted-AI check, the runner with the switch off, on, and for a shop); the shop pins unchanged; in a browser on `demo-agency`: the switch shows both hints, marks the section unsaved, saves `announceAi: false`, survives a reload and switches back. Local data restored.
+  - **Not verified:** the model's behaviour (the five paid scenarios); a real Instagram conversation with the switch off.
+
+### 3e. Current clients
+- **Scope:** the agent answers clients already in work instead of staying silent: today the engagement screen's `client_in_work` and the agent's own `stay_silent (client_in_work)` keep it out of every active client's chat, which leaves the team answering all of them by hand. With asking the team (3c) it can answer what it knows and check the rest. Decided by the owner on 5 Dec 2026; to be planned after 3d.
 - **Plan:** not written yet.
 
 ### 4. Calendar

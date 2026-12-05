@@ -89,13 +89,17 @@ export function AgencyNotesCard() {
   );
 }
 
-/** «Вітальний рядок» (`brandConfig.welcomeLine`); empty clears it. */
-export function WelcomeLineCard() {
+/**
+ * «Вітальний рядок» (`brandConfig.welcomeLine`); empty clears it. `notSent`: the agency switched announcing the agent as
+ * an AI off (`style.announceAi`), so the line is kept but doesn't go out.
+ */
+export function WelcomeLineCard({ notSent = false }: { notSent?: boolean }) {
   const { t } = useT();
   return (
     <StoreTextCard
       title={t('settings_ext.welcome_line')}
       description={t('settings_ext.welcome_line_desc')}
+      {...(notSent && { hint: t('agency.welcome_off_hint') })}
       pick={(c) => c.brandConfig?.welcomeLine ?? ''}
       patch={(line) => ({ brandConfig: { welcomeLine: line.trim() || null } })}
     />

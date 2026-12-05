@@ -29,6 +29,12 @@ function problem(v: GroundingViolation): string {
         `It says you are checking with the team («${v.value}»), but ask_team was not called and no question to the ` +
         "team is open. Call ask_team first, or, when it refuses, say the team will answer and offer to pass it on."
       );
+    case 'human':
+      return (
+        `It says or implies you are a person («${v.value}»). You are the agency's AI assistant: never claim to be a ` +
+        "person, a manager or not a bot. If they ask what you are, say in one sentence that you are the agency's AI " +
+        'assistant and offer that someone from the team can answer them.'
+      );
     case 'promise':
       return (
         `It promises or confirms «${v.value}»: a discount, gift, bonus, something free or a percentage that the store ` +

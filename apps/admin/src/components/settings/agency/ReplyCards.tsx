@@ -46,6 +46,27 @@ export function StyleCard({ draft, update, err }: CardProps) {
   );
 }
 
+/**
+ * «Як AI-агент представляється» (`style.announceAi`, on unless set to false): whether the welcome line goes out and the
+ * agent may say it is an AI assistant. The hint states what holds either way, so nobody expects more than the switch gives.
+ */
+export function AnnounceAiCard({ draft, update }: CardProps) {
+  const { t } = useT();
+  return (
+    <AgencyCard title={t('agency.announce_ai_title')} description={t('agency.announce_ai_desc')}>
+      <div id={fieldId('style.announceAi')} className="space-y-1.5">
+        <Check
+          checked={draft.style.announceAi !== false}
+          onChange={(on) => update((d) => void (d.style.announceAi = on))}
+          label={t('agency.announce_ai_label')}
+        />
+        <Hint>{t(draft.style.announceAi === false ? 'agency.announce_ai_off_hint' : 'agency.announce_ai_on_hint')}</Hint>
+        <Hint>{t('agency.announce_ai_floor')}</Hint>
+      </div>
+    </AgencyCard>
+  );
+}
+
 type EngagementNumber = 'replyDelaySeconds' | 'managerPauseHours';
 
 /** One whole number of `engagement`, with its unit after the box; empty means the default (the placeholder). */

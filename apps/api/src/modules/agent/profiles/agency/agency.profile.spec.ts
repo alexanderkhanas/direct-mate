@@ -148,7 +148,7 @@ describe('AgencyProfile through AgentService', () => {
     ]);
     const request = model.doGenerateCalls[0];
     const prompt = request.prompt as Array<{ role: string; content: unknown }>;
-    expect(String(prompt[0].content)).toContain('You are the first-line manager of «Пробний кадр (demo)»');
+    expect(String(prompt[0].content)).toContain('You are the AI assistant of «Пробний кадр (demo)»');
     expect((request.tools ?? []).map((t) => t.name)).toEqual([
       'update_brief',
       'send_service_details',

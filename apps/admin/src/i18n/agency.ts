@@ -127,6 +127,15 @@ const uk = {
   style_allow_hint: 'Зазвичай AI-агент їх не пише: вони звучать як кол-центр. Позначте, якщо ваші менеджери так пишуть.',
   allow_thanks_for_contacting: '«Дякуємо за звернення»',
   allow_how_can_i_help: '«Чим можу допомогти?»',
+  announce_ai_title: 'Як AI-агент представляється',
+  announce_ai_desc: 'Чи каже AI-агент клієнтам, що він AI-асистент агенції.',
+  announce_ai_label: 'AI-агент представляється як AI-асистент',
+  announce_ai_on_hint: 'Першу відповідь починає вітальний рядок нижче, і AI-агент може сам сказати, що він AI-асистент.',
+  announce_ai_off_hint:
+    'Вітальний рядок не надсилається. AI-агент вітається сам, пише від імені агенції («ми») і не згадує, що він AI, поки клієнт не запитає.',
+  announce_ai_floor:
+    'В обох випадках AI-агент ніколи не каже, що він людина чи менеджер. Якщо клієнт прямо запитає, з ким говорить, він чесно скаже, що це AI-асистент агенції, і запропонує зв’язок із командою.',
+  welcome_off_hint: 'Зараз не надсилається: AI-агент не представляється як AI-асистент (перемикач вище).',
 
   // «Кандидати і підрядники»
   hiring_title: 'Кандидати і підрядники',
@@ -395,6 +404,15 @@ const en: typeof uk = {
   style_allow_hint: "The AI agent usually avoids them: they sound like a call centre. Tick them if your managers write that way.",
   allow_thanks_for_contacting: '«Дякуємо за звернення»',
   allow_how_can_i_help: '«Чим можу допомогти?»',
+  announce_ai_title: 'How the AI agent introduces itself',
+  announce_ai_desc: "Whether the AI agent tells customers it is the agency's AI assistant.",
+  announce_ai_label: 'The AI agent introduces itself as an AI assistant',
+  announce_ai_on_hint: 'The welcome line below starts its first reply, and the AI agent may say it is an AI assistant.',
+  announce_ai_off_hint:
+    "No welcome line is sent. The AI agent greets the customer itself, writes as the agency («ми») and doesn't mention being an AI unless asked.",
+  announce_ai_floor:
+    "Either way, the AI agent never says it is a person or a manager. When a customer asks directly who they are talking to, it says honestly that it is the agency's AI assistant and offers the team.",
+  welcome_off_hint: "Not sent now: the AI agent doesn't introduce itself as an AI assistant (the switch above).",
 
   hiring_title: 'Job seekers and vendors',
   hiring_desc: 'People who want to work with you get the form; vendors get a reply and a request for their portfolio.',

@@ -364,6 +364,22 @@ describe('TurnRunner', () => {
     expect((await setup({ botReplied: true }).run()).messages.map((m) => m.kind)).toEqual(['reply']);
   });
 
+  it("sends no welcome line and no first-reply note for an agency that doesn't announce the agent as an AI (3d)", async () => {
+    const quiet = setup({ settings: { profile: 'agency', agencyConfig: { style: { announceAi: false } } } });
+    const result = await quiet.run('demo');
+    expect(result.messages.map((m) => m.kind)).toEqual(['reply']);
+    expect((quiet.agent.runTurn.mock.calls[0][0].notes ?? []).join(' ')).not.toContain('welcome line');
+
+    // An agency that announces (the default) keeps both, with its own note.
+    const announcing = setup({ settings: { profile: 'agency', agencyConfig: { style: {} } } });
+    expect((await announcing.run('demo')).messages.map((m) => m.kind)).toEqual(['welcome', 'reply']);
+    expect((announcing.agent.runTurn.mock.calls[0][0].notes ?? []).join(' ')).toContain("The agency's welcome line is sent");
+
+    // A shop always announces, whatever its flow config holds.
+    const shop = setup({ settings: { agencyConfig: { style: { announceAi: false } } } });
+    expect((await shop.run('demo')).messages.map((m) => m.kind)).toEqual(['welcome', 'reply']);
+  });
+
   it('ends a handoff with the store announce line, and escalates only in live mode', async () => {
     const handoff = agentResult({ reply: null, handoff: { reason: 'complaint_or_return', summaryForManager: 'Повернення' } });
     const demo = setup({ botReplied: true, agent: handoff });
@@ -473,7 +489,7 @@ describe('TurnRunner: the agency profile', () => {
       const t = setup({ settings: AGENCY });
       expect((await t.run(mode)).status).toBe('replied');
       expect(t.media.resolve).not.toHaveBeenCalled();
-      expect((t.agent.runTurn.mock.calls[0][0].notes ?? []).join(' ')).toContain("the agency's AI assistant");
+      expect((t.agent.runTurn.mock.calls[0][0].notes ?? []).join(' ')).toContain("The agency's welcome line is sent");
     }
     const shop = setup();
     await shop.run('demo');

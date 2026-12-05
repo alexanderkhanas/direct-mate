@@ -251,6 +251,14 @@ describe('asking the team (stage 3c)', () => {
     expect(evaluateExpect({ teamQuestionAsked: false }, ASKED)[0]).toMatchObject({ actual: '№12' });
   });
 
+  it('checks whether the welcome line went out (3d)', () => {
+    expect(failures({ welcome: true }, OUTCOME)).toEqual([]);
+    expect(failures({ welcome: false }, OUTCOME)).toEqual(['welcome']);
+    const quiet: TurnOutcome = { ...OUTCOME, messages: OUTCOME.messages.filter((m) => m.kind !== 'welcome') };
+    expect(failures({ welcome: false }, quiet)).toEqual([]);
+    expect(evaluateExpect({ welcome: true }, quiet)[0]).toMatchObject({ field: 'welcome', pass: false, actual: false });
+  });
+
   it("checks what the team's answer did, whether it was passed on, and the scopes it kept", () => {
     expect(failures({ teamAnswer: { action: 'answered', relayed: true, kept: { store: true, contact: false } } }, TEAM_ANSWERED)).toEqual([]);
     expect(failures({ teamAnswer: { action: 'taken', relayed: true, kept: { contact: true } } }, TEAM_ANSWERED)).toEqual([

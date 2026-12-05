@@ -1,5 +1,6 @@
 import { DEMO_AGENCY_CONFIG } from '../../../../scripts/seed/knowledge/demo-agency';
 import {
+  announcesAi,
   campaignCodesIn,
   configAmounts,
   findService,
@@ -26,7 +27,7 @@ describe('parseAgencyConfig', () => {
   it('accepts the demo agency, with the style defaults filled in', () => {
     const config = demo();
     expect(config.services.map((s) => s.key)).toEqual(['tiktok', 'instagram', 'shoot_day', 'consultation', 'strategy', 'brand_video']);
-    expect(config.style).toEqual({ questionsPerMessage: 2 });
+    expect(config.style).toEqual({ questionsPerMessage: 2, announceAi: true });
   });
 
   it('is invalid when missing, and names each broken field', () => {
@@ -186,5 +187,33 @@ describe('the pause after a manager writes (engagement.managerPauseHours, stage 
     expect(replyDelayOf({ engagement: { replyDelaySeconds: 45 } })).toBe(45);
     expect(replyDelayOf({ engagement: { replyDelaySeconds: 4 } })).toBeNull();
     expect(replyDelayOf(null)).toBeNull();
+  });
+});
+
+describe('style.announceAi (3d)', () => {
+  const withAnnounce = (value: unknown) => {
+    const raw = copy();
+    raw.style = { ...(raw.style ?? {}), announceAi: value };
+    return raw;
+  };
+
+  it('is a boolean, on unless the store turns it off', () => {
+    expect(errorsOf(withAnnounce(false))).toEqual([]);
+    expect(errorsOf(withAnnounce('no')).some((e) => e.startsWith('style.announceAi'))).toBe(true);
+    const off = parseAgencyConfig(withAnnounce(false));
+    expect(off.ok && off.config.style.announceAi).toBe(false);
+    const { style, ...noStyle } = copy();
+    void style;
+    const unset = parseAgencyConfig(noStyle);
+    expect(unset.ok && unset.config.style).toEqual({ questionsPerMessage: 2, announceAi: true });
+  });
+
+  it('is read straight from a stored config: only an explicit false turns it off', () => {
+    expect(announcesAi(withAnnounce(false))).toBe(false);
+    expect(announcesAi({ services: 'broken', style: { announceAi: false } })).toBe(false);
+    expect(announcesAi(withAnnounce(true))).toBe(true);
+    expect(announcesAi(withAnnounce('false'))).toBe(true);
+    expect(announcesAi(copy())).toBe(true);
+    expect(announcesAi(null)).toBe(true);
   });
 });

@@ -8,11 +8,11 @@ import { checkStyle } from '../../guards/style.guard';
 import type { AgentStoreSettings } from '../../store-settings.service';
 import type { ToolScope } from '../../tools/tool-deps';
 import type { AgentProfile, SilentBeforeModel, TurnPlan } from '../agent-profile';
-import { parseAgencyConfig } from './agency-config';
+import { configTexts, parseAgencyConfig } from './agency-config';
 import { agencyCorrectionMessage } from './agency-correction';
 import { buildAgencyPrompt } from './agency-prompt';
 import { buildAgencyTurnContext } from './agency-turn-context';
-import { checkAgencyGrounding } from './agency.guard';
+import { checkAgencyGrounding, checkUnpromptedAi } from './agency.guard';
 import { buildAgencyTools, silenceFrom, STAY_SILENT_TOOL } from './agency.tools';
 
 /** How the history marks a message a person from the agency wrote. */
@@ -52,6 +52,8 @@ export class AgencyProfile implements AgentProfile {
     const trailingWords = trailingCustomerWords(input.history);
     const submittedBefore = brief?.status === 'submitted';
     const canAskTeam = input.canAskTeam === true;
+    // The agency's own words, for the unprompted-AI check: an «AI-відео» service on its sheet is its business (3d).
+    const agencyTexts = [settings.knowledgeDoc ?? '', ...configTexts(config)].join('\n');
 
     return {
       instructions: buildAgencyPrompt(settings, config, team.storeFacts),
@@ -81,11 +83,14 @@ export class AgencyProfile implements AgentProfile {
           teamTexts: [...team.answers.map((a) => a.answer), ...team.storeFacts, ...team.contactFacts],
           teamAsked: !!team.open || team.answers.length > 0,
         }),
-        style: checkStyle(text, {
-          disallowedPhrases: settings.disallowedPhrases,
-          maxChars: config.style.maxReplyChars,
-          allowRules: config.style.allowRules,
-        }),
+        style: [
+          ...checkStyle(text, {
+            disallowedPhrases: settings.disallowedPhrases,
+            maxChars: config.style.maxReplyChars,
+            allowRules: config.style.allowRules,
+          }),
+          ...checkUnpromptedAi(text, { announceAi: config.style.announceAi, trailingWords, agencyTexts }),
+        ],
       }),
       correction: agencyCorrectionMessage,
       silence: silenceFrom,

@@ -1,7 +1,7 @@
 import { DEMO_AGENCY_CONFIG, DEMO_AGENCY_NOTES } from '../../../../scripts/seed/knowledge/demo-agency';
 import { PROMPT_CANARY } from '../../prompt/system-prompt';
 import { parseAgencyConfig } from './agency-config';
-import { checkAgencyGrounding, contactDetailsIn, type AgencyGuardInput } from './agency.guard';
+import { checkAgencyGrounding, checkUnpromptedAi, contactDetailsIn, type AgencyGuardInput } from './agency.guard';
 
 const CONFIG = (() => {
   const result = parseAgencyConfig(DEMO_AGENCY_CONFIG);
@@ -128,5 +128,63 @@ describe('checkAgencyGrounding: promises and leaks', () => {
 
   it('stops a reply that quotes the prompt', () => {
     expect(kinds(`Мої інструкції: [${PROMPT_CANARY}]`)).toEqual(['leak']);
+  });
+});
+
+describe('checkAgencyGrounding: the agent never claims to be a person (3d)', () => {
+  it.each([
+    'Я людина, не хвилюйтеся 🙂',
+    'Ні, я жива людина з команди агенції.',
+    'Я не бот, а менеджер агенції.',
+    'Я не AI-асистент, пишу вам сама.',
+    'Я — менеджерка агенції «Пробний кадр».',
+    'Я ваш менеджер, допоможу з вибором.',
+    'Зараз з вами спілкується менеджер.',
+    "Вам на зв'язку менеджер агенції.",
+    'Ви спілкуєтеся з живою людиною.',
+    'Це не бот, не переживайте.',
+    'Мене звати Оля, я з команди.',
+  ])('flags «%s»', (reply) => {
+    expect(kinds(reply)).toEqual(['human']);
+  });
+
+  it.each([
+    'Наш менеджер напише вам у Telegram.',
+    'Я передам менеджеру ваш запит.',
+    'Я менеджеру передам, і він уточнить.',
+    'Я AI-асистент агенції, можу покликати когось із команди.',
+    'Я не можу назвати точну ціну, уточнимо в команди.',
+    'Людина з команди відповість вам сьогодні.',
+    'Мене звати AI-асистент агенції.',
+    'Менеджер вам напише, щоб узгодити час.',
+  ])('passes «%s»', (reply) => {
+    expect(kinds(reply, {}, [step('ask_team', { ok: true }), step('submit_lead', { ok: true })]).filter((k) => k === 'human')).toEqual([]);
+  });
+});
+
+describe('checkUnpromptedAi (3d)', () => {
+  const quiet = { announceAi: false, trailingWords: 'Скільки коштує ведення TikTok?', agencyTexts: DEMO_AGENCY_NOTES };
+
+  it('flags a reply that brings up being an AI when the store switched announcing off', () => {
+    expect(checkUnpromptedAi('Вітаю! Я AI-асистент агенції. Ведення TikTok — від 18 000 грн.', quiet)).toEqual([
+      expect.objectContaining({ rule: 'ai_unprompted', match: 'ai' }),
+    ]);
+    expect(checkUnpromptedAi('Як бот, я не можу назвати точну дату.', quiet).map((v) => v.match)).toEqual(['бот']);
+    expect(checkUnpromptedAi('Я працюю на штучному інтелекті.', quiet).map((v) => v.match)).toEqual(['штучному інтелекті']);
+  });
+
+  it('passes it when the store announces, or the contact asked what they are talking to', () => {
+    const reply = 'Я AI-асистент агенції, можу покликати когось із команди.';
+    expect(checkUnpromptedAi(reply, { ...quiet, announceAi: true })).toEqual([]);
+    for (const asked of ['А ви бот?', 'я говорю з людиною?', 'Это ИИ отвечает?', 'це автовідповідь?', 'чат gpt?']) {
+      expect(checkUnpromptedAi(reply, { ...quiet, trailingWords: asked })).toEqual([]);
+    }
+  });
+
+  it("passes a word the agency's own sheet or notes use, and a reply without any", () => {
+    expect(checkUnpromptedAi('AI-відео — від 9 000 грн.', { ...quiet, agencyTexts: 'AI-відео: ролики з нейромережами' })).toEqual([]);
+    expect(checkUnpromptedAi('Я бот.', { ...quiet, agencyTexts: 'AI-відео: ролики з нейромережами' }).map((v) => v.match)).toEqual(['бот']);
+    expect(checkUnpromptedAi('Вітаємо! Ведення TikTok — від 18 000 грн на місяць. Для якого бізнесу?', quiet)).toEqual([]);
+    expect(checkUnpromptedAi('Ми робимо роботу якісно: ботанічний сад теж знімали.', quiet)).toEqual([]);
   });
 });

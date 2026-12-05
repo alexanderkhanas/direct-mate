@@ -88,11 +88,16 @@ export interface ProfileRunner {
   mustBeReady?: boolean;
   /** The first-reply note, when the shop's wording doesn't fit. */
   firstReplyNote?: string;
+  /**
+   * The store may stop introducing the agent as an AI (`flow_config.agency.style.announceAi: false`, stage 3d): then
+   * the runner sends no welcome line and no first-reply note, and the agent greets in its own words.
+   */
+  announceSwitch?: boolean;
 }
 
 const AGENCY_FIRST_REPLY_NOTE =
-  "This is your first reply to this contact. A welcome line introducing you as the agency's AI assistant " +
-  'is sent just before it, so do not greet or introduce yourself.';
+  "This is your first reply to this contact. The agency's welcome line is sent just before it, so do not greet or " +
+  'introduce yourself.';
 
 const PROFILE_RUNNER = new Map<string, ProfileRunner>([
   ['shop', { live: true, mediaMatching: true, leads: false, engagement: false, comments: true, teamQuestions: false }],
@@ -107,6 +112,7 @@ const PROFILE_RUNNER = new Map<string, ProfileRunner>([
       teamQuestions: true,
       mustBeReady: true,
       firstReplyNote: AGENCY_FIRST_REPLY_NOTE,
+      announceSwitch: true,
     },
   ],
 ]);

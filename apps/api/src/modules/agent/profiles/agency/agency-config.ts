@@ -101,8 +101,14 @@ export const agencyConfigSchema = z
         allowRules: z.array(z.enum(ALLOWABLE_STYLE_RULES)).max(10).optional(),
         /** How many questions one message may ask: some agencies send five or six, numbered. */
         questionsPerMessage: z.number().int().min(1).max(6).default(DEFAULT_QUESTIONS_PER_MESSAGE),
+        /**
+         * The agent introduces itself as the agency's AI assistant (the welcome line) and may say so unprompted. Off
+         * (stage 3d): no welcome line, it writes as the agency and doesn't bring it up. Either way it never claims to
+         * be a person and answers truthfully when sincerely asked.
+         */
+        announceAi: z.boolean().default(true),
       })
-      .default({ questionsPerMessage: DEFAULT_QUESTIONS_PER_MESSAGE }),
+      .default({ questionsPerMessage: DEFAULT_QUESTIONS_PER_MESSAGE, announceAi: true }),
     /**
      * Who the agent never answers (Instagram usernames, with or without @, or profile links) and how long it waits
      * after a contact's last message before answering (stage 3a, `EngagementService` and the Instagram reply timer).
@@ -292,9 +298,21 @@ export function managerPauseHoursOf(raw: unknown): number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 168 ? value : DEFAULT_MANAGER_PAUSE_HOURS;
 }
 
+/**
+ * `style.announceAi` read straight from a stored config, like `replyDelayOf`: the runner decides on the welcome line
+ * without parsing the rest. Only an explicit `false` turns it off, so a store that never set it keeps announcing.
+ */
+export function announcesAi(raw: unknown): boolean {
+  return section(raw, 'style')?.announceAi !== false;
+}
+
 function engagementField(raw: unknown, key: string): unknown {
-  const engagement = raw && typeof raw === 'object' ? (raw as { engagement?: unknown }).engagement : undefined;
-  return engagement && typeof engagement === 'object' ? (engagement as Record<string, unknown>)[key] : undefined;
+  return section(raw, 'engagement')?.[key];
+}
+
+function section(raw: unknown, key: string): Record<string, unknown> | undefined {
+  const value = raw && typeof raw === 'object' ? (raw as Record<string, unknown>)[key] : undefined;
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined;
 }
 
 /** The campaign code words that appear in the contact's words, as whole words. */

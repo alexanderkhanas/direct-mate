@@ -41,7 +41,7 @@ export type AgencyDraft = Extra & {
   vendor: Extra & { reply: string };
   campaigns: CampaignDraft[];
   links: LinkDraft[];
-  style: Extra & { maxReplyChars?: number | ''; allowRules?: string[]; questionsPerMessage?: number };
+  style: Extra & { maxReplyChars?: number | ''; allowRules?: string[]; questionsPerMessage?: number; announceAi?: boolean };
   engagement?: Extra & { neverAnswer?: string[]; replyDelaySeconds?: number | ''; managerPauseHours?: number | '' };
 };
 
@@ -424,6 +424,7 @@ export function fieldPaths(d: AgencyDraft): Set<string> {
     'style.questionsPerMessage',
     'style.maxReplyChars',
     'style.allowRules',
+    'style.announceAi',
     'hiring.formUrl',
     'hiring.reply',
     'vendor.reply',

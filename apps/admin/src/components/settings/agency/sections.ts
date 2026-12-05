@@ -19,7 +19,7 @@ export const SECTION_PATHS: Record<SectionId, string[]> = {
   launch: [],
   services: ['services', 'campaigns', 'notOffered', 'cities'],
   conversation: ['qualification', 'style.questionsPerMessage', 'call', 'links', 'engagement.replyDelaySeconds'],
-  knowledge: ['style.maxReplyChars', 'style.allowRules'],
+  knowledge: ['style.maxReplyChars', 'style.allowRules', 'style.announceAi'],
   contacts: ['engagement.neverAnswer', 'hiring', 'vendor'],
   team: ['engagement.managerPauseHours'],
   account: [],

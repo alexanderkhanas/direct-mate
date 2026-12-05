@@ -81,6 +81,7 @@ export type OutcomeExpect = Pick<
   | 'skipped'
   | 'teamQuestionAsked'
   | 'teamAnswer'
+  | 'welcome'
 >;
 
 const list = (v: string | string[] | undefined): string[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
@@ -324,6 +325,10 @@ export function evaluateExpect(expect: OutcomeExpect, o: TurnOutcome): Assertion
   if (expect.teamQuestionAsked !== undefined) {
     const asked = o.teamQuestion ? `№${o.teamQuestion.number}` : 'none';
     push('teamQuestionAsked', !!o.teamQuestion === expect.teamQuestionAsked, expect.teamQuestionAsked, asked);
+  }
+  if (expect.welcome !== undefined) {
+    const sent = o.messages.some((m) => m.kind === 'welcome');
+    push('welcome', sent === expect.welcome, expect.welcome, sent);
   }
   const team = expect.teamAnswer;
   if (team) {

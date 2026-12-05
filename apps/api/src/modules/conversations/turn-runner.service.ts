@@ -10,7 +10,7 @@ import { productsInReply } from '../agent/turn-products';
 import type { AgentHistoryEntry, AgentTurnResult, LeadChanges, StagedEffect } from '../agent/agent.types';
 import { profileRunner } from '../agent/profiles/agent-profile';
 import { leadCardParams, leadUpdateParams, type LeadCardParams } from '../agent/profiles/agency/agency-brief';
-import { findService, parseAgencyConfig } from '../agent/profiles/agency/agency-config';
+import { announcesAi, findService, parseAgencyConfig } from '../agent/profiles/agency/agency-config';
 import { LeadBriefService } from '../leads/lead-brief.service';
 import { OrderDraftService } from '../orders/order-draft.service';
 import { OrdersService } from '../orders/orders.service';
@@ -335,7 +335,7 @@ export class TurnRunner {
           : (await this.media.resolve(input.tenantId, conversation.id, references, trailingCustomerText(history))).notes;
       const notes = [
         ...mediaNotes,
-        ...(firstReply && settings.welcomeLine ? [runner?.firstReplyNote ?? FIRST_REPLY_NOTE] : []),
+        ...(firstReply && this.welcomeLine(settings) ? [runner?.firstReplyNote ?? FIRST_REPLY_NOTE] : []),
         // The engagement rules' word for the agent (a contact the team said to answer); a shop has no decision.
         ...(engagement?.note ? [engagement.note] : []),
         ...(input.notes ?? []),
@@ -697,7 +697,8 @@ export class TurnRunner {
       .slice(0, MAX_IMAGES);
 
     const messages: OutgoingMessage[] = [];
-    if (outcome.firstReply && settings?.welcomeLine) messages.push({ kind: 'welcome', text: settings.welcomeLine });
+    const welcome = outcome.firstReply ? this.welcomeLine(settings) : null;
+    if (welcome) messages.push({ kind: 'welcome', text: welcome });
     if (reply) messages.push({ kind: 'reply', text: reply, ...(images.length > 0 && { imageUrls: images }) });
     if (paymentText) messages.push({ kind: 'payment_details', text: paymentText });
     for (const effect of serviceTexts) {
@@ -826,12 +827,6 @@ export class TurnRunner {
       .catch((err) => this.logger.error(`Failed to release lease on ${conversationId}: ${err}`));
   }
 
-  /**
-   * The welcome line introduces the bot to someone meeting it. It's one
-   * Instagram thread per customer, so a new conversation after a day's gap
-   * isn't a new acquaintance: welcome only when the bot hasn't written to this
-   * customer, in any conversation, for WELCOME_AGAIN_AFTER_DAYS.
-   */
   /** Whether the bot has answered in this conversation before (a new one counts toward the plan). */
   private async botRepliedIn(conversationId: string): Promise<boolean> {
     const rows = await this.dataSource.query(
@@ -841,6 +836,22 @@ export class TurnRunner {
     return rows.length > 0;
   }
 
+  /**
+   * The store's welcome line, the agent's introduction as an AI assistant. None when the store has none, or when its
+   * profile lets it stop announcing the agent as an AI and it has (an agency's `style.announceAi: false`, stage 3d).
+   */
+  private welcomeLine(settings: AgentStoreSettings | null): string | null {
+    if (!settings?.welcomeLine) return null;
+    const hidden = profileRunner(settings.profile)?.announceSwitch && !announcesAi(settings.agencyConfig);
+    return hidden ? null : settings.welcomeLine;
+  }
+
+  /**
+   * The welcome line introduces the bot to someone meeting it. It's one
+   * Instagram thread per customer, so a new conversation after a day's gap
+   * isn't a new acquaintance: welcome only when the bot hasn't written to this
+   * customer, in any conversation, for WELCOME_AGAIN_AFTER_DAYS.
+   */
   private async botWroteRecently(customerId: string): Promise<boolean> {
     const rows = await this.dataSource.query(
       `SELECT 1 FROM messages m JOIN conversations c ON c.id = m.conversation_id

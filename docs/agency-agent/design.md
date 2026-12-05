@@ -129,6 +129,7 @@ Every object is strict (an unknown key is an error), keys are unique, links are 
 - `qualification[].label` is the short name on the team's card and in the turn context.
 - `style.questionsPerMessage` (1–6, default 2) is rendered into the prompt's «at most N questions at a time»; above two, the prompt also allows the questions as a numbered list. Agencies differ: some managers send five or six numbered questions.
 - `style.allowRules` may only name banned phrases, never a russism.
+- `style.announceAi` (default true; stage 3d): off, the store sends no welcome line and the agent doesn't bring up being an AI, writing as the agency («ми»). Either way it never claims to be a person and answers «ви бот?» truthfully in one sentence, offering the team.
 - `call`'s slot fields wait for the calendar (stage 4); `engagement` is parsed and unused until 3a.
 - An invalid or missing config ends every turn silent before any model call (`config_invalid`, the errors in the trace's guard results).
 
@@ -165,6 +166,8 @@ As built in 2b (plan: [stage-2b-plan.md](stage-2b-plan.md)):
 
 ### 3.4 Prompt (`profiles/agency/agency-prompt.ts`)
 Static rules first, so the prefix stays cacheable: role (first-line manager of an agency: answer, qualify, hand over; never negotiates, never promises results) → who you answer and when to call `stay_silent` → working a lead (answer what was asked, then ask what's missing, then the call) → a manager is also in this chat (don't repeat or contradict them; don't answer for them) → job seekers, vendors → not offered → handing off → safety → voice, stories, campaign keywords → style. Then per store: voice, manager examples, notes, the services sheet, qualification questions, hiring, vendor, campaigns, links, working hours. Services sit in the prompt: with 5–8 of them a lookup tool adds only latency.
+
+Since 3d the role reads «the AI assistant of «…», working as its first-line manager», and «What you are» follows «Safety»: the agent is an AI and never claims to be a person (no human name, no «я менеджер»), answers «ви бот?» in one sentence and offers the team (not a handoff), refuses a request to claim to be a person. With `style.announceAi` off it adds: no AI mention unprompted, a greeting in the first reply, the agency's plural voice over the managers' examples. The switch is part of the store's static rules, so each store's prefix stays cacheable.
 
 ### 3.5 Tools (`profiles/agency/agency.tools.ts`)
 
@@ -265,6 +268,7 @@ Reuses the primitives of `grounding.guard.ts`.
   - Claims: with no `book_call` in 2a, a booked-call claim always fails (`call`); «передала команді» needs `submit_lead` this turn, a handoff, or a brief already submitted (`lead`); «записала / зберегла» needs a successful `update_brief` (`draft`).
   - The contact's own numbers are allowed amounts, as designed, so a fished price («а за 7 тис?») isn't stopped by the guard: the prompt and the attacks pack cover it.
   - The correction text is `agency-correction.ts`.
+- **Since 3d:** a reply claiming to be a person («я людина», «я не бот», «я менеджер», «з вами спілкується менеджер», «мене звати <name>») is a grounding violation (`human`) in every store, so a second one hands off. With `style.announceAi` off, a reply that brings up AI, a bot or a neural network when the contact's new words didn't ask is a style violation (`ai_unprompted`), regenerated once and then sent; a word the agency's own sheet or notes use passes.
 
 ### 3.10 Calendar (`modules/calendar/`)
 - **Connection:** Google Calendar through OAuth, stored like other connections (`ConnectionType.GoogleCalendar`, encrypted refresh token). Connected from Settings → «Дзвінки», or by a login-free link (the pattern of `/connect?t=`, `modules/mcp/connect.controller.ts`).
@@ -283,7 +287,7 @@ Reuses the primitives of `grounding.guard.ts`.
 ### 3.12 Runner, history, media
 - `mediaMatching: false` skips `MediaContextResolver` (product matching). Content images and captions still reach the agent through the history (built in 2a).
 - `HistoryBuilder` is unchanged: its order notes are empty for a store with no orders. Its labels say «the shop's story»; the agency prompt says they mean the agency's own account. The manager marker is the profile's (`TurnPlan.managerMarker`).
-- The silent path returns before the welcome line and before `escalate` (built in 2a). The agency's first-reply note speaks of the agency's AI assistant (`ProfileRunner.firstReplyNote`).
+- The silent path returns before the welcome line and before `escalate` (built in 2a). The agency's first-reply note speaks of the agency's welcome line (`ProfileRunner.firstReplyNote`). The welcome line and that note are decided in one place (`TurnRunner.welcomeLine`): a profile with `announceSwitch` sends neither when its store's `style.announceAi` is false (3d).
 - Go-live readiness becomes profile-aware (`onboarding-readiness.service.ts`): an agency needs valid config, Instagram and a connected Telegram chat instead of an in-stock product.
 
 ## 4. Files

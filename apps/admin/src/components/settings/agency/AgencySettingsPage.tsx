@@ -14,7 +14,7 @@ import { AgencyBanners, AgencySaveBar, AgencyTestChat, TryAgentButton } from './
 import { ServicesCard } from './ServicesCard';
 import { CampaignsCard, CitiesCard, NotOfferedCard } from './OfferCards';
 import { CallsCard, LinksCard, QuestionsCard } from './ConversationCards';
-import { ManagerPauseCard, ReplyDelayCard, StyleCard } from './ReplyCards';
+import { AnnounceAiCard, ManagerPauseCard, ReplyDelayCard, StyleCard } from './ReplyCards';
 import { HiringCard, QuietCard } from './ContactCards';
 import { AgencyNotesCard, HandoffLineCard, WelcomeLineCard } from './StoreTextCards';
 import { SECTION_IDS, SECTION_PATHS, resolveSection, sectionOf, type SectionId } from './sections';
@@ -274,7 +274,8 @@ function SectionCards({ id, settings }: { id: SectionId; settings: TenantSetting
           <BrandToneSection settings={settings} />
           <StyleCard {...card} />
           <ExamplesSection />
-          <WelcomeLineCard />
+          <AnnounceAiCard {...card} />
+          <WelcomeLineCard notSent={card.draft.style.announceAi === false} />
         </>
       );
     case 'contacts':

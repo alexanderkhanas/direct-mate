@@ -22,7 +22,7 @@ infra/docker/    — Docker Compose (Postgres on port 5433)
 infra/production/ — Production compose and env template
 docs/v2-agent/   — The agent rework: decisions and the phase-by-phase implementation plan
 docs/agency-agent/ — A second agent profile, for an SMM agency (leads, briefs, calls, no catalog): design.md and
-                   the staged roadmap.md with its status (built through stage 3b), stage plans, code-map.md
+                   the staged roadmap.md with its status (built through stage 3d), stage plans, code-map.md
 ```
 
 ### Key architectural decisions
@@ -85,15 +85,15 @@ prices, stock, order state, payment details and handoff.** There are no intents,
 rules: the classifier + template engine was deleted in Phase 5 (Nov 2026). History and rationale:
 `docs/v2-agent/implementation-plan.md` and the decisions doc it links.
 
-**Agent profiles** (`modules/agent/profiles/`, `docs/agency-agent/`): the prompt, tools, turn context, guards and correction text come from the store's profile (`store_configs.agent_profile`): `shop` or `agency`. Only a superadmin switches it, on the store page (`PATCH /admin/tenants/:id/agent-profile`, `StoreConfigService.setAgentProfile`: one UPDATE that also pauses an active store that isn't ready for its new agent); the other profile's data stays. What the runner and channels do per profile comes from its runner flags (`profileRunner()`: `live`, `mediaMatching`, `leads`, `engagement`, `comments`, `mustBeReady`), never from a check of the profile's name. A profile this build can't run never falls back to the shop: in live mode the turn is skipped, elsewhere it hands off with `agent_error`. `shop-agent.pins.spec.ts` pins what the shop's model receives: a moved hash means the shop agent changed.
+**Agent profiles** (`modules/agent/profiles/`, `docs/agency-agent/`): the prompt, tools, turn context, guards and correction text come from the store's profile (`store_configs.agent_profile`): `shop` or `agency`. Only a superadmin switches it, on the store page (`PATCH /admin/tenants/:id/agent-profile`, `StoreConfigService.setAgentProfile`: one UPDATE that also pauses an active store that isn't ready for its new agent); the other profile's data stays. What the runner and channels do per profile comes from its runner flags (`profileRunner()`: `live`, `mediaMatching`, `leads`, `engagement`, `comments`, `teamQuestions`, `mustBeReady`, `announceSwitch`), never from a check of the profile's name. A profile this build can't run never falls back to the shop: in live mode the turn is skipped, elsewhere it hands off with `agent_error`. `shop-agent.pins.spec.ts` pins what the shop's model receives: a moved hash means the shop agent changed.
 
-**The agency agent** (`profiles/agency/`, stages 2a, 2b, 3a and 3b of `docs/agency-agent/roadmap.md`):
+**The agency agent** (`profiles/agency/`, stages 2a, 2b, 3a, 3b, 3c and 3d of `docs/agency-agent/roadmap.md`):
 - **What it is:** an SMM or video agency's first-line manager. It answers about services and prices from `flow_config.agency` (parsed strictly; invalid → every turn silent, `config_invalid`), qualifies a lead into a brief (`lead_briefs`, `modules/leads/`) and hands it to the team (`submit_lead`; live sends a plain-text Telegram card with «Не лід — не відповідати» under it, demo returns it in `committed.leadCard`).
 - **«Що входить»** goes out word for word as its own message (`send_service_details`, once per conversation).
 - **Submit early:** the brief goes to the team once it has a contact; the agent keeps asking the required questions still open, and each new answer reaches the team as «➕ Доповнення до заявки» (`lead_update`; live sends it, demo returns `committed.leadUpdate`). «Лід написав знову» is only for a lead writing from a new conversation.
 - **Engagement (3a): whom it answers at all, decided in code before the model, silence by default** (`modules/conversations/engagement/`, `EngagementService.decide`, every mode). First match wins: the contact is muted or their username is on the never-answer list (`flow_config.agency.engagement.neverAnswer`; a match writes the mute) → silent; settings don't parse → silent; the agent already replied in this conversation → answer; a campaign code word → answer; no words (emoji, a sticker, a story reaction or mention) → silent; the team said to answer → answer; else a small model (`ENGAGEMENT_SCREEN_MODEL`) screens the new messages with the earlier ones: a client, job seeker or vendor is answered, the team, a client in work, personal, spam or unclear is silent, and a failed screen is silent (`screen_failed`). The contact's standing is `customers.agent_standing` (`mute`|`engage`, a reason code), written only by the list, a team tap and the admin's undo; the scrub keeps it.
 - **Silence:** a silent turn is `status: 'silent'`, traced with `decision: 'silent'`, `silent_reason` and `engagement_rule` (which rule decided; answered turns record theirs too); nothing is sent, not even the welcome line. Inside a conversation it already joined, the agent still calls `stay_silent` itself for messages that aren't for it.
-- **Failures before its first reply** in a conversation (`runner_error`, `agent_error`, `ungrounded_reply`, `step_limit`, `empty_reply`, `lead_failed`, `rate_limited`), in live and learning turns, are silence too (`failed_before_reply`, the handoff reason and error kept on the trace), with a notice to our Telegram chat at most once per store per 10 minutes (none for the rate limit). After it replied, and always in demo, a failure is the announced handoff.
+- **Failures before its first reply** in a conversation (`runner_error`, `agent_error`, `ungrounded_reply`, `step_limit`, `empty_reply`, `lead_failed`, `team_question_failed`, `rate_limited`), in live and learning turns, are silence too (`failed_before_reply`, the handoff reason and error kept on the trace), with a notice to our Telegram chat at most once per store per 10 minutes (none for the rate limit). After it replied, and always in demo, a failure is the announced handoff.
 - **A manager in the chat (3b):** a manager's message from the Instagram app pauses the agent there for the store's
   `engagement.managerPauseHours` (6 h by default; shops keep 30 minutes), 30 minutes for a contact the team released.
   The first time a manager replies to a contact, the team is asked once «Цей чат завжди вестиме менеджер?» (active and
@@ -101,9 +101,12 @@ rules: the classifier + template engine was deleted in Phase 5 (Nov 2026). Histo
   (`manager_owned`), «Ні, AI-агент може відповідати» engages (`manager_released`) and releases the chat at once. Taps
   (`own:`) count only from the store's chats (`EngagementService.managerReplied`, `answerOwnershipTap`). For any contact
   with standing `engage` the agent's turn context says the team asked it to answer (`ENGAGED_NOTE`), so its own
-  «a manager is working with them» silence doesn't undo the team's word.
+  «a manager is working with them» silence doesn't undo the team's word; what a manager arranged it checks with the
+  team (3c), never confirms itself.
 - **The team corrects it in Telegram** (live only): the card's «Не лід — не відповідати» mutes the contact; after a turn the screen silenced but whose words hold a price word or a service name, «Відповідати цьому контакту?» («Так» / «Ні»; once a week per contact, 10 contacts a day per store) asks; «Так» re-arms the reply while the contact's last message is under 24 hours old. Taps (`eg:`) count only from a chat the contact's store connected. The admin lists contacts with a standing (`GET /engagement/contacts`) and undoes one (`PATCH /engagement/contacts/:id`, `{ standing: null }`).
-- **Its guard:** prices only from the config, notes or the contact's words; links, handles and phones only the agency's or the contact's; no «booked» call; no «передала команді» without `submit_lead`.
+- **It asks the team (3c, `modules/team-questions/`, runner flag `teamQuestions`):** what the sheet, the notes and the kept facts don't answer, a promise someone at the agency supposedly made, or a request to confirm what a manager arranged, the agent asks with `ask_team` (`about` agency or contact) and tells the contact it is checking. Live sends the question to the store's Telegram chats (the runner passes `canAskTeam`: a live question needs a chat), demo records it (`committed.teamQuestion`), a dry run only traces it. One open question per conversation, 3 a day per conversation, 30 live a day per store. The team answers with one command, `/answer …` (`/answer@<bot>` too), only from a chat the store connected; a plain reply is never read. A reply to the question pins it, else a leading «№12», else the only open one, else the bot asks back. One model call (`TeamMessageReader`, `TEAM_ANSWER_MODEL`, `store: false`) reads which question, the reply for the contact and what to keep: a fact for that lead or for the whole store (`team_facts`, numbered per store), the team's words first, a question about the contact always the lead's, doubt meaning the lead; code only narrows (`team-answer-rules.ts`, `redact.ts` as the backstop for a line naming the lead). The bot says what it understood and the exact line kept with its №; «зроби №N для всіх», «забудь №N», «покажи, що пам'ятаєш» correct it. The answer re-arms the reply (an active Instagram conversation, the contact's last message under 24 h); that turn runs though the agent's message is the last one, and the runner marks the answer relayed once the reply is saved. Store facts follow the store notes in the prompt, a lead's facts are in that contact's turn context. «Я сам відповім» closes the question and gives the chat to a manager; so does the expiry at 24 h (a reminder at 20 h, a 10-minute check, `TEAM_QUESTIONS_WORKER_ENABLED`). A manager writing in that Direct closes the question. A question that can't be recorded hands off `team_question_failed`. Endpoints for the Settings redesign: `GET /team-facts`, `DELETE /team-facts/:id`.
+- **What it is to the contact (3d):** it never claims to be a person (no human name, no «я менеджер», «я не бот») and, sincerely asked «ви бот?», says in one sentence it is the agency's AI assistant and offers the team. The store may switch off announcing it (`flow_config.agency.style.announceAi: false`, Settings → Знання й тон, any owner): then no welcome line goes out (runner flag `announceSwitch`, `TurnRunner.welcomeLine`), the agent greets itself, writes as the agency («ми») and doesn't bring up being an AI unprompted (style check `ai_unprompted`, regenerated once, then sent).
+- **Its guard:** prices only from the config, notes, the team's answers and kept facts, or the contact's words; links, handles and phones only the agency's or the contact's; no «booked» call; no «передала команді» without `submit_lead`; no «уточню в команди» without `ask_team` or a question open or answered here; no claim to be a person (`human`, a second one hands off).
 - **Live since 3a:** the owner, or a superadmin, switches it to active once the store is ready: Instagram connected, settings that parse, a Telegram chat connected (lead cards must reach someone), the reply permission (`applyMode` checks readiness even for a superadmin; `OnboardingReadiness` is profile-aware: `agency_config`, `telegram`). It ignores comments (`comments: false`), and its Instagram replies wait `engagement.replyDelaySeconds` (5–300) when set instead of 5 s. Product matching is skipped for it.
 - **Its admin (2b):** Settings is seven sections with a menu beside them (tabs below `xl`), each at `/settings/<section>` (`components/settings/agency/sections.ts`): Запуск, Послуги, Розмова, Знання й тон, Контакти, Команда, Акаунт. The agency's cards in five of them edit one draft of `flow_config.agency` (`AgencyDraftProvider`), saved whole by one bar under whichever section is open; the menu marks a section with an error (red) or an unsaved change (amber), and «Показати» opens the section with the first error. Notes, tone, the two fixed lines and the hours keep their own Save. Every section stays mounted (the others hidden), so typed text survives a switch. `PATCH /engine/config` checks an `agency` it carries (`checkedFlowPatch`: missing keys generated from the names by `withGeneratedKeys`, then `parseAgencyConfig`) and refuses an invalid one with field errors in `details.agency`; a save without `agency` isn't checked. `GET /engine/config` adds `agencyIssues` for an agency store. A question may be tied to services (`qualification[].services`): asked only once the brief names one of them. The menu swaps Orders, Catalog, Content and Size charts for **Leads** (`GET /leads`, `LeadListService`: tenant-scoped, test chat left out unless asked, scrubbed rows say so); the shop's setup prompts, payment details, checkout fields and sizes are hidden. The test chat opens from the page header.
 
@@ -152,7 +155,8 @@ admin simulator and Live DM console, the CLI simulator.
    first reply in the conversation: silence, `failed_before_reply`).
 
 The runner, not the model, owns two fixed lines: the **welcome line** (the AI-assistant disclosure, once per
-customer per 30 days) and the **handoff line** appended to every handoff.
+customer per 30 days; shops always send it, an agency store may switch it off, see the agency agent) and the
+**handoff line** appended to every handoff.
 
 ### Tools (`modules/agent/tools/`)
 Read: `search_products` (words, or an exact `sku` / article; optional `price` ±5 % of what the customer pays),
@@ -210,6 +214,7 @@ product). Kept in that order so the long prefix stays cacheable.
 | Agent profile: `shop` or `agency` (an agency store goes `active` once ready: Instagram, valid agency settings, a Telegram chat, the reply permission) | `store_configs.agent_profile` | Superadmin store page (Agent) |
 | Agency: services and prices, what to find out (optionally per service), not offered, the call, job seekers, vendors, campaigns, links, style (`questionsPerMessage`, default 2), never-answer list (`engagement.neverAnswer`: usernames or profile links), reply delay (`engagement.replyDelaySeconds`, 5–300) and the pause after a manager's message (`engagement.managerPauseHours`, 1–168, default 6) | `flow_config.agency` (strict, `parseAgencyConfig`) | Settings → Послуги, Розмова, Знання й тон, Контакти, Команда (agency stores; one Save) |
 | Agency contacts muted or answered by the team's word | `customers.agent_standing`, `agent_standing_reason` | Telegram taps (incl. the ownership question); Settings → Контакти (lists) |
+| What the agency's team told the agent (facts for one lead or the whole store) | `team_facts` | Telegram `/answer` (keep, «забудь №…», «зроби №… для всіх», «покажи»); `GET`/`DELETE /team-facts` ready for Settings |
 | Permissions for the Direct: read, reply (independent) | `tenant_settings.direct_read_allowed_at`, `direct_reply_allowed_at` | Setup (Instagram step, launch), Settings → Дозволи для Instagram, Claude |
 
 `AgentStoreSettingsService` reads and validates all of it (zod; a malformed value falls back to the
@@ -374,11 +379,12 @@ once (`conversations.personal_data_scrubbed_at`; new messages make one due again
 - message text, voice transcripts and quotes: the customer's known names and phones (customer record, every checkout they
   filled in) replaced exactly, then `redact.ts` patterns and `redactNames` (full names, a name after «ПІБ:» / «Отримувач:»),
   as tokens («[телефон]», «[ім'я]»). `scrub-text.ts`;
-- checkout details cleared (the order keeps items, total, status); trace contents cleared, keeping model, usage, timing,
+- checkout details cleared (the order keeps items, total, status); lead briefs' contact and answers, and the agency's
+  questions to its team (question, quote, answer) cleared; trace contents cleared, keeping model, usage, timing,
   decision and each step's tool names (the analytics funnel reads them);
 - our copies of the customer's photos and voice messages deleted (`removedAt` on the attachment);
 - then customers quiet in every conversation lose username, name, phone (the Instagram id stays; the username returns
-  with their next message). The agency's standing columns (`agent_standing`, its reason and dates) and the traces'
+  with their next message), and the team's facts about them lose their text (store-wide facts stay). The agency's standing columns (`agent_standing`, its reason and dates) and the traces'
   `silent_reason` and `engagement_rule` stay: codes and dates, so a muted contact stays muted.
 
 One transaction per store: `npm run pd:scrub[:prod] -- [--tenant <slug>] --dry` does the same work and rolls back, printing
@@ -637,6 +643,8 @@ AGENT_MODEL, AGENT_MAX_STEPS, AGENT_TIMEOUT_MS, AGENT_REASONING_EFFORT, AGENT_TE
 AGENT_MAX_CUSTOMER_MESSAGES_PER_HOUR, AGENT_MODERATION, JUDGE_MODEL
 INSTAGRAM_DEBOUNCE_MS, INSTAGRAM_COMMENT_GATE_MODEL
 ENGAGEMENT_SCREEN_MODEL (the agency agent's engagement screen, rule 7; defaults to INSTAGRAM_COMMENT_GATE_MODEL)
+TEAM_ANSWER_MODEL (reads the agency team's «/answer …» in Telegram, stage 3c; defaults to AGENT_MODEL)
+TEAM_QUESTIONS_WORKER_ENABLED (the 10-minute check of the agency's open questions to its team, and the bot's command menu at startup; default on, the CLI scripts turn it off)
 ATTRIBUTES_MODEL, ATTRIBUTES_REASONING_EFFORT, ATTRIBUTES_WORKER_ENABLED
 HISTORY_IMPORT_WORKER_ENABLED (the Instagram history import cron; default on, the CLI scripts turn it off)
 CONTENT_FETCH_WORKER_ENABLED (the Instagram content fetch cron: stories, posts, reels; default on, the CLI scripts turn it off)
@@ -662,7 +670,7 @@ TEST_CHAT_DAILY_LIMIT (test messages per store per 24 h; default 100, 0 = no cap
 - Admin pages: TanStack Query for data, Tailwind for styling, existing UI components in `components/ui/`
 - Owner-facing copy (admin, setup, owner and manager Telegram messages) calls it «AI-агент» / "AI agent", never
   «бот» / "bot": it's sold as more than a chatbot. The exception is our Telegram bot (@DirectMateBot). Customers
-  are told «AI-асистент» by the welcome line.
+  are told «AI-асистент» by the welcome line (unless an agency store switched announcing off).
 - Icons: only from `components/icons.tsx` (Google Material Symbols Rounded, weight 300, imported as SVG components;
   brand logos inline). Never import an icon library directly.
 - Setup flow (`/onboarding`, full-screen, outside `<Layout>`): the shell is `pages/onboarding/SetupShell.tsx`; each step in
