@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Check, Copy } from '../../icons';
-import { useT, type Lang } from '../../../i18n';
-import { Button } from '../../ui/Button';
-import { useHistoryImport, type AgencySettingsDraft } from '../../onboarding/historyImport';
-import { AgencyCard } from './parts';
+import { Check, Copy } from '../icons';
+import { useT, type Lang } from '../../i18n';
+import { Button } from '../ui/Button';
+import { useHistoryImport, type AgencySettingsDraft } from '../onboarding/historyImport';
+import { AgencyCard } from '../settings/agency/parts';
 
 function dateText(iso: string, lang: Lang): string {
   return new Date(iso).toLocaleDateString(lang === 'uk' ? 'uk-UA' : 'en-US', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -45,10 +45,11 @@ function DraftBlock({ title, copy, children }: { title: string; copy: string; ch
 }
 
 /**
- * «Що ми дізналися з вашого Direct» (stage 5a, step 2): the draft of the agency's settings that the read of its Direct
- * made (services and the prices the team quoted, «що входить», its questions, what it declines, the call, the replies
- * to job seekers and vendors, a tone and example replies), read-only, each block with «Копіювати». Nothing is applied
- * by itself: what's right is copied into the sections, the prices checked. Shown once a read has drafted one.
+ * «Що ми дізналися з вашого Direct» (stage 5a, step 2; the «Історія Direct» page's second tab): the draft of the agency's
+ * settings that the read of its Direct made (services and the prices the team quoted, «що входить», its questions, what
+ * it declines, the call, the replies to job seekers and vendors, a tone and example replies), read-only, each block with
+ * «Копіювати». Nothing is applied by itself: what's right is copied into Settings, the prices checked. Shown once a read
+ * has drafted one.
  */
 export function DirectDraftCard() {
   const { t, lang } = useT();

@@ -26,7 +26,7 @@ export interface HistoryBackgroundStats {
   summarised: number;
   labelOnly: number;
   noWords: number;
-  unchanged: number;
+  alreadyRead: number;
   forgotten: number;
   failed: number;
   messages: number;
@@ -144,7 +144,7 @@ export function useStartHistoryImport() {
   });
 }
 
-/** «Прочитати ще раз» for an agency store (stage 5a): reads its Direct again; only conversations that changed are read. */
+/** «Прочитати ще раз» for an agency store (stage 5a): reads its Direct again, every conversation but the forgotten ones. */
 export function useRefreshHistory() {
   const qc = useQueryClient();
   return useMutation({

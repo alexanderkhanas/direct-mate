@@ -18,6 +18,7 @@ export const uk = {
     dashboard: 'Дашборд',
     orders: 'Замовлення',
     leads: 'Ліди',
+    direct_history: 'Історія Direct',
     conversations: 'Розмови',
     catalog: 'Каталог',
     connections: 'Підключення',

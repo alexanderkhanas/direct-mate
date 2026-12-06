@@ -116,7 +116,7 @@ interface SetupOpts {
   /** The store's agent profile (`agency` reads backgrounds, stage 5a). */
   profile?: string;
   /** What the background store says it already has for a contact (by Instagram id). */
-  existing?: Record<string, { hidden?: boolean; threadUpdatedAt?: string }>;
+  existing?: Record<string, { hidden?: boolean; readAt?: string; threadUpdatedAt?: string }>;
   /** What keeping a background returns. */
   summarise?: (input: { externalUserId: string }) => Promise<unknown>;
   /** The conversations' notes the settings draft reads (stage 5a, step 2). */
@@ -170,7 +170,14 @@ function setup(opts: SetupOpts = {}) {
   const backgrounds = {
     existing: jest.fn(async (_tenantId: string, _channel: string, id: string) => {
       const known = opts.existing?.[id];
-      return known ? { id: `bg-${id}`, hidden: !!known.hidden, threadUpdatedAt: known.threadUpdatedAt ? new Date(known.threadUpdatedAt) : null } : null;
+      return known
+        ? {
+            id: `bg-${id}`,
+            hidden: !!known.hidden,
+            readAt: new Date(known.readAt ?? '2026-12-01T10:00:00Z'),
+            threadUpdatedAt: known.threadUpdatedAt ? new Date(known.threadUpdatedAt) : null,
+          }
+        : null;
     }),
     summarise: jest.fn(opts.summarise ?? (async (input: { externalUserId: string }) => ({ status: 'saved', id: `bg-${input.externalUserId}`, kind: 'client' }))),
     clearAll: jest.fn(async () => undefined),
@@ -548,22 +555,50 @@ describe('HistoryImportService', () => {
       expect((first.messages as GraphMessage[]).map((m) => m.id)).toEqual(['s0-1', 'c0-2', 'c0-1']);
 
       expect(t.row.status).toBe('done');
-      expect(t.row.backgrounds).toMatchObject({ conversations: 5, read: 5, summarised: 5, unchanged: 0, failed: 0, messages: 13 });
+      expect(t.row.backgrounds).toMatchObject({ conversations: 5, read: 5, summarised: 5, alreadyRead: 0, failed: 0, messages: 13 });
       // The shop's tone and terms aren't drafted for an agency.
       expect(t.model.doGenerateCalls).toHaveLength(0);
       expect(t.row.tone).toBeUndefined();
     });
 
-    it("skips a conversation unchanged since its last read and a contact the owner forgot, reading only the rest", async () => {
+    it('reads again every conversation read before, unchanged ones too, skipping only a contact the owner forgot', async () => {
       const graph = fakeGraph(Array.from({ length: 4 }, (_, i) => thread(i)));
       const t = setup({
         profile: 'agency',
-        existing: { 'user-0': { threadUpdatedAt: '2026-11-20T10:00:00Z' }, 'user-1': { hidden: true }, 'user-2': { threadUpdatedAt: '2026-11-01T00:00:00Z' } },
+        state: { queuedAt: '2026-12-06T15:00:00.123456+00:00' },
+        // Read by an earlier read; user-0's conversation hasn't changed since (Meta's updated_time).
+        existing: {
+          'user-0': { readAt: '2026-12-05T10:00:00Z', threadUpdatedAt: '2026-11-20T10:00:00Z' },
+          'user-1': { hidden: true },
+          'user-2': { readAt: '2026-12-05T10:00:00Z', threadUpdatedAt: '2026-11-01T00:00:00Z' },
+        },
+      });
+      await t.service.run('t1', t.row);
+      expect(graph.calls.some((u) => /\/conv-1\?/.test(u))).toBe(false);
+      expect(t.backgrounds.summarise.mock.calls.map(([input]) => (input as { externalUserId: string }).externalUserId)).toEqual([
+        'user-0',
+        'user-2',
+        'user-3',
+      ]);
+      expect(t.row.backgrounds).toMatchObject({ conversations: 4, read: 3, alreadyRead: 0, forgotten: 1, summarised: 3 });
+    });
+
+    it("resumes after a pause at Meta's limit: what this read already kept isn't read twice", async () => {
+      const graph = fakeGraph(Array.from({ length: 4 }, (_, i) => thread(i)));
+      const t = setup({
+        profile: 'agency',
+        state: { queuedAt: '2026-12-06T15:00:00Z' },
+        // user-0 and user-1 were kept by this read before it paused; user-2 by the one before.
+        existing: {
+          'user-0': { readAt: '2026-12-06T15:01:00Z' },
+          'user-1': { readAt: '2026-12-06T15:00:00Z' },
+          'user-2': { readAt: '2026-12-06T14:59:59Z' },
+        },
       });
       await t.service.run('t1', t.row);
       expect(graph.calls.some((u) => /\/conv-[01]\?/.test(u))).toBe(false);
       expect(t.backgrounds.summarise.mock.calls.map(([input]) => (input as { externalUserId: string }).externalUserId)).toEqual(['user-2', 'user-3']);
-      expect(t.row.backgrounds).toMatchObject({ conversations: 4, read: 2, unchanged: 1, forgotten: 1, summarised: 2 });
+      expect(t.row.backgrounds).toMatchObject({ conversations: 4, read: 2, alreadyRead: 2, summarised: 2 });
     });
 
     it('reads 100 conversations by default', async () => {

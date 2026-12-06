@@ -9,7 +9,11 @@ function setup(result: 'cleared' | 'not_found' | 'list' = 'cleared') {
     contacts: jest.fn(async () => [{ id: CONTACT }]),
     clearStanding: jest.fn(async () => result),
   };
-  return { controller: new EngagementController(engagement as never), engagement };
+  const neverAnswer = {
+    add: jest.fn(async () => ({ names: ['@olena.cafe'] })),
+    remove: jest.fn(async () => ({ names: [] })),
+  };
+  return { controller: new EngagementController(engagement as never, neverAnswer as never), engagement, neverAnswer };
 }
 
 describe('EngagementController', () => {
@@ -45,5 +49,15 @@ describe('EngagementController', () => {
     const malformed = setup();
     await expect(malformed.controller.update(OWNER, 'not-a-uuid', { standing: null })).rejects.toBeInstanceOf(NotFoundException);
     expect(malformed.engagement.clearStanding).not.toHaveBeenCalled();
+  });
+
+  it("changes the never-answer list of the signed-in user's store only", async () => {
+    const { controller, neverAnswer } = setup();
+    expect(await controller.addToNeverAnswer(OWNER, { username: 'olena.cafe' })).toEqual({ names: ['@olena.cafe'] });
+    expect(neverAnswer.add).toHaveBeenCalledWith('t1', 'olena.cafe');
+    expect(await controller.removeFromNeverAnswer(OWNER, 'olena.cafe')).toEqual({ names: [] });
+    expect(neverAnswer.remove).toHaveBeenCalledWith('t1', 'olena.cafe');
+    await controller.addToNeverAnswer(OWNER, null as never);
+    expect(neverAnswer.add).toHaveBeenLastCalledWith('t1', undefined);
   });
 });

@@ -26,6 +26,7 @@ import { MediaContextResolver } from './media-context.resolver';
 import { EngagementService } from './engagement/engagement.service';
 import { EngagementScreen } from './engagement/engagement-screen';
 import { EngagementController } from './engagement/engagement.controller';
+import { NeverAnswerList } from './engagement/never-answer-list';
 
 @Module({
   imports: [
@@ -57,6 +58,7 @@ import { EngagementController } from './engagement/engagement.controller';
     MediaContextResolver,
     EngagementService,
     EngagementScreen,
+    NeverAnswerList,
   ],
   exports: [ConversationsService, ConversationTracesService, TurnRunner, EngagementService],
 })

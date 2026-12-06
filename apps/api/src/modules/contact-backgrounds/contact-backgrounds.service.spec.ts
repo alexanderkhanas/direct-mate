@@ -28,7 +28,9 @@ const READING: ReaderResult = {
   ms: 10,
 };
 
-function setup(opts: { reading?: ReaderResult; hidden?: boolean; rows?: unknown[]; counts?: unknown[]; forgotten?: boolean } = {}) {
+function setup(
+  opts: { reading?: ReaderResult; hidden?: boolean; rows?: unknown[]; counts?: unknown[]; forgotten?: boolean; neverAnswer?: unknown } = {},
+) {
   const queries: Array<{ sql: string; params: unknown[] }> = [];
   const dataSource = {
     query: jest.fn(async (sql: string, params: unknown[] = []) => {
@@ -37,6 +39,7 @@ function setup(opts: { reading?: ReaderResult; hidden?: boolean; rows?: unknown[
       if (s.startsWith('INSERT INTO contact_backgrounds')) return opts.hidden ? [[], 0] : [[{ id: 'bg-1' }], 1];
       if (s.includes('GROUP BY 1, 2, 3, 4')) return opts.counts ?? [];
       if (s.includes('cu.id AS customer_id')) return opts.rows ?? [];
+      if (s.includes("flow_config->'agency'->'engagement'->'neverAnswer'")) return [{ names: opts.neverAnswer ?? null }];
       if (s.startsWith('UPDATE contact_backgrounds SET hidden_at')) return opts.forgotten === false ? [[], 0] : [[{ id: 'bg-1' }], 1];
       return [];
     }),
@@ -179,8 +182,24 @@ describe('ContactBackgroundsService reads', () => {
     });
     const list = await service.list('t1');
     expect(list.counts).toEqual({ total: 9, byKind: { client: 5, team: 4 }, awaiting: 3, matched: 3, forgotten: 1 });
-    expect(list.rows[0]).toMatchObject({ id: 'bg-1', kind: 'client', open: ['Ціна'], customerId: 'cust-1', conversationId: 'conv-1' });
+    expect(list.rows[0]).toMatchObject({
+      id: 'bg-1', kind: 'client', open: ['Ціна'], customerId: 'cust-1', conversationId: 'conv-1', neverAnswer: false,
+    });
     expect(list.rows[0].lastMessageAt?.toISOString()).toBe('2026-11-01T10:00:00.000Z');
+  });
+
+  it("marks the rows whose username is on the never-answer list, however it was written there", async () => {
+    const row = (id: string, username: string | null) => ({
+      id, external_user_id: id, username, kind: 'team', stage: null, waiting_on: null, last_from: 'contact', summary: null,
+      agreed: [], open_items: [], last_message_at: null, read_at: '2026-12-06T10:00:00Z', source: 'batch', messages_read: 2,
+      customer_id: null, conversation_id: null,
+    });
+    const { service } = setup({
+      rows: [row('a', 'olya.team'), row('b', 'Actor.Max'), row('c', 'stranger'), row('d', null)],
+      neverAnswer: ['@olya.team', 'https://www.instagram.com/actor.max/', 42],
+    });
+    const list = await service.list('t1');
+    expect(list.rows.map((r) => [r.id, r.neverAnswer])).toEqual([['a', true], ['b', true], ['c', false], ['d', false]]);
   });
 
   it('«Забути» clears the text and the username, and only in the store', async () => {

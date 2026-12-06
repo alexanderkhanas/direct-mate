@@ -18,6 +18,7 @@ export const en = {
     dashboard: 'Dashboard',
     orders: 'Orders',
     leads: 'Leads',
+    direct_history: 'Direct history',
     conversations: 'Conversations',
     catalog: 'Catalog',
     connections: 'Connections',

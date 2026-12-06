@@ -216,7 +216,7 @@ export class OnboardingController {
     return this.history.request(user.tenantId);
   }
 
-  /** «Прочитати ще раз» (an agency store, stage 5a): read the Direct again; only conversations that changed are read. */
+  /** «Прочитати ще раз» (an agency store, stage 5a): read the Direct again, every conversation but the forgotten ones. */
   @Post('history/refresh')
   @HttpCode(200)
   historyRefresh(@CurrentUser() user: JwtPayload) {

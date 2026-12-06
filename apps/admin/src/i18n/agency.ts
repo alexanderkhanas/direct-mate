@@ -195,7 +195,7 @@ const uk = {
   backgrounds: {
     title: 'Розмови, що вже були в Direct',
     desc: 'Що AI-агент знає про розмови, які були до нього: хто писав, на чому зупинилися, що назвали чи обіцяли. Так він не питає вдруге те, що вже обговорили, і бачить, хто чекає на відповідь.',
-    hint: 'Читаємо останні 100 розмов. Самі повідомлення не зберігаємо, лише короткий підсумок без імен, телефонів і посилань. Розмову того, хто не потрапив у ці 100, прочитаємо, щойно він напише.',
+    hint: 'Читаємо останні 100 розмов, а «Прочитати ще раз» перечитує їх усі. Самі повідомлення не зберігаємо, лише короткий підсумок без імен, телефонів і посилань. Розмову того, хто не потрапив у ці 100, прочитаємо, щойно він напише.',
     no_instagram: 'Підключіть Instagram, щоб AI-агент знав, що було в Direct до нього.',
     no_permission: 'Щоб прочитати Direct, дозвольте DirectMate читати повідомлення:',
     to_permissions: 'Дозволи для Instagram',
@@ -227,7 +227,15 @@ const uk = {
     first_contact: 'Прочитано, коли написав: {date}',
     conversation: 'Розмова',
     add_to_list: 'Не відповідати',
-    on_list: 'У списку вище',
+    on_list: 'AI-агент не відповідає',
+    remove_from_list: 'Прибрати зі списку',
+    list_failed: 'Не вдалося змінити список. Спробуйте ще раз.',
+    instagram: 'Профіль',
+    search: 'Пошук за ім’ям або текстом',
+    stage_all: 'Усі етапи',
+    sort_newest: 'Спершу нові',
+    sort_oldest: 'Спершу старі',
+    found: 'Знайдено: {n}',
     forget: 'Забути',
     forget_confirm: 'Забути цей підсумок? AI-агент більше не знатиме, що було в цій розмові, і не прочитає її знову.',
     forget_yes: 'Забути',
@@ -266,10 +274,19 @@ const uk = {
     },
   },
 
+  // «Історія Direct»: the read of the Direct before the agent joined, on its own page
+  direct_history: {
+    title: 'Історія Direct',
+    subtitle: 'Що було в Direct до AI-агента: підсумок кожної розмови і чернетка налаштувань із них.',
+    tab_conversations: 'Розмови',
+    tab_draft: 'Чернетка налаштувань',
+    no_draft: 'Чернетки ще немає: її складемо, коли AI-агент прочитає Direct.',
+  },
+
   // «Що ми дізналися з вашого Direct» (stage 5a, step 2)
   direct_draft: {
     title: 'Що ми дізналися з вашого Direct',
-    desc: 'Чернетка з розмов, які прочитав AI-агент: послуги й ціни, які називала команда, що входить, питання й відповіді. Само нічого не змінюється: скопіюйте потрібне в розділи й перевірте ціни.',
+    desc: 'Чернетка з розмов, які прочитав AI-агент: послуги й ціни, які називала команда, що входить, питання й відповіді. Само нічого не змінюється: скопіюйте потрібне в Налаштування й перевірте ціни.',
     drafted: 'Складено {date}, розмов: {n}.',
     count: '· розмов: {n}',
     no_price: 'ціну не називали',
@@ -565,7 +582,7 @@ const en: typeof uk = {
   backgrounds: {
     title: 'Conversations already in the Direct',
     desc: 'What the AI agent knows of the conversations from before it joined: who wrote, where it stopped, what was quoted or promised. So it doesn’t ask again what was already discussed, and sees who is waiting for an answer.',
-    hint: 'We read the latest 100 conversations. The messages themselves aren’t kept, only a short summary without names, phones or links. Someone outside those 100 is read as soon as they write.',
+    hint: 'We read the latest 100 conversations, and «Read again» reads them all again. The messages themselves aren’t kept, only a short summary without names, phones or links. Someone outside those 100 is read as soon as they write.',
     no_instagram: 'Connect Instagram so the AI agent knows what happened in the Direct before it joined.',
     no_permission: 'To read the Direct, allow DirectMate to read messages:',
     to_permissions: 'Instagram permissions',
@@ -597,7 +614,15 @@ const en: typeof uk = {
     first_contact: 'Read when they wrote: {date}',
     conversation: 'Conversation',
     add_to_list: "Don't answer",
-    on_list: 'On the list above',
+    on_list: "The AI agent doesn't answer",
+    remove_from_list: 'Take off the list',
+    list_failed: "Couldn't change the list. Please try again.",
+    instagram: 'Profile',
+    search: 'Search by name or text',
+    stage_all: 'All stages',
+    sort_newest: 'Newest first',
+    sort_oldest: 'Oldest first',
+    found: 'Found: {n}',
     forget: 'Forget',
     forget_confirm: "Forget this summary? The AI agent won't know what happened in this conversation, and won't read it again.",
     forget_yes: 'Forget',
@@ -636,9 +661,17 @@ const en: typeof uk = {
     },
   },
 
+  direct_history: {
+    title: 'Direct history',
+    subtitle: 'What happened in the Direct before the AI agent: a summary of each conversation, and a settings draft from them.',
+    tab_conversations: 'Conversations',
+    tab_draft: 'Settings draft',
+    no_draft: 'No draft yet: we make it once the AI agent has read the Direct.',
+  },
+
   direct_draft: {
     title: 'What we learned from your Direct',
-    desc: 'A draft from the conversations the AI agent read: the services and prices the team quoted, what is included, questions and replies. Nothing changes by itself: copy what you need into the sections and check the prices.',
+    desc: 'A draft from the conversations the AI agent read: the services and prices the team quoted, what is included, questions and replies. Nothing changes by itself: copy what you need into Settings and check the prices.',
     drafted: 'Drafted on {date} from {n} conversations.',
     count: '· conversations: {n}',
     no_price: 'no price quoted',

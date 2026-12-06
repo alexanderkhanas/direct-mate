@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { LayoutDashboard, MessageSquare, Plug, Settings, ScrollText, Package, LogOut, GraduationCap, Play, ShoppingCart, ImagePlus, Store, BarChart3, Globe, Ruler, Menu, X, AlertCircle, Power, ContactPage, type IconComponent } from './icons';
+import { LayoutDashboard, MessageSquare, Plug, Settings, ScrollText, Package, LogOut, GraduationCap, Play, ShoppingCart, ImagePlus, Store, BarChart3, Globe, Ruler, Menu, X, AlertCircle, Power, ContactPage, History, type IconComponent } from './icons';
 import { api } from '../lib/api';
 import { cn } from '../lib/cn';
 import { usePlural } from '../lib/plural';
@@ -28,6 +28,7 @@ const navItems: NavItem[] = [
   { to: '/', key: 'nav.dashboard', icon: LayoutDashboard, exact: true },
   { to: '/orders', key: 'nav.orders', icon: ShoppingCart, profile: 'shop' },
   { to: '/leads', key: 'nav.leads', icon: ContactPage, profile: 'agency' },
+  { to: '/direct-history', key: 'nav.direct_history', icon: History, profile: 'agency' },
   { to: '/conversations', key: 'nav.conversations', icon: MessageSquare },
   { to: '/catalog', key: 'nav.catalog', icon: Package, profile: 'shop' },
   { to: '/connections', key: 'nav.connections', icon: Plug },

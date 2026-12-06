@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MessageSquare, RefreshCw } from '../../icons';
-import { api } from '../../../lib/api';
-import { cn } from '../../../lib/cn';
-import { useT, type Lang } from '../../../i18n';
-import { Badge } from '../../ui/Badge';
-import { Button } from '../../ui/Button';
-import { historyPhase, useHistoryImport, useRefreshHistory } from '../../onboarding/historyImport';
-import { usernameOf } from './draft';
-import { AgencyCard, Hint, type CardProps } from './parts';
+import { Instagram, MessageSquare, RefreshCw, Search } from '../icons';
+import { api } from '../../lib/api';
+import { cn } from '../../lib/cn';
+import { useT, type Lang } from '../../i18n';
+import { Badge } from '../ui/Badge';
+import { Button } from '../ui/Button';
+import { historyPhase, useHistoryImport, useRefreshHistory } from '../onboarding/historyImport';
 
 /** Mirrors `BackgroundKind` in apps/api/src/modules/contact-backgrounds/background-kinds.ts. */
 type Kind = 'client' | 'client_in_work' | 'job_seeker' | 'vendor' | 'team' | 'personal' | 'spam' | 'unclear' | 'no_words';
@@ -29,6 +27,7 @@ interface Row {
   readAt: string;
   source: 'batch' | 'first_contact';
   conversationId: string | null;
+  neverAnswer: boolean;
 }
 
 /** Mirrors `BackgroundList`. */
@@ -39,8 +38,9 @@ interface BackgroundList {
 
 export const BACKGROUNDS_KEY = ['contact-backgrounds'];
 const KINDS: Kind[] = ['client', 'client_in_work', 'job_seeker', 'vendor', 'team', 'personal', 'spam', 'unclear', 'no_words'];
-/** Rows offered «Не відповідати»: someone who isn't a client the AI agent should answer. */
-const NOT_CLIENTS: ReadonlySet<Kind> = new Set(['team', 'personal']);
+const STAGES: Stage[] = ['new', 'talking', 'offer_made', 'call_planned', 'moved', 'in_work', 'closed'];
+/** Rows not offered «Не відповідати»: the clients the AI agent is there to answer. */
+const CLIENTS: ReadonlySet<Kind> = new Set(['client', 'client_in_work']);
 const BADGE: Record<Kind, 'active' | 'pending' | 'closed' | 'error' | 'default'> = {
   client: 'active',
   client_in_work: 'active',
@@ -52,9 +52,13 @@ const BADGE: Record<Kind, 'active' | 'pending' | 'closed' | 'error' | 'default'>
   unclear: 'default',
   no_words: 'default',
 };
-const PAGE = 20;
+const PAGE = 50;
 
 type Filter = 'all' | 'awaiting' | Kind;
+type Sort = 'newest' | 'oldest';
+
+const isFilter = (v: string | null): v is Filter => v === 'all' || v === 'awaiting' || KINDS.includes(v as Kind);
+const isStage = (v: string | null): v is Stage => STAGES.includes(v as Stage);
 
 /** «3 листопада», with the year when it isn't this one. */
 function dateText(iso: string, lang: Lang): string {
@@ -68,17 +72,21 @@ function dateText(iso: string, lang: Lang): string {
 
 const timeText = (iso: string, lang: Lang) => new Date(iso).toLocaleTimeString(lang === 'uk' ? 'uk-UA' : 'en-US', { hour: '2-digit', minute: '2-digit' });
 
+/** What the search looks through: the username and every line the read kept. */
+const haystack = (r: Row) => [r.username ?? '', r.summary ?? '', ...r.agreed, ...r.open].join('\n').toLowerCase();
+
 /**
- * «Розмови, що вже були в Direct» (stage 5a): what the AI agent knows of the conversations in the Direct before it
+ * «Розмови» on the «Історія Direct» page (stage 5a): what the AI agent knows of the conversations in the Direct before it
  * joined, one row per contact, as the read kept it (a summary, never the messages). The read itself is the setup's
- * history import (`/onboarding/history`, «Прочитати ще раз»); a contact the read didn't cover is read when they first
- * write. «Забути» works at once; «Не відповідати» adds the username to the never-answer list above, saved with the
- * group's Save like any change to it.
+ * history import (`/onboarding/history`, «Прочитати ще раз» reads every conversation again); a contact the read didn't
+ * cover is read when they first write. Search, filters and sort live in the URL, so coming back from a conversation
+ * keeps them. «Забути» and «Не відповідати» / «Прибрати зі списку» save at once: the page has no Save bar.
  */
-export function BackgroundsCard({ draft, update }: CardProps) {
+export function BackgroundList() {
   const { t, lang } = useT();
   const k = (key: string, params?: Record<string, string | number>) => t(`agency.backgrounds.${key}`, params);
   const qc = useQueryClient();
+  const [params, setParams] = useSearchParams();
 
   const { data: history } = useHistoryImport({ poll: true });
   const imp = history?.import ?? null;
@@ -103,17 +111,39 @@ export function BackgroundsCard({ draft, update }: CardProps) {
     // Returned, so the button keeps spinning until the list is fresh.
     onSettled: () => qc.invalidateQueries({ queryKey: BACKGROUNDS_KEY }),
   });
+  // The never-answer list, one name at a time; Settings → Контакти shows the list itself, so its copy is refreshed too.
+  const listChange = useMutation<unknown, unknown, { username: string; add: boolean }>({
+    mutationFn: ({ username, add }) =>
+      add ? api.post('/engagement/never-answer', { username }) : api.delete(`/engagement/never-answer/${encodeURIComponent(username)}`),
+    onSettled: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: BACKGROUNDS_KEY }),
+        qc.invalidateQueries({ queryKey: ['store-config'] }),
+        qc.invalidateQueries({ queryKey: ['engine-config'] }),
+      ]),
+  });
 
-  const [filter, setFilter] = useState<Filter>('all');
+  // ─── What's shown: from the URL ───
+  const filter: Filter = isFilter(params.get('kind')) ? (params.get('kind') as Filter) : 'all';
+  const stage: Stage | null = isStage(params.get('stage')) ? (params.get('stage') as Stage) : null;
+  const sort: Sort = params.get('sort') === 'oldest' ? 'oldest' : 'newest';
+  const query = params.get('q') ?? '';
   const [shown, setShown] = useState(PAGE);
   const [confirming, setConfirming] = useState<string | null>(null);
 
-  const listed = new Set((draft.engagement?.neverAnswer ?? []).map((name) => usernameOf(name).toLowerCase()).filter(Boolean));
-  const addToList = (username: string) =>
-    update((d) => {
-      const names = d.engagement?.neverAnswer ?? [];
-      d.engagement = { ...(d.engagement ?? {}), neverAnswer: [...names.filter((n) => n.trim()), `@${username}`] };
-    });
+  /** One URL parameter changed (empty or the default drops it); the rest kept, replacing the history entry. */
+  const setParam = (key: string, value: string | null) => {
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (value) next.set(key, value);
+        else next.delete(key);
+        return next;
+      },
+      { replace: true },
+    );
+    setShown(PAGE);
+  };
 
   // ─── Where the read is ───
   const stats = imp?.backgrounds;
@@ -129,8 +159,22 @@ export function BackgroundsCard({ draft, update }: CardProps) {
   const canRead = !!history?.instagramConnected && !!imp?.consent && !reading && phase !== 'limited';
 
   const rows = (list?.rows ?? []).filter((r) => r.kind !== 'no_words');
-  const visible = rows.filter((r) => (filter === 'all' ? true : filter === 'awaiting' ? r.waitingOn === 'agency' : r.kind === filter));
+  const needle = query.trim().toLowerCase();
+  const visible = rows
+    .filter((r) => (filter === 'all' ? true : filter === 'awaiting' ? r.waitingOn === 'agency' : r.kind === filter))
+    .filter((r) => !stage || r.stage === stage)
+    .filter((r) => !needle || haystack(r).includes(needle))
+    .sort((a, b) => {
+      // No date last either way.
+      const at = a.lastMessageAt ? Date.parse(a.lastMessageAt) : null;
+      const bt = b.lastMessageAt ? Date.parse(b.lastMessageAt) : null;
+      if (at === bt) return 0;
+      if (at === null) return 1;
+      if (bt === null) return -1;
+      return sort === 'newest' ? bt - at : at - bt;
+    });
   const counts = list?.counts;
+  const narrowed = filter !== 'all' || !!stage || !!needle;
 
   // A chip with nobody shows only while it's the filter in use (its last row was just forgotten).
   const chip = (value: Filter, label: string, n: number) =>
@@ -139,10 +183,7 @@ export function BackgroundsCard({ draft, update }: CardProps) {
         key={value}
         type="button"
         aria-pressed={filter === value}
-        onClick={() => {
-          setFilter(value);
-          setShown(PAGE);
-        }}
+        onClick={() => setParam('kind', value === 'all' ? null : value)}
         className={cn(
           'rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
           filter === value ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300',
@@ -154,15 +195,16 @@ export function BackgroundsCard({ draft, update }: CardProps) {
 
   const row = (r: Row) => {
     const name = r.username ? `@${r.username}` : k('no_name');
-    const onList = !!r.username && listed.has(r.username.toLowerCase());
+    const changing = listChange.isPending && listChange.variables?.username === r.username;
     return (
-      <li key={r.id} className="px-3 py-3">
+      <li key={r.id} className="px-4 py-3">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className={cn('text-sm font-medium', r.username ? 'text-gray-900' : 'text-gray-500')}>{name}</span>
           <Badge variant={BADGE[r.kind]}>{k(`kind.${r.kind}`)}</Badge>
           {r.stage && <span className="text-xs text-gray-500">{k(`stage.${r.stage}`)}</span>}
           {r.waitingOn === 'agency' && <span className="text-xs font-medium text-amber-700">{k('waiting_agency')}</span>}
           {r.waitingOn === 'contact' && <span className="text-xs text-gray-400">{k('waiting_contact')}</span>}
+          {r.neverAnswer && <span className="text-xs font-medium text-gray-500">· {k('on_list')}</span>}
         </div>
         {r.summary && <p className="mt-1 text-sm text-gray-700">{r.summary}</p>}
         {r.agreed.length > 0 && (
@@ -194,20 +236,38 @@ export function BackgroundsCard({ draft, update }: CardProps) {
               {k('conversation')}
             </Link>
           )}
-          {NOT_CLIENTS.has(r.kind) && r.username &&
-            (onList ? (
-              <span className="text-gray-500">{k('on_list')}</span>
-            ) : (
-              <button type="button" className="font-medium text-gray-500 hover:text-gray-900" onClick={() => addToList(r.username!)}>
-                {k('add_to_list')}
-              </button>
-            ))}
+          {r.username && (
+            <a
+              href={`https://www.instagram.com/${encodeURIComponent(r.username)}/`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-medium text-gray-500 hover:text-gray-900"
+            >
+              <Instagram className="h-3.5 w-3.5" />
+              {k('instagram')}
+            </a>
+          )}
+          {r.username && (r.neverAnswer || !CLIENTS.has(r.kind)) && (
+            <button
+              type="button"
+              disabled={listChange.isPending}
+              className="font-medium text-gray-500 hover:text-gray-900 disabled:opacity-50"
+              onClick={() => listChange.mutate({ username: r.username!, add: !r.neverAnswer })}
+            >
+              {changing ? '…' : r.neverAnswer ? k('remove_from_list') : k('add_to_list')}
+            </button>
+          )}
           {confirming !== r.id && (
             <button type="button" className="font-medium text-gray-500 hover:text-red-600" onClick={() => setConfirming(r.id)}>
               {k('forget')}
             </button>
           )}
         </div>
+        {listChange.isError && listChange.variables?.username === r.username && (
+          <p role="alert" className="mt-1 text-xs text-red-500">
+            {k('list_failed')}
+          </p>
+        )}
         {confirming === r.id && (
           <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md bg-gray-50 px-3 py-2">
             <p className="flex-1 text-xs text-gray-600">{k('forget_confirm')}</p>
@@ -235,64 +295,99 @@ export function BackgroundsCard({ draft, update }: CardProps) {
   };
 
   return (
-    <AgencyCard
-      title={k('title')}
-      description={k('desc')}
-      aside={
-        canRead || reading ? (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-gray-200 bg-white p-4">
+        <div className="min-w-0 flex-1">
+          {status && (
+            <p className="text-sm text-gray-700">
+              {status}
+              {history && !imp?.consent && history.instagramConnected && (
+                <>
+                  {' '}
+                  <Link to="/settings/launch" className="font-medium text-gray-900 underline underline-offset-2">
+                    {k('to_permissions')}
+                  </Link>
+                </>
+              )}
+            </p>
+          )}
+          {stats && stats.failed > 0 && !reading && <p className="mt-1 text-xs text-amber-700">{k('some_failed', { n: stats.failed })}</p>}
+          {refresh.isError && <p role="alert" className="mt-1 text-xs text-red-500">{k('refresh_failed')}</p>}
+          {counts && counts.total > 0 && (
+            <p className="mt-1 text-xs text-gray-500">
+              {k('matched', { n: counts.matched, total: counts.total })}
+              {(counts.byKind.no_words ?? 0) > 0 && ` ${k('no_words_count', { n: counts.byKind.no_words ?? 0 })}`}
+              {counts.forgotten > 0 && ` ${k('forgotten_count', { n: counts.forgotten })}`}
+            </p>
+          )}
+          <p className="mt-1 text-xs text-gray-400">{k('hint')}</p>
+        </div>
+        {(canRead || reading) && (
           <Button variant="secondary" size="sm" loading={refresh.isPending || reading} disabled={!canRead || refresh.isPending} onClick={() => refresh.mutate()}>
             {!refresh.isPending && !reading && <RefreshCw className="mr-1.5 h-3.5 w-3.5" />}
             {stats ? k('read_again') : k('read_now')}
           </Button>
-        ) : undefined
-      }
-    >
-      <div>
-        {status && (
-          <p className="text-sm text-gray-700">
-            {status}
-            {history && !imp?.consent && history.instagramConnected && (
-              <>
-                {' '}
-                <Link to="/settings/launch" className="font-medium text-gray-900 underline underline-offset-2">
-                  {k('to_permissions')}
-                </Link>
-              </>
-            )}
-          </p>
         )}
-        {stats && stats.failed > 0 && !reading && <p className="mt-1 text-xs text-amber-700">{k('some_failed', { n: stats.failed })}</p>}
-        {refresh.isError && <p role="alert" className="mt-1 text-xs text-red-500">{k('refresh_failed')}</p>}
-        <Hint>{k('hint')}</Hint>
       </div>
 
-      {isError && <p className="text-xs text-red-500">{k('load_failed')}</p>}
+      {isError && <p className="text-sm text-red-500">{k('load_failed')}</p>}
 
       {counts && counts.total > 0 && (
-        <div className="space-y-3">
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-full sm:w-72">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setParam('q', e.target.value)}
+                placeholder={k('search')}
+                aria-label={k('search')}
+                className="w-full rounded-lg border border-gray-200 bg-white py-2 pl-8 pr-3 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-gray-900"
+              />
+            </div>
+            <select
+              value={stage ?? ''}
+              aria-label={k('stage_all')}
+              onChange={(e) => setParam('stage', e.target.value || null)}
+              className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900"
+            >
+              <option value="">{k('stage_all')}</option>
+              {STAGES.map((s) => (
+                <option key={s} value={s}>
+                  {k(`stage.${s}`)}
+                </option>
+              ))}
+            </select>
+            <select
+              value={sort}
+              aria-label={k('sort_newest')}
+              onChange={(e) => setParam('sort', e.target.value === 'oldest' ? 'oldest' : null)}
+              className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900"
+            >
+              <option value="newest">{k('sort_newest')}</option>
+              <option value="oldest">{k('sort_oldest')}</option>
+            </select>
+          </div>
           <div className="flex flex-wrap gap-1.5">
             {chip('all', k('all'), rows.length)}
             {chip('awaiting', k('awaiting'), counts.awaiting)}
             {KINDS.filter((kind) => kind !== 'no_words').map((kind) => chip(kind, k(`kinds.${kind}`), counts.byKind[kind] ?? 0))}
           </div>
-          <p className="text-xs text-gray-400">
-            {k('matched', { n: counts.matched, total: counts.total })}
-            {(counts.byKind.no_words ?? 0) > 0 && ` ${k('no_words_count', { n: counts.byKind.no_words ?? 0 })}`}
-            {counts.forgotten > 0 && ` ${k('forgotten_count', { n: counts.forgotten })}`}
-          </p>
+          {narrowed && <p className="text-xs text-gray-500">{k('found', { n: visible.length })}</p>}
           {visible.length > 0 ? (
-            <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200">{visible.slice(0, shown).map(row)}</ul>
+            <ul className="divide-y divide-gray-100 overflow-hidden rounded-xl border border-gray-200 bg-white">{visible.slice(0, shown).map(row)}</ul>
           ) : (
-            <p className="text-xs text-gray-500">{k('none_here')}</p>
+            <p className="text-sm text-gray-500">{k('none_here')}</p>
           )}
           {visible.length > shown && (
             <Button variant="ghost" size="sm" onClick={() => setShown((n) => n + PAGE)}>
               {k('show_more', { n: Math.min(PAGE, visible.length - shown) })}
             </Button>
           )}
-        </div>
+        </>
       )}
-      {counts && counts.total === 0 && stats && !reading && <p className="text-xs text-gray-500">{k('empty')}</p>}
-    </AgencyCard>
+      {counts && counts.total === 0 && stats && !reading && <p className="text-sm text-gray-500">{k('empty')}</p>}
+    </div>
   );
 }

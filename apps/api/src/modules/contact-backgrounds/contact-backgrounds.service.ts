@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { returnedRows } from '../../common/db';
+import { usernameKey } from '../conversations/engagement/engagement-rules';
 import type { GraphMessage } from '../onboarding/history/graph-history.client';
 import {
   BACKGROUND_KINDS,
@@ -63,6 +64,8 @@ export interface BackgroundListRow extends ContactBackgroundView {
   /** The contact as we hold them, when they wrote since the store connected; null otherwise. */
   customerId: string | null;
   conversationId: string | null;
+  /** The username is on the store's never-answer list (matched as the rules match it). */
+  neverAnswer: boolean;
 }
 
 export interface BackgroundList {
@@ -138,14 +141,19 @@ export class ContactBackgroundsService {
     tenantId: string,
     channel: string,
     externalUserId: string,
-  ): Promise<{ id: string; hidden: boolean; threadUpdatedAt: Date | null } | null> {
-    const [row]: Array<{ id: string; hidden_at: Date | null; thread_updated_at: Date | null }> = await this.dataSource.query(
-      `SELECT id, hidden_at, thread_updated_at FROM contact_backgrounds
+  ): Promise<{ id: string; hidden: boolean; readAt: Date; threadUpdatedAt: Date | null } | null> {
+    const [row]: Array<{ id: string; hidden_at: Date | null; read_at: Date; thread_updated_at: Date | null }> = await this.dataSource.query(
+      `SELECT id, hidden_at, read_at, thread_updated_at FROM contact_backgrounds
         WHERE tenant_id = $1 AND channel = $2 AND external_user_id = $3`,
       [tenantId, channel, externalUserId],
     );
     if (!row) return null;
-    return { id: row.id, hidden: !!row.hidden_at, threadUpdatedAt: row.thread_updated_at ? new Date(row.thread_updated_at) : null };
+    return {
+      id: row.id,
+      hidden: !!row.hidden_at,
+      readAt: new Date(row.read_at),
+      threadUpdatedAt: row.thread_updated_at ? new Date(row.thread_updated_at) : null,
+    };
   }
 
   /**
@@ -235,8 +243,20 @@ export class ContactBackgroundsService {
       if (c.waiting_on === 'agency') counts.awaiting += c.n;
       if (c.matched) counts.matched += c.n;
     }
+    const [store]: Array<{ names: unknown }> = await this.dataSource.query(
+      `SELECT flow_config->'agency'->'engagement'->'neverAnswer' AS names FROM store_configs WHERE tenant_id = $1`,
+      [tenantId],
+    );
+    const listed = new Set(
+      (Array.isArray(store?.names) ? store.names : []).filter((n): n is string => typeof n === 'string').map(usernameKey).filter(Boolean),
+    );
     return {
-      rows: rows.map((r) => ({ ...viewOf(r), customerId: r.customer_id, conversationId: r.conversation_id })),
+      rows: rows.map((r) => ({
+        ...viewOf(r),
+        customerId: r.customer_id,
+        conversationId: r.conversation_id,
+        neverAnswer: !!r.username && listed.has(usernameKey(r.username)),
+      })),
       counts,
     };
   }

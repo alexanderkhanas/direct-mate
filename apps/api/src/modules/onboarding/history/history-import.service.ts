@@ -290,9 +290,10 @@ export class HistoryImportService {
   }
 
   /**
-   * «Прочитати ще раз» for an agency store (stage 5a): a finished, empty or failed import is queued again; the run
-   * re-reads only the conversations that changed since their last read. One already waiting or running is left as it
-   * is. A shop store's tone and terms are read once, at setup: refused.
+   * «Прочитати ще раз» for an agency store (stage 5a): a finished, empty or failed import is queued again, and the run
+   * reads every conversation again (forgotten ones excepted), so a better reader reaches the old summaries and the
+   * usernames the personal-data scrub cleared come back. One already waiting or running is left as it is. A shop
+   * store's tone and terms are read once, at setup: refused.
    */
   async refresh(tenantId: string): Promise<HistoryImportView> {
     const view = await this.get(tenantId);
@@ -499,7 +500,7 @@ export class HistoryImportService {
       }
       const store = await this.store(tenantId);
       if (this.backgrounds && profileRunner(store.profile)?.contactBackgrounds) {
-        await this.readBackgrounds(tenantId, runId, account, store);
+        await this.readBackgrounds(tenantId, runId, account, store, state.queuedAt);
         return;
       }
       const read = await this.read(tenantId, runId, account, historyLimits(store.limits));
@@ -637,12 +638,18 @@ export class HistoryImportService {
 
   /**
    * An agency store's read (stage 5a): its newest one-to-one conversations, every one (also those nobody answered),
-   * each read and kept as the contact's background (`ContactBackgroundsService.summarise`), saved as it's done. A
-   * conversation unchanged since its last read (Meta's `updated_time`) or forgotten by the owner isn't read again, so a
-   * run cut short by Meta's budget resumes an hour later where it stopped, and «Прочитати ще раз» reads only what
-   * changed. The shop's tone and terms aren't drafted for an agency.
+   * each read and kept as the contact's background (`ContactBackgroundsService.summarise`), saved as it's done. Skipped:
+   * a conversation forgotten by the owner, and one already read since this read was asked for (`queuedAt`, which the
+   * claim keeps across a pause at Meta's limit), so a run cut short by Meta's budget resumes an hour later where it
+   * stopped. Everything else is read again. The shop's tone and terms aren't drafted for an agency.
    */
-  private async readBackgrounds(tenantId: string, runId: string, account: InstagramAccount, store: StoreFacts): Promise<void> {
+  private async readBackgrounds(
+    tenantId: string,
+    runId: string,
+    account: InstagramAccount,
+    store: StoreFacts,
+    queuedAt: string | null | undefined,
+  ): Promise<void> {
     const backgrounds = this.backgrounds!;
     const limits = historyLimits(store.limits, AGENCY_LIMITS);
     const stats: Omit<HistoryBackgroundStats, 'readAt'> = {
@@ -651,7 +658,7 @@ export class HistoryImportService {
       summarised: 0,
       labelOnly: 0,
       noWords: 0,
-      unchanged: 0,
+      alreadyRead: 0,
       forgotten: 0,
       failed: 0,
       messages: 0,
@@ -659,6 +666,8 @@ export class HistoryImportService {
     let stop: 'done' | 'budget' | 'limited' = 'done';
     let skipped = 0;
     let after: string | null = null;
+    // When this read was asked for: a row read since then was read by this read (before a pause at Meta's limit).
+    const since = queuedAt ? Date.parse(queuedAt) : NaN;
     try {
       pages: do {
         await this.heartbeat(tenantId, runId);
@@ -683,9 +692,8 @@ export class HistoryImportService {
             stats.forgotten += 1;
             continue;
           }
-          const updated = conversation.updated_time ? Date.parse(conversation.updated_time) : NaN;
-          if (known?.threadUpdatedAt && Number.isFinite(updated) && updated <= known.threadUpdatedAt.getTime()) {
-            stats.unchanged += 1;
+          if (known && Number.isFinite(since) && known.readAt.getTime() >= since) {
+            stats.alreadyRead += 1;
             continue;
           }
 
@@ -755,7 +763,7 @@ export class HistoryImportService {
     const result: HistoryBackgroundStats = { ...stats, readAt: new Date().toISOString() };
     this.logger.log(
       `History import ${tenantId} (backgrounds): ${stats.conversations} conversations, ${stats.read} read, ` +
-        `${stats.summarised} kept, ${stats.unchanged} unchanged, ${stats.failed} failed (${stop})`,
+        `${stats.summarised} kept, ${stats.alreadyRead} already read, ${stats.failed} failed (${stop})`,
     );
     if (stop !== 'done') {
       // Stopped by Meta's budget: the app's pause ends in an hour, and the next run picks up where this one stopped.

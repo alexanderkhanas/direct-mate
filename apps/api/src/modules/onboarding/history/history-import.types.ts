@@ -45,7 +45,7 @@ export interface HistoryBackgroundStats {
   readAt: string;
   /** One-to-one conversations looked at, newest first. */
   conversations: number;
-  /** Conversations whose messages were read (the rest unchanged since the last read, or forgotten). */
+  /** Conversations whose messages were read (the rest already read in this run, or forgotten). */
   read: number;
   /** Read and kept, any kind. */
   summarised: number;
@@ -53,7 +53,8 @@ export interface HistoryBackgroundStats {
   labelOnly: number;
   /** The contact never wrote a word. */
   noWords: number;
-  unchanged: number;
+  /** Already read since this read was asked for (a run resumed after Meta's limit): not read twice. */
+  alreadyRead: number;
   /** The owner forgot them: skipped. */
   forgotten: number;
   /** Graph or the model failed for them: nothing kept, read again next time. */
