@@ -6,6 +6,7 @@ import { OrderDraftService } from '../../orders/order-draft.service';
 import { SizeChartsService } from '../../size-charts/size-charts.service';
 import { LeadBriefService } from '../../leads/lead-brief.service';
 import { TeamQuestionsService } from '../../team-questions/team-questions.service';
+import { ContactBackgroundsService } from '../../contact-backgrounds/contact-backgrounds.service';
 import { AgentService } from '../agent.service';
 import { CatalogIndexService } from '../catalog/catalog-index.service';
 import { CatalogReader } from '../catalog/catalog-reader.service';
@@ -34,6 +35,7 @@ describe('agent profile wiring', () => {
       OrderDraftService,
       LeadBriefService,
       TeamQuestionsService,
+      ContactBackgroundsService,
     ];
     const moduleRef = await Test.createTestingModule({
       providers: [

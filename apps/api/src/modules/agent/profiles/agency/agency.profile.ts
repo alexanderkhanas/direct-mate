@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { hasToolCall } from 'ai';
+import { ContactBackgroundsService } from '../../../contact-backgrounds/contact-backgrounds.service';
 import { LeadBriefService } from '../../../leads/lead-brief.service';
 import { TeamQuestionsService } from '../../../team-questions/team-questions.service';
 import type { AgentTurnInput } from '../../agent.types';
@@ -21,7 +22,7 @@ export const AGENCY_MANAGER_MARKER = "The next message was written by a person f
 /**
  * An SMM or video-production agency's first-line manager (docs/agency-agent): answers about services and prices,
  * qualifies a lead into a brief, hands it to the team, asks the team what it can't answer (stage 3c), and stays
- * silent when a message isn't for it. Its store's `flow_config.agency` is parsed strictly on every turn; an invalid one
+ * silent when a message isn't for it. It knows what the contact's conversation before it joined showed (stage 5a). Its store's `flow_config.agency` is parsed strictly on every turn; an invalid one
  * ends the turn silent before any model call.
  */
 @Injectable()
@@ -32,6 +33,8 @@ export class AgencyProfile implements AgentProfile {
   constructor(
     private readonly briefs: LeadBriefService,
     private readonly team: TeamQuestionsService,
+    /** What happened before the agent joined (stage 5a); absent in fixtures that don't need it. */
+    private readonly backgrounds?: ContactBackgroundsService,
   ) {}
 
   async prepare(input: AgentTurnInput, settings: AgentStoreSettings, scope: ToolScope): Promise<TurnPlan | SilentBeforeModel> {
@@ -43,10 +46,11 @@ export class AgencyProfile implements AgentProfile {
       return { silentBeforeModel: { reason: 'config_invalid', detail: parsed.errors.slice(0, 10).join('; ') } };
     }
     const config = parsed.config;
-    const [brief, earlier, team] = await Promise.all([
+    const [brief, earlier, team, background] = await Promise.all([
       this.briefs.current(scope),
       this.briefs.earlierSubmitted(scope),
       this.team.forTurn(scope),
+      this.backgrounds ? this.backgrounds.forContact(scope.tenantId, scope.customerId) : Promise.resolve(null),
     ]);
     const contactWords = allCustomerWords(input.history);
     const trailingWords = trailingCustomerWords(input.history);
@@ -66,6 +70,7 @@ export class AgencyProfile implements AgentProfile {
         config,
         notes: input.notes ?? [],
         trailingWords,
+        background,
         team: {
           canAsk: canAskTeam,
           open: team.open,

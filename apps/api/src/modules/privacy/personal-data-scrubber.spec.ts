@@ -2,6 +2,7 @@ jest.mock('fs/promises', () => ({ unlink: jest.fn(async () => undefined) }));
 
 import { unlink } from 'fs/promises';
 import {
+  CLEAR_BACKGROUND_USERNAMES,
   CLEAR_BRIEFS,
   CLEAR_CUSTOMERS,
   CLEAR_LEAD_FACTS,
@@ -52,6 +53,7 @@ function setup(messages: Row[]) {
       if (s.startsWith('UPDATE team_notices')) return [[{ id: 'n1' }, { id: 'n2' }, { id: 'n3' }], 3];
       if (s.startsWith('UPDATE team_facts')) return [[{ id: 'f1' }, { id: 'f2' }], 2];
       if (s.startsWith('UPDATE customers')) return [[{ id: 'u1' }], 1];
+      if (s.startsWith('UPDATE contact_backgrounds')) return [[{ id: 'bg1' }, { id: 'bg2' }], 2];
       return [[], 1];
     }),
   };
@@ -83,7 +85,7 @@ describe('PersonalDataScrubber', () => {
     expect(result).toEqual({
       tenantId: 't1', slug: 'taptap', days: 3,
       conversations: 1, messages: 2, files: 1, checkouts: 1, traces: 2, briefs: 1, teamQuestions: 1, teamNotices: 3, teamFacts: 2,
-      customers: 1,
+      customers: 1, backgrounds: 2,
     });
     // m2 has nothing to take out and isn't written.
     const messageWrites = writes.filter((w) => w.sql.startsWith('UPDATE messages'));
@@ -111,6 +113,7 @@ describe('PersonalDataScrubber', () => {
 
     expect(result).toMatchObject({
       conversations: 1, messages: 2, files: 1, checkouts: 1, traces: 2, briefs: 1, teamQuestions: 1, teamNotices: 3, teamFacts: 2, customers: 1,
+      backgrounds: 2,
     });
     expect(runner.rollbackTransaction).toHaveBeenCalled();
     expect(runner.commitTransaction).not.toHaveBeenCalled();
@@ -153,6 +156,15 @@ describe('PersonalDataScrubber', () => {
     for (const field of ['text = NULL', 'contact_words = NULL']) expect(CLEAR_TEAM_NOTICES).toContain(field);
     expect(CLEAR_TEAM_NOTICES).toContain('WHERE conversation_id = $1 AND tenant_id = $2');
     expect(CLEAR_TEAM_NOTICES).not.toMatch(/\b(mode|created_at|telegram_messages)\s*=/);
+  });
+
+  it("clears the username of an agency's backgrounds once the read is the store's days old, keeping the summary (5a)", async () => {
+    const { scrubber, writes } = setup(MESSAGES);
+    await scrubber.run();
+    expect(writes.find((w) => w.sql.startsWith('UPDATE contact_backgrounds'))?.params).toEqual(['t1', 3]);
+    expect(CLEAR_BACKGROUND_USERNAMES).toContain('username = NULL');
+    expect(CLEAR_BACKGROUND_USERNAMES).toContain("read_at < now() - make_interval(days => $2)");
+    expect(CLEAR_BACKGROUND_USERNAMES).not.toMatch(/\b(summary|agreed|open_items|kind)\s*=/);
   });
 
   it('keeps why a turn was silent: the trace step never touches silent_reason or the engagement rule', () => {

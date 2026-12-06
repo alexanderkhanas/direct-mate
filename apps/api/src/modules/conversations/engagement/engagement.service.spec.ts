@@ -38,6 +38,10 @@ interface Options {
   ownClaim?: boolean;
   /** The contact's latest conversation was in the manager's pause, so «Ні» released it. */
   released?: boolean;
+  /** Stage 5a: the contact's background, and what the read on first contact did. */
+  background?: Record<string, unknown> | null;
+  backgroundError?: boolean;
+  firstContact?: { status: string; kind?: string; error?: string; reason?: string };
 }
 
 function setup(opts: Options = {}) {
@@ -81,9 +85,24 @@ function setup(opts: Options = {}) {
     classify: jest.fn(async (_input: Record<string, unknown>): Promise<ScreenResult> => ({ verdict: 'client', model: 'mini', ms: 420, ...opts.screen })),
   };
   const config = { get: (key: string) => (key === 'admin.baseUrl' ? 'https://platform.directmate.app/' : undefined) };
-  const service = new EngagementService(dataSource as never, telegram as never, leads as never, screen as never, config as never);
+  const backgrounds = {
+    forContact: jest.fn(async () => {
+      if (opts.backgroundError) throw new Error('db down');
+      return opts.background ?? null;
+    }),
+  };
+  const firstContact = { ensure: jest.fn(async () => opts.firstContact ?? { status: 'skipped', reason: 'checked' }) };
+  const service = new EngagementService(
+    dataSource as never,
+    telegram as never,
+    leads as never,
+    screen as never,
+    config as never,
+    backgrounds as never,
+    firstContact as never,
+  );
   const writes = () => queries.filter((q) => q.sql.startsWith('UPDATE customers SET agent_standing = $3'));
-  return { service, queries, telegram, leads, screen, writes };
+  return { service, queries, telegram, leads, screen, writes, backgrounds, firstContact };
 }
 
 const history = (...texts: string[]): AgentHistoryEntry[] => texts.map((text) => ({ role: 'customer', text }));
@@ -95,6 +114,94 @@ const turn = (over: Partial<EngagementTurn> = {}): EngagementTurn => ({
   history: history('Скільки коштує ведення тікток?'),
   settings: { tenantName: 'Пробний кадр (demo)', agencyConfig: AGENCY },
   ...over,
+});
+
+/** A background as the setup's read keeps it (stage 5a). */
+const BACKGROUND = {
+  id: 'bg-1',
+  externalUserId: 'igsid-1',
+  username: 'olena.cafe',
+  kind: 'client',
+  stage: 'offer_made',
+  waitingOn: 'contact',
+  lastFrom: 'agency',
+  summary: 'Кавʼярня, хочуть TikTok; агенція назвала від 18 000 грн.',
+  agreed: [],
+  open: [],
+  lastMessageAt: new Date('2026-11-01T10:00:00Z'),
+  readAt: new Date('2026-12-06T10:00:00Z'),
+  source: 'batch',
+  messagesRead: 12,
+};
+const agencyTurn = (over: Partial<EngagementTurn> = {}): EngagementTurn =>
+  turn({
+    source: 'instagram',
+    settings: { tenantName: 'Пробний кадр (demo)', agencyConfig: AGENCY, profile: 'agency', timezone: 'Europe/Kyiv' },
+    ...over,
+  });
+
+describe('EngagementService.decide: what happened before the agent joined (stage 5a)', () => {
+  it('reads on first contact, gives the screen the background, and records both for the trace', async () => {
+    const t = setup({ background: BACKGROUND, firstContact: { status: 'read', kind: 'client' } });
+    const decision = await t.service.decide(agencyTurn());
+
+    expect(t.firstContact.ensure).toHaveBeenCalledWith({
+      tenantId: 't1',
+      customerId: CUSTOMER,
+      mode: 'live',
+      source: 'instagram',
+      timezone: 'Europe/Kyiv',
+      agency: { name: 'Пробний кадр (demo)', services: expect.arrayContaining([expect.any(String)]) },
+    });
+    expect(t.backgrounds.forContact).toHaveBeenCalledWith('t1', CUSTOMER);
+    expect(t.screen.classify.mock.calls[0][0].background).toBe(BACKGROUND);
+    expect(decision).toMatchObject({
+      answer: true,
+      rule: 'screen',
+      background: { id: 'bg-1', kind: 'client', stage: 'offer_made', source: 'batch', readAt: '2026-12-06T10:00:00.000Z' },
+      firstContact: { status: 'read', ms: expect.any(Number) },
+    });
+  });
+
+  it('reads nothing for a turn the rules silence', async () => {
+    const t = setup({ facts: { agent_standing: 'mute', agent_standing_reason: 'team_no' }, background: BACKGROUND });
+    await expect(t.service.decide(agencyTurn())).resolves.toMatchObject({ answer: false, rule: 'muted' });
+    expect(t.firstContact.ensure).not.toHaveBeenCalled();
+    expect(t.backgrounds.forContact).not.toHaveBeenCalled();
+    expect((await setup({ background: BACKGROUND }).service.decide(agencyTurn({ history: history('👍') })))).not.toHaveProperty('background');
+  });
+
+  it('a turn the rules answer gets the background too, without the screen', async () => {
+    const t = setup({ facts: { replied: true }, background: BACKGROUND });
+    const decision = await t.service.decide(agencyTurn());
+    expect(t.screen.classify).not.toHaveBeenCalled();
+    expect(decision).toMatchObject({ answer: true, rule: 'replied_before', background: { id: 'bg-1' } });
+    expect(decision).not.toHaveProperty('firstContact');
+  });
+
+  it('a silent screen verdict keeps the background on the trace', async () => {
+    const t = setup({ background: { ...BACKGROUND, kind: 'team', stage: null, summary: null }, screen: { verdict: 'team' } });
+    await expect(t.service.decide(agencyTurn())).resolves.toMatchObject({
+      answer: false,
+      verdict: 'team',
+      background: { kind: 'team' },
+    });
+  });
+
+  it("reads nothing for a store whose profile keeps no backgrounds", async () => {
+    const t = setup({ background: BACKGROUND });
+    const decision = await t.service.decide(turn());
+    expect(t.firstContact.ensure).not.toHaveBeenCalled();
+    expect(t.backgrounds.forContact).not.toHaveBeenCalled();
+    expect(t.screen.classify.mock.calls[0][0].background).toBeNull();
+    expect(decision).not.toHaveProperty('background');
+  });
+
+  it("a background that can't be loaded leaves the turn as it was", async () => {
+    const t = setup({ backgroundError: true });
+    await expect(t.service.decide(agencyTurn())).resolves.toMatchObject({ answer: true, rule: 'screen', verdict: 'client' });
+    expect(t.screen.classify.mock.calls[0][0].background).toBeNull();
+  });
 });
 
 describe('EngagementService.decide', () => {

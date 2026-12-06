@@ -1,3 +1,4 @@
+import { KIND_WORDS, LABEL_ONLY, STAGE_WORDS, type ContactBackgroundView } from '../../../contact-backgrounds/background-kinds';
 import type { LeadBriefView } from '../../../leads/lead-brief.service';
 import { localTime } from '../../prompt/turn-context';
 import { describeBrief, KIND_LABELS, requiredOpen } from './agency-brief';
@@ -12,6 +13,44 @@ function dayOf(d: Date | null, timezone: string): string {
   } catch {
     return format('Europe/Kyiv');
   }
+}
+
+/** «3 грудня 2025 р.» in the store's timezone: a background may be from another year. */
+function dayWithYear(d: Date, timezone: string): string {
+  const format = (timeZone: string) =>
+    new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'long', year: 'numeric', timeZone }).format(d);
+  try {
+    return format(timezone);
+  } catch {
+    return format('Europe/Kyiv');
+  }
+}
+
+/**
+ * The contact's earlier conversation with the agency, from before the agent answered there (stage 5a): who they looked
+ * like, how far it went, the summary, what was said or settled and what was left open. Background, not facts: the
+ * prompt's «Before you joined» says how to use it. A label-only kind (team, personal, spam, unclear) says who they
+ * looked like and no more.
+ */
+export function backgroundLines(background: ContactBackgroundView, timezone: string): string[] {
+  const when =
+    `read on ${dayWithYear(background.readAt, timezone)}` +
+    (background.lastMessageAt ? `; their last message then was on ${dayWithYear(background.lastMessageAt, timezone)}` : '');
+  if (LABEL_ONLY.has(background.kind)) {
+    return [
+      `- Before you joined: this contact's earlier Instagram conversation with the agency (${when}) looked like ` +
+        `${KIND_WORDS[background.kind]}; nothing more was kept.`,
+    ];
+  }
+  const parts = [
+    `- Before you joined (see «Before you joined»): this contact's earlier Instagram conversation with the agency (${when}). ` +
+      `They looked like ${KIND_WORDS[background.kind]}.`,
+  ];
+  if (background.stage) parts.push(`Where it stood: ${STAGE_WORDS[background.stage]}.`);
+  if (background.summary) parts.push(`Summary: «${background.summary}».`);
+  if (background.agreed.length > 0) parts.push(`Said or settled then: ${background.agreed.map((a) => `«${a}»`).join('; ')}.`);
+  if (background.open.length > 0) parts.push(`Left open: ${background.open.map((o) => `«${o}»`).join('; ')}.`);
+  return [parts.join(' ')];
 }
 
 /** What the turn context says about the team (stage 3c): the open question, new answers, this contact's facts. */
@@ -66,9 +105,9 @@ function teamLines(team: TeamContext, date: (d: Date | null) => string): string[
 
 /**
  * The agency's per-turn context, appended after the history as a system message: the brief so far and what is
- * missing, whether it (or an earlier one) already went to the team, the «що входить» texts already sent, a campaign
- * code word in their message, and the team's question, answers and facts about this contact. Kept out of the prompt
- * so the prompt stays cacheable.
+ * missing, whether it (or an earlier one) already went to the team, what their conversation before the agent joined
+ * showed (stage 5a), the «що входить» texts already sent, a campaign code word in their message, and the team's
+ * question, answers and facts about this contact. Kept out of the prompt so the prompt stays cacheable.
  */
 export function buildAgencyTurnContext(opts: {
   now: Date;
@@ -80,6 +119,8 @@ export function buildAgencyTurnContext(opts: {
   /** What the contact wrote since the last reply. */
   trailingWords: string;
   team?: TeamContext;
+  /** The contact's earlier conversation, from before the agent joined (stage 5a). */
+  background?: ContactBackgroundView | null;
 }): string {
   const { brief, earlier, config } = opts;
   const date = (d: Date | null) => dayOf(d, opts.timezone);
@@ -104,6 +145,7 @@ export function buildAgencyTurnContext(opts: {
         `${services})${earlier.summary ? `: ${earlier.summary}` : ''}. Don't ask again what it already holds.`,
     );
   }
+  if (opts.background) lines.push(...backgroundLines(opts.background, opts.timezone));
   if (brief && brief.detailsSent.length > 0) {
     lines.push(`- «Що входить» already sent in this conversation: ${brief.detailsSent.join(', ')}. Don't send those again.`);
   }

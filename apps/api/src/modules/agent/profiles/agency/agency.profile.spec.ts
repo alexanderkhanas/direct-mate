@@ -8,7 +8,9 @@ import { call, SETTINGS, text, USAGE } from '../../__fixtures__/shop-turn';
 import type { AgentStoreSettings } from '../../store-settings.service';
 import { AgentProfileRegistry } from '../profile-registry';
 import type { ShopProfile } from '../shop.profile';
+import type { ContactBackgroundView } from '../../../contact-backgrounds/background-kinds';
 import { AGENCY_MANAGER_MARKER, AgencyProfile } from './agency.profile';
+import { backgroundLines } from './agency-turn-context';
 
 // The agency profile through the real AgentService with a scripted model: tools, guard, silence and the retry are
 // the real code; the brief lives in memory.
@@ -47,6 +49,7 @@ function buildAgent(
     brief?: LeadBriefView | null;
     team?: Partial<TeamTurnState>;
     askCheck?: AskCheck;
+    background?: ContactBackgroundView | null;
   } = {},
 ) {
   let brief = opts.brief ?? null;
@@ -63,6 +66,7 @@ function buildAgent(
     askCheck: jest.fn(async (): Promise<AskCheck> => opts.askCheck ?? { ok: true }),
     tellCheck: jest.fn(async (): Promise<TellCheck> => ({ ok: true })),
   };
+  const backgrounds = { forContact: jest.fn(async () => opts.background ?? null) };
   const config = { get: (key: string) => ({ 'agent.maxSteps': 6, 'agent.timeoutMs': 10_000 })[key] } as never;
   const agent = new AgentService(
     config,
@@ -70,9 +74,9 @@ function buildAgent(
     { load: async () => opts.settings ?? AGENCY } as never,
     { load: async () => null } as never,
     { flaggedCategories: async () => [] } as never,
-    new AgentProfileRegistry({ id: 'shop' } as unknown as ShopProfile, new AgencyProfile(briefs as never, team as never)),
+    new AgentProfileRegistry({ id: 'shop' } as unknown as ShopProfile, new AgencyProfile(briefs as never, team as never, backgrounds as never)),
   );
-  return { agent, briefs, team };
+  return { agent, briefs, team, backgrounds };
 }
 
 const run = (
@@ -273,6 +277,67 @@ describe('AgencyProfile through AgentService', () => {
       expect(result.reply).toBe('Уточнила в команди: LinkedIn ведемо, від 14 000 грн на місяць.');
       const context = String((model.doGenerateCalls[0].prompt as Array<{ content: unknown }>).at(-1)?.content);
       expect(context).toContain('The team answered your question «Чи ведемо LinkedIn?»: «Так, від 14 000 грн на місяць.»');
+    });
+  });
+
+  describe('what happened before the agent joined (stage 5a)', () => {
+    const BACKGROUND: ContactBackgroundView = {
+      id: 'bg-1',
+      externalUserId: 'igsid-1',
+      username: null,
+      kind: 'client',
+      stage: 'offer_made',
+      waitingOn: 'contact',
+      lastFrom: 'agency',
+      summary: 'Кавʼярня, хочуть TikTok з нуля. Менеджер назвав 15 000 грн на місяць.',
+      agreed: ['15 000 грн на місяць за TikTok, якщо почнуть до кінця місяця'],
+      open: ['Чи потрібна зйомка'],
+      lastMessageAt: new Date('2026-11-14T10:00:00Z'),
+      readAt: new Date('2026-12-02T10:00:00Z'),
+      source: 'batch',
+      messagesRead: 30,
+    };
+
+    it("gives the agent the contact's earlier conversation, dated, as background", async () => {
+      const model = new MockLanguageModelV4({ doGenerate: [text('Раді, що ви повернулися! Коли вам зручно зідзвонитися?')] });
+      const { agent, backgrounds } = buildAgent(model, { background: BACKGROUND });
+      await run(agent, [{ role: 'customer', text: 'Добрий день, ми готові' }]);
+      expect(backgrounds.forContact).toHaveBeenCalledWith('t1', 'u1');
+      const context = String((model.doGenerateCalls[0].prompt as Array<{ content: unknown }>).at(-1)?.content);
+      expect(context).toContain(
+        "- Before you joined (see «Before you joined»): this contact's earlier Instagram conversation with the agency " +
+          '(read on 2 грудня 2026 р.; their last message then was on 14 листопада 2026 р.). They looked like a prospective client.',
+      );
+      expect(context).toContain('Where it stood: the agency had named a price or sent what a service includes.');
+      expect(context).toContain('Summary: «Кавʼярня, хочуть TikTok з нуля. Менеджер назвав 15 000 грн на місяць.»');
+      expect(context).toContain('Said or settled then: «15 000 грн на місяць за TikTok, якщо почнуть до кінця місяця».');
+      expect(context).toContain('Left open: «Чи потрібна зйомка».');
+    });
+
+    it("a price from the summary is no source: the guard still asks for the sheet's or the team's", async () => {
+      const model = new MockLanguageModelV4({
+        doGenerate: [text('Так, 15 000 грн на місяць, як домовлялись.'), text('Уточнимо деталі на дзвінку. Коли вам зручно?')],
+      });
+      const { agent } = buildAgent(model, { background: BACKGROUND });
+      const result = await run(agent, [{ role: 'customer', text: 'Добрий день, ми готові починати' }]);
+      expect(result.attempts[0].grounding.map((v) => v.kind)).toContain('price');
+      expect(result.reply).toBe('Уточнимо деталі на дзвінку. Коли вам зручно?');
+    });
+
+    it('no background, no line', async () => {
+      const model = new MockLanguageModelV4({ doGenerate: [text('Вітаю! Розкажіть про ваш бізнес.')] });
+      const { agent } = buildAgent(model);
+      await run(agent);
+      expect(String((model.doGenerateCalls[0].prompt as Array<{ content: unknown }>).at(-1)?.content)).not.toContain('Before you joined');
+    });
+
+    it('a label-only background says who they looked like and nothing more', () => {
+      const lines = backgroundLines({ ...BACKGROUND, kind: 'team', stage: null, summary: null, agreed: [], open: [] }, 'Europe/Kyiv');
+      expect(lines).toEqual([
+        "- Before you joined: this contact's earlier Instagram conversation with the agency (read on 2 грудня 2026 р.; " +
+          "their last message then was on 14 листопада 2026 р.) looked like the agency's own team, an actor or a contractor " +
+          'talking about work; nothing more was kept.',
+      ]);
     });
   });
 

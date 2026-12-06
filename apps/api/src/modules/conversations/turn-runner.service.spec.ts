@@ -484,8 +484,9 @@ describe('TurnRunner: the agency profile', () => {
     const agency = setup({ settings: AGENCY });
     const result = await agency.run('live');
     expect(result).toMatchObject({ status: 'replied', engagement: { rule: 'screen', verdict: 'client' } });
+    // The source too: the read on first contact runs only for a real Instagram turn (stage 5a).
     expect(agency.engagement.decide).toHaveBeenCalledWith(
-      expect.objectContaining({ tenantId: 't1', conversationId: 'c1', customerId: 'u1', mode: 'live' }),
+      expect.objectContaining({ tenantId: 't1', conversationId: 'c1', customerId: 'u1', mode: 'live', source: expect.any(String) }),
     );
     expect(agency.agent.runTurn).toHaveBeenCalled();
 

@@ -5,6 +5,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { TestingModule } from '../testing/testing.module';
 import { AgentModule } from '../agent/agent.module';
 import { TeamQuestionsModule } from '../team-questions/team-questions.module';
+import { ContactBackgroundsModule } from '../contact-backgrounds/contact-backgrounds.module';
 import { CryptoService } from '../../common/crypto.service';
 import { GraphHistoryClient } from './history/graph-history.client';
 import { HistoryImportService } from './history/history-import.service';
@@ -16,7 +17,15 @@ import { OnboardingService } from './onboarding.service';
 import { TestChatService } from './test-chat.service';
 
 @Module({
-  imports: [ConversationsModule, CustomerMediaModule, NotificationsModule, TestingModule, AgentModule, TeamQuestionsModule],
+  imports: [
+    ConversationsModule,
+    CustomerMediaModule,
+    NotificationsModule,
+    TestingModule,
+    AgentModule,
+    TeamQuestionsModule,
+    ContactBackgroundsModule,
+  ],
   controllers: [OnboardingController],
   providers: [
     OnboardingReadiness,

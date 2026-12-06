@@ -105,6 +105,12 @@ export interface ProfileRunner {
    * the runner sends no welcome line and no first-reply note, and the agent greets in its own words.
    */
   announceSwitch?: boolean;
+  /**
+   * What happened in the store's Direct before the agent joined (stage 5a): the setup's history import reads the
+   * store's newest conversations into backgrounds instead of the shop's tone and terms, a contact the batch didn't
+   * cover is read when they first write (`FirstContactReader`), and the screen and the agent are given the background.
+   */
+  contactBackgrounds?: boolean;
 }
 
 const AGENCY_FIRST_REPLY_NOTE =
@@ -126,6 +132,7 @@ const PROFILE_RUNNER = new Map<string, ProfileRunner>([
       mustBeReady: true,
       firstReplyNote: AGENCY_FIRST_REPLY_NOTE,
       announceSwitch: true,
+      contactBackgrounds: true,
     },
   ],
 ]);

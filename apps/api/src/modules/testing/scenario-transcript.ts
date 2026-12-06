@@ -1,4 +1,5 @@
 import { describeLook } from '../catalog/attributes/product-attributes';
+import type { ScenarioBackground } from '../../scripts/scenarios/types';
 import type { AssertionResult } from './scenario-assertions';
 import type { ScenarioTurnLog } from './scenario-runner.service';
 
@@ -12,6 +13,8 @@ export interface ScenarioRunLog {
   expectedFailure: string | null;
   timestamp: string;
   turns: ScenarioTurnLog[];
+  /** The contact's conversation before the agent joined, as the scenario seeded it (stage 5a). */
+  background?: ScenarioBackground;
 }
 
 /** The facts a turn expected that didn't match: where to look first. */
@@ -29,6 +32,18 @@ export function flagLine(a: AssertionResult): string {
 }
 
 const quote = (text: string): string[] => text.split('\n').map((line) => (line ? `> ${line}` : '>'));
+
+/** «Before the agent joined»: the background a scenario seeded, as the screen and the agent were given it. */
+function renderBackground(b: ScenarioBackground): string[] {
+  const head = [b.kind, b.stage, b.waitingOn && `waiting on ${b.waitingOn}`].filter(Boolean).join(', ');
+  return [
+    '',
+    `Before the agent joined (seeded, last message ${b.lastMessageDaysAgo ?? 30} days ago): ${head}`,
+    ...(b.summary ? [`- Summary: ${b.summary}`] : []),
+    ...(b.agreed?.length ? [`- Said or settled: ${b.agreed.join('; ')}`] : []),
+    ...(b.open?.length ? [`- Left open: ${b.open.join('; ')}`] : []),
+  ];
+}
 
 function renderTurn(t: ScenarioTurnLog): string[] {
   const out: string[] = [];
@@ -157,6 +172,7 @@ export function renderTranscript(runs: ScenarioRunLog[], meta: { label: string; 
     out.push('', '---', '', `## ${run.scenario}`, '', `**${run.name}**`);
     if (run.description) out.push('', run.description);
     if (run.expectedFailure) out.push('', `Known issue: ${run.expectedFailure}`);
+    if (run.background) out.push(...renderBackground(run.background));
     for (const turn of run.turns) out.push(...renderTurn(turn));
   }
   return `${out.join('\n')}\n`;

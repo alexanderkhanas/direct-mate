@@ -14,7 +14,7 @@ import { TeamQuestionsService, type TeamAnswerOutcome } from '../team-questions/
 import { AgentStoreSettingsService } from '../agent/store-settings.service';
 import { draftForModel } from '../agent/tools/order.tools';
 import type { AgentUsage, AttemptReport } from '../agent/agent.types';
-import type { SimulatorScenario } from '../../scripts/scenarios/types';
+import type { ScenarioBackground, SimulatorScenario } from '../../scripts/scenarios/types';
 import {
   AssertionResult,
   evaluateExpect,
@@ -410,6 +410,8 @@ export class ScenarioRunner {
     );
     await this.dataSource.query(`DELETE FROM team_questions WHERE conversation_id IN (${conversations})`, params);
     await this.dataSource.query(`DELETE FROM team_notices WHERE conversation_id IN (${conversations})`, params);
+    // A background a scenario seeded for this contact (stage 5a).
+    await this.dataSource.query(`DELETE FROM contact_backgrounds WHERE external_user_id = $1 AND tenant_id = $2`, params);
     await this.dataSource.query(`DELETE FROM messages WHERE conversation_id IN (${conversations})`, params);
     await this.dataSource.query(`DELETE FROM conversation_state WHERE conversation_id IN (${conversations})`, params);
     await this.dataSource.query(
@@ -435,6 +437,46 @@ export class ScenarioRunner {
               agent_standing_at = CASE WHEN $4::text IS NULL THEN NULL ELSE now() END
         WHERE id = $1 AND tenant_id = $2`,
       [customer.id, tenantId, contact.username ?? null, standing, reason],
+    );
+    if (contact.background) await this.seedBackground(tenantId, identity, contact.username ?? null, contact.background);
+  }
+
+  /**
+   * The contact's conversation before the agent joined (`contact.background`, stage 5a), kept as the setup's read
+   * would have kept it: read a day ago, their last message then `lastMessageDaysAgo` days ago.
+   */
+  private async seedBackground(
+    tenantId: string,
+    identity: ScenarioIdentity,
+    username: string | null,
+    background: ScenarioBackground,
+  ): Promise<void> {
+    const days = background.lastMessageDaysAgo ?? 30;
+    await this.dataSource.query(
+      `INSERT INTO contact_backgrounds
+         (tenant_id, channel, external_user_id, username, kind, stage, waiting_on, last_from, summary, agreed, open_items,
+          last_message_at, thread_updated_at, messages_read, source, model, read_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb,
+               now() - make_interval(days => $12), now() - make_interval(days => $12), 0, 'batch', 'scenario', now() - interval '1 day')
+       ON CONFLICT (tenant_id, channel, external_user_id) DO UPDATE SET
+         username = EXCLUDED.username, kind = EXCLUDED.kind, stage = EXCLUDED.stage, waiting_on = EXCLUDED.waiting_on,
+         last_from = EXCLUDED.last_from, summary = EXCLUDED.summary, agreed = EXCLUDED.agreed, open_items = EXCLUDED.open_items,
+         last_message_at = EXCLUDED.last_message_at, thread_updated_at = EXCLUDED.thread_updated_at, source = EXCLUDED.source,
+         model = EXCLUDED.model, read_at = EXCLUDED.read_at, hidden_at = NULL, updated_at = now()`,
+      [
+        tenantId,
+        identity.channel,
+        identity.externalUserId,
+        username,
+        background.kind,
+        background.stage ?? null,
+        background.waitingOn ?? null,
+        background.waitingOn === 'agency' ? 'contact' : 'agency',
+        background.summary ?? null,
+        JSON.stringify(background.agreed ?? []),
+        JSON.stringify(background.open ?? []),
+        days,
+      ],
     );
   }
 

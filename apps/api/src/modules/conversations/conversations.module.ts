@@ -19,6 +19,7 @@ import { LeadsModule } from '../leads/leads.module';
 import { OrdersModule } from '../orders/orders.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { TeamQuestionsModule } from '../team-questions/team-questions.module';
+import { ContactBackgroundsModule } from '../contact-backgrounds/contact-backgrounds.module';
 import { TurnRunner } from './turn-runner.service';
 import { HistoryBuilder } from './history.builder';
 import { MediaContextResolver } from './media-context.resolver';
@@ -45,6 +46,7 @@ import { EngagementController } from './engagement/engagement.controller';
     OrdersModule,
     NotificationsModule,
     TeamQuestionsModule,
+    ContactBackgroundsModule,
   ],
   controllers: [ConversationsController, ConversationReplyController, EngagementController],
   providers: [

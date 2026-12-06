@@ -33,15 +33,24 @@ const limitsSchema = z
   .catch({});
 
 /**
+ * An agency store reads more (stage 5a): about three months of a small agency's Direct, every conversation, so the
+ * agent knows what happened before it joined.
+ */
+export const AGENCY_LIMITS: HistoryLimits = { conversations: 100, messagesPerConversation: 100 };
+
+/**
  * How much of a store's Instagram history the import reads:
  * `store_configs.flow_config.historyImport`, e.g. `{ "messagesPerConversation": 100 }`.
- * A missing or malformed number falls back to the default; one past the
+ * A missing or malformed number falls back to the default (`defaults`: the shop's unless given); one past the
  * ceiling is held at the ceiling.
  */
-export function historyLimits(raw: unknown): HistoryLimits {
+export function historyLimits(
+  raw: unknown,
+  defaults: HistoryLimits = { conversations: DEFAULT_CONVERSATIONS, messagesPerConversation: DEFAULT_MESSAGES_PER_CONVERSATION },
+): HistoryLimits {
   const parsed = limitsSchema.parse(raw ?? {});
   return {
-    conversations: parsed.conversations ?? DEFAULT_CONVERSATIONS,
-    messagesPerConversation: parsed.messagesPerConversation ?? DEFAULT_MESSAGES_PER_CONVERSATION,
+    conversations: parsed.conversations ?? defaults.conversations,
+    messagesPerConversation: parsed.messagesPerConversation ?? defaults.messagesPerConversation,
   };
 }

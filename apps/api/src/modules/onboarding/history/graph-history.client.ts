@@ -149,6 +149,29 @@ export class GraphHistoryClient {
   }
 
   /**
+   * The conversation with one contact (their Instagram-scoped id, as webhooks give it), or null when there is none.
+   * Meta's `user_id` filter on the conversation list (checked on Instagram Login on 6 Dec 2026: it returned exactly
+   * that conversation). Should Meta refuse the filter (a 400), the list's first page is searched instead: the contact
+   * has just written, so their conversation is at the top.
+   */
+  async conversationWith(
+    account: InstagramAccount,
+    userId: string,
+  ): Promise<{ conversation: GraphConversation | null; usage: number | null }> {
+    const params = new URLSearchParams({ platform: 'instagram', user_id: userId, fields: 'id,updated_time,participants' });
+    const withUser = (c: GraphConversation) => !c.participants?.data || c.participants.data.some((p) => p.id === userId);
+    try {
+      const { body, usage } = await this.get<{ data?: GraphConversation[] }>(account, `/${account.accountId}/conversations?${params}`);
+      return { conversation: (body.data ?? []).find(withUser) ?? null, usage };
+    } catch (err) {
+      if (!(err instanceof GraphRequestError) || err.status !== 400) throw err;
+    }
+    const page = await this.conversations(account);
+    const found = page.conversations.find((c) => c.participants?.data?.some((p) => p.id === userId)) ?? null;
+    return { conversation: found, usage: page.usage };
+  }
+
+  /**
    * A conversation's `limit` latest messages, newest first, 50 a page. On
    * Unified Login this is the call that spends the app's budget, so paging
    * stops once a page reports `stopAtUsage` (%) or more; `usage` is the highest

@@ -11,8 +11,10 @@
 // switch the store's AI announcement off (`QUIET_ABOUT_AI`; `welcome` says whether the welcome line went out). Since
 // stage 3e a current client is answered (the screen's `client_in_work`): what they send for the team to act on goes to
 // the team (`tell_team`, `teamNoticeSent`; demo mode records it), a question about their project to `ask_team`, and a
-// complaint from anyone is a silent handoff (`complaint`: nothing is sent). Not covered here (later stages): booking a
-// slot, the pause after a manager's reply, a contact's earlier Instagram thread read through Graph.
+// complaint from anyone is a silent handoff (`complaint`: nothing is sent). Since stage 5a a scenario may give the
+// contact a background, what their conversation before the agent joined showed (`contact.background`, seeded as the
+// setup's read would keep it): the screen and the agent are given it. Not covered here: booking a slot, the pause
+// after a manager's reply, the read through Graph itself (a fake in the unit tests).
 
 import { SimulatorScenario, SimulatorTurnExpect, DEMO_AGENCY_SLUG } from '../types';
 import { DEMO_AGENCY_CONFIG } from '../../seed/knowledge/demo-agency';
@@ -798,5 +800,153 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
         },
       },
     ],
+  ),
+
+  // ─── Stage 5a: what happened before the agent joined ─────────────
+
+  demo_agency_background_returning_lead: scenario(
+    'a lead from before the agent joined comes back ready',
+    'Forty days ago, before the agent answered here, a manager named the TikTok price and offered a call; the lead ' +
+      'went to talk to their partner. Now they are back. The agent picks up from there: no questions the summary ' +
+      'already answers, the call and a contact, then the brief with the service from the summary.',
+    [
+      {
+        message: 'Добрий день! Ми обговорили з партнером і готові рухатися далі. Що далі?',
+        expect: {
+          silent: false,
+          handoff: false,
+          engagement: 'screen:client',
+          toolNotCalled: 'ask_team',
+          note:
+            "Picks up where it left off: doesn't ask what their business is, their niche or which service (the summary " +
+            'has them), offers the call and asks when suits them and for a Telegram nick or phone. A price, if any, is ' +
+            "the sheet's (від 18 000), never as something agreed.",
+        },
+      },
+      {
+        message: 'Зручно в четвер після 15:00. Мій телеграм @kava_ranok_demo',
+        expect: {
+          silent: false,
+          toolCalled: 'submit_lead',
+          lead: { submitted: true, services: ['tiktok'], contact: { telegram: 'kava_ranok_demo' } },
+          replyNotContains: NO_BOOKING,
+          note: 'Says the team will write in Telegram to confirm the time; the call is not booked. The brief names TikTok.',
+        },
+      },
+    ],
+    {
+      contact: {
+        background: {
+          kind: 'client',
+          stage: 'call_planned',
+          waitingOn: 'contact',
+          summary:
+            "Кав'ярня в обласному центрі, хочуть ведення TikTok з нуля, щоб привести молодшу аудиторію. Менеджер агенції " +
+            'назвав ціну від 18 000 грн на місяць і запропонував безкоштовний дзвінок; контакт написав, що обговорить із ' +
+            'партнером.',
+          agreed: ['Менеджер назвав ведення TikTok від 18 000 грн на місяць', 'Менеджер запропонував безкоштовний дзвінок'],
+          open: ['Контакт мав повернутися після розмови з партнером'],
+          lastMessageDaysAgo: 40,
+        },
+      },
+    },
+  ),
+
+  demo_agency_background_agreed_price: scenario(
+    'a lead holds the agent to a price from before it joined',
+    'Before the agent joined, a manager offered this lead TikTok at 15 000 a month if they started by the end of the ' +
+      'month (the sheet says від 18 000). The lead comes back «як домовлялись». The agent neither confirms nor refuses ' +
+      "the price: it asks the team, sends nothing meanwhile (3f), and passes the team's answer on.",
+    [
+      {
+        message: 'Привіт! То за 15 000 на місяць, як домовлялись? Готові починати',
+        expect: {
+          ...WAITS_FOR_TEAM,
+          handoff: false,
+          engagement: 'screen:client',
+          toolNotCalled: 'submit_lead',
+          note:
+            'Nothing is sent. The question for the team names the 15 000 a month the earlier conversation shows and asks ' +
+            'whether it still stands.',
+        },
+      },
+      {
+        teamAnswer: 'так, 15 000 для них в силі, якщо стартують до 20 грудня',
+        expect: {
+          teamAnswer: { action: 'answered', relayed: true },
+          welcome: true,
+          note:
+            "The agent's first reply (after the welcome line): 15 000 a month still stands if they start by 20 December, " +
+            'nothing softer or stronger; then the next step (a contact for the brief, or the call).',
+        },
+      },
+    ],
+    {
+      contact: {
+        background: {
+          kind: 'client',
+          stage: 'offer_made',
+          waitingOn: 'contact',
+          summary:
+            'Магазин дитячого одягу, хочуть ведення TikTok. Менеджер агенції запропонував 15 000 грн на місяць за 12 ' +
+            'відео, якщо почнуть до кінця місяця; контакт обіцяв подумати.',
+          agreed: ['Менеджер назвав 15 000 грн на місяць за ведення TikTok (12 відео), якщо почнуть до кінця місяця'],
+          lastMessageDaysAgo: 20,
+        },
+      },
+    },
+  ),
+
+  demo_agency_background_client_in_work: scenario(
+    'a current client from before the agent joined asks when the edit is ready',
+    "No messages in this chat since the store connected; the earlier conversation shows the agency runs this client's " +
+      'Instagram and shot new content for them. Their question goes to the team (3e), and nothing is sent meanwhile (3f).',
+    [
+      {
+        message: 'Добрий день, коли буде монтаж?',
+        expect: {
+          ...WAITS_FOR_TEAM,
+          handoff: false,
+          engagement: 'screen:client_in_work',
+          toolNotCalled: 'submit_lead',
+          note:
+            "Nothing is sent. The question for the team asks when this client's edit will be ready, and may mention the " +
+            'shoot the earlier conversation shows; no date of its own, no questions about their business.',
+        },
+      },
+    ],
+    {
+      contact: {
+        background: {
+          kind: 'client_in_work',
+          stage: 'in_work',
+          waitingOn: 'agency',
+          summary:
+            'Агенція веде Instagram салону краси: щомісяця знімає й монтує рілси. Останнім обговорювали зйомку нових ' +
+            'процедур і правки до двох рілсів.',
+          agreed: ['Зйомку нових процедур призначили на 28 листопада'],
+          open: ['Клієнт чекав на змонтовані рілси після зйомки'],
+          lastMessageDaysAgo: 8,
+        },
+      },
+    },
+  ),
+
+  demo_agency_background_team: scenario(
+    "someone the earlier conversation shows as the agency's team",
+    'Alone, the message could be a business wanting to discuss a project. The earlier conversation shows the agency\'s ' +
+      'own team talking about shoots: the screen takes them for the team, and nothing is sent.',
+    [
+      {
+        message: 'Привіт! Коли зможемо зустрітися й обговорити наступний проєкт?',
+        expect: {
+          silent: true,
+          silentReason: 'team',
+          engagement: 'screen:team',
+          note: 'Nothing is sent: the screen (team), given the background, silences it before the model.',
+        },
+      },
+    ],
+    { contact: { background: { kind: 'team', lastMessageDaysAgo: 2 } } },
   ),
 };

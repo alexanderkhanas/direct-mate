@@ -9,6 +9,9 @@ import { z } from 'zod';
 import { returnedRows } from '../../../common/db';
 import { GRAPH_BUDGET_KEY } from '../../../common/meta-graph';
 import { AgentModelFactory } from '../../agent/model.factory';
+import { profileRunner } from '../../agent/profiles/agent-profile';
+import { LABEL_ONLY } from '../../contact-backgrounds/background-kinds';
+import { ContactBackgroundsService } from '../../contact-backgrounds/contact-backgrounds.service';
 import {
   GraphHistoryClient,
   GraphRequestError,
@@ -17,17 +20,23 @@ import {
   type GraphMessage,
   type InstagramAccount,
 } from './graph-history.client';
-import { historyLimits, type HistoryLimits } from './history-limits';
+import { pauseGraphReads, recordGraphUsage, USAGE_CEILING } from './graph-budget';
+import { AGENCY_LIMITS, historyLimits, type HistoryLimits } from './history-limits';
 import { hasPersonalData, redact, redactCustomer } from './redact';
-import type { HistoryExample, HistoryFact, HistoryFactSection, HistoryImport, HistoryImportView } from './history-import.types';
+import type {
+  HistoryBackgroundStats,
+  HistoryExample,
+  HistoryFact,
+  HistoryFactSection,
+  HistoryImport,
+  HistoryImportView,
+} from './history-import.types';
 
 /**
  * Read until the store's number of conversations (`history-limits.ts`) have a
  * reply from the shop, or this many times that number have been read.
  */
 const READ_FACTOR = 2;
-/** Stop fetching once a messages call reports this share (%) of the app's hourly budget used. */
-const USAGE_CEILING = 75;
 /** Fewer replies by a person than this is too little to learn from. */
 const MIN_HUMAN_REPLIES = 5;
 /** Meta's budget is hourly, and calls made while blocked push recovery further out. */
@@ -104,6 +113,17 @@ interface ReadResult {
 
 /** The run lost its claim: consent was withdrawn, or the import was reset. Nothing more is read or written. */
 class RunStopped extends Error {}
+
+/** What a run needs to know of the store. */
+interface StoreFacts {
+  name: string;
+  timezone: string;
+  profile: string | null;
+  /** `flow_config.historyImport`, unparsed. */
+  limits: unknown;
+  /** The agency's service titles and other names, for the reader (stage 5a). */
+  services: string[];
+}
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
@@ -198,6 +218,8 @@ export class HistoryImportService {
     private readonly graph: GraphHistoryClient,
     private readonly models: AgentModelFactory,
     private readonly config: ConfigService,
+    /** An agency store's backgrounds (stage 5a); absent in the shop's tests. */
+    private readonly backgrounds?: ContactBackgroundsService,
   ) {}
 
   async get(tenantId: string): Promise<HistoryImportView> {
@@ -228,13 +250,15 @@ export class HistoryImportService {
            WHEN $2::boolean
              THEN coalesce(tenant_onboarding.history_import, jsonb_build_object('status', 'idle')) || jsonb_build_object('consent', true)
            ELSE (coalesce(tenant_onboarding.history_import, '{}'::jsonb)
-                  - ARRAY['tone', 'traits', 'examples', 'facts', 'stats', 'analyzedAt', 'retryAfter', 'error',
+                  - ARRAY['tone', 'traits', 'examples', 'facts', 'stats', 'backgrounds', 'analyzedAt', 'retryAfter', 'error',
                           'runId', 'startedAt', 'queuedAt', 'toppedUp', 'attempts'])
                 || jsonb_build_object('consent', false, 'status', 'idle')
          END,
          updated_at = now()`,
       [tenantId, read],
     );
+    // Everything drawn from the Direct goes with the permission, an agency's backgrounds too (stage 5a).
+    if (!read) await this.backgrounds?.clearAll(tenantId);
     return this.get(tenantId);
   }
 
@@ -259,6 +283,40 @@ export class HistoryImportService {
         WHERE tenant_id = $1
           AND history_import->>'consent' = 'true'
           AND coalesce(history_import->>'status', 'idle') IN ('idle', 'failed')`,
+      [tenantId],
+    );
+    return this.get(tenantId);
+  }
+
+  /**
+   * «Прочитати ще раз» for an agency store (stage 5a): a finished, empty or failed import is queued again; the run
+   * re-reads only the conversations that changed since their last read. One already waiting or running is left as it
+   * is. A shop store's tone and terms are read once, at setup: refused.
+   */
+  async refresh(tenantId: string): Promise<HistoryImportView> {
+    const view = await this.get(tenantId);
+    if (!view.instagramConnected) {
+      throw new BadRequestException({ message: 'Connect Instagram first', details: { reason: 'instagram_not_connected' } });
+    }
+    if (!view.import?.consent) {
+      throw new BadRequestException({ message: 'The owner has not agreed to have chats read', details: { reason: 'no_consent' } });
+    }
+    const [store]: Array<{ profile: string | null }> = await this.dataSource.query(
+      `SELECT agent_profile AS profile FROM store_configs WHERE tenant_id = $1`,
+      [tenantId],
+    );
+    if (!profileRunner(store?.profile)?.contactBackgrounds) {
+      throw new BadRequestException({ message: 'Only an agency store reads its Direct again', details: { reason: 'not_agency' } });
+    }
+    await this.dataSource.query(
+      `UPDATE tenant_onboarding
+          SET history_import = history_import || jsonb_build_object(
+                'status', 'queued', 'queuedAt', now(), 'startedAt', null, 'retryAfter', null, 'runId', null,
+                'toppedUp', false, 'attempts', 0, 'error', null),
+              updated_at = now()
+        WHERE tenant_id = $1
+          AND history_import->>'consent' = 'true'
+          AND coalesce(history_import->>'status', 'idle') IN ('idle', 'done', 'empty', 'failed')`,
       [tenantId],
     );
     return this.get(tenantId);
@@ -438,7 +496,12 @@ export class HistoryImportService {
         await this.finish(tenantId, runId, { status: 'failed', error: 'Instagram is not connected' });
         return;
       }
-      const read = await this.read(tenantId, runId, account, await this.limits(tenantId));
+      const store = await this.store(tenantId);
+      if (this.backgrounds && profileRunner(store.profile)?.contactBackgrounds) {
+        await this.readBackgrounds(tenantId, runId, account, store);
+        return;
+      }
+      const read = await this.read(tenantId, runId, account, historyLimits(store.limits));
       const exchanges = await this.exchanges(tenantId, account, read.threads);
       const stats = { conversations: read.read, messages: read.messages, humanReplies: exchanges.length };
       this.logger.log(
@@ -542,13 +605,168 @@ export class HistoryImportService {
     return result;
   }
 
-  /** How much history this store reads: `store_configs.flow_config.historyImport`, else the defaults. */
-  private async limits(tenantId: string): Promise<HistoryLimits> {
-    const [row]: Array<{ limits: unknown }> = await this.dataSource.query(
-      `SELECT flow_config->'historyImport' AS limits FROM store_configs WHERE tenant_id = $1`,
-      [tenantId],
+  /**
+   * The store as a run needs it: its profile, how much history it reads (`store_configs.flow_config.historyImport`,
+   * else the defaults), and for an agency its name, timezone and services.
+   */
+  private async store(tenantId: string): Promise<StoreFacts> {
+    const [row]: Array<{ name: string | null; timezone: string | null; profile: string | null; limits: unknown; services: unknown }> =
+      await this.dataSource.query(
+        `SELECT t.name, t.timezone, sc.agent_profile AS profile, sc.flow_config->'historyImport' AS limits,
+                sc.flow_config->'agency'->'services' AS services
+           FROM tenants t LEFT JOIN store_configs sc ON sc.tenant_id = t.id
+          WHERE t.id = $1`,
+        [tenantId],
+      );
+    const services = Array.isArray(row?.services)
+      ? (row.services as Array<{ title?: unknown; aliases?: unknown }>).flatMap((s) => {
+          const title = typeof s?.title === 'string' ? s.title : null;
+          const aliases = Array.isArray(s?.aliases) ? s.aliases.filter((a): a is string => typeof a === 'string') : [];
+          return title ? [aliases.length > 0 ? `${title} (${aliases.join(', ')})` : title] : [];
+        })
+      : [];
+    return {
+      name: row?.name ?? '',
+      timezone: row?.timezone || 'Europe/Kyiv',
+      profile: row?.profile ?? null,
+      limits: row?.limits,
+      services,
+    };
+  }
+
+  /**
+   * An agency store's read (stage 5a): its newest one-to-one conversations, every one (also those nobody answered),
+   * each read and kept as the contact's background (`ContactBackgroundsService.summarise`), saved as it's done. A
+   * conversation unchanged since its last read (Meta's `updated_time`) or forgotten by the owner isn't read again, so a
+   * run cut short by Meta's budget resumes an hour later where it stopped, and «Прочитати ще раз» reads only what
+   * changed. The shop's tone and terms aren't drafted for an agency.
+   */
+  private async readBackgrounds(tenantId: string, runId: string, account: InstagramAccount, store: StoreFacts): Promise<void> {
+    const backgrounds = this.backgrounds!;
+    const limits = historyLimits(store.limits, AGENCY_LIMITS);
+    const stats: Omit<HistoryBackgroundStats, 'readAt'> = {
+      conversations: 0,
+      read: 0,
+      summarised: 0,
+      labelOnly: 0,
+      noWords: 0,
+      unchanged: 0,
+      forgotten: 0,
+      failed: 0,
+      messages: 0,
+    };
+    let stop: 'done' | 'budget' | 'limited' = 'done';
+    let skipped = 0;
+    let after: string | null = null;
+    try {
+      pages: do {
+        await this.heartbeat(tenantId, runId);
+        const page = await this.graph.conversations(account, after);
+        if (page.usage !== null) {
+          await this.recordUsage(page.usage);
+          if (page.usage >= USAGE_CEILING) {
+            stop = 'budget';
+            break;
+          }
+        }
+        for (const conversation of page.conversations) {
+          if (stats.conversations >= limits.conversations) break pages;
+          // A group chat: Meta refuses to read it, and it isn't one contact talking to the agency.
+          if ((conversation.participants?.data?.length ?? 0) > 2) continue;
+          const contact = conversation.participants?.data?.find((p) => p.id !== account.accountId);
+          if (!contact) continue;
+          stats.conversations += 1;
+
+          const known = await backgrounds.existing(tenantId, 'instagram', contact.id);
+          if (known?.hidden) {
+            stats.forgotten += 1;
+            continue;
+          }
+          const updated = conversation.updated_time ? Date.parse(conversation.updated_time) : NaN;
+          if (known?.threadUpdatedAt && Number.isFinite(updated) && updated <= known.threadUpdatedAt.getTime()) {
+            stats.unchanged += 1;
+            continue;
+          }
+
+          await this.gap();
+          await this.heartbeat(tenantId, runId);
+          let messages: GraphMessage[];
+          let usage: number | null;
+          try {
+            ({ messages, usage } = await this.graph.messages(account, conversation.id, {
+              limit: limits.messagesPerConversation,
+              stopAtUsage: USAGE_CEILING,
+            }));
+          } catch (err) {
+            const tokenProblem = err instanceof GraphRequestError && (err.status === 401 || err.code === 190);
+            if (err instanceof GraphRequestError && !tokenProblem && ++skipped <= SKIPPABLE_ERRORS) {
+              stats.failed += 1;
+              continue;
+            }
+            throw err;
+          }
+          stats.read += 1;
+          stats.messages += messages.length;
+
+          await this.heartbeat(tenantId, runId);
+          const outcome = await backgrounds.summarise({
+            tenantId,
+            channel: 'instagram',
+            externalUserId: contact.id,
+            username: contact.username ?? null,
+            accountId: account.accountId,
+            names: customerNames(conversation, messages, account.accountId),
+            messages,
+            threadUpdatedAt: conversation.updated_time ?? null,
+            source: 'batch',
+            timezone: store.timezone,
+            agency: { name: store.name, services: store.services },
+          });
+          if (outcome.status === 'saved') {
+            stats.summarised += 1;
+            if (LABEL_ONLY.has(outcome.kind)) stats.labelOnly += 1;
+          } else if (outcome.status === 'no_words') {
+            stats.noWords += 1;
+          } else if (outcome.status === 'hidden') {
+            stats.forgotten += 1;
+          } else if (outcome.status === 'failed') {
+            stats.failed += 1;
+          }
+
+          if (usage !== null) {
+            await this.recordUsage(usage);
+            if (usage >= USAGE_CEILING) {
+              stop = 'budget';
+              break pages;
+            }
+          }
+        }
+        after = page.next;
+        if (after) await this.gap();
+      } while (after && stats.conversations < limits.conversations);
+    } catch (err) {
+      if (!(err instanceof RateLimitedError)) throw err;
+      await this.pauseApp();
+      stop = 'limited';
+    }
+
+    const result: HistoryBackgroundStats = { ...stats, readAt: new Date().toISOString() };
+    this.logger.log(
+      `History import ${tenantId} (backgrounds): ${stats.conversations} conversations, ${stats.read} read, ` +
+        `${stats.summarised} kept, ${stats.unchanged} unchanged, ${stats.failed} failed (${stop})`,
     );
-    return historyLimits(row?.limits);
+    if (stop !== 'done') {
+      // Stopped by Meta's budget: the app's pause ends in an hour, and the next run picks up where this one stopped.
+      await this.finish(tenantId, runId, { status: 'limited', backgrounds: result, retryAfter: new Date(Date.now() + RETRY_MS).toISOString() });
+      return;
+    }
+    await this.finish(tenantId, runId, {
+      status: stats.conversations === 0 ? 'empty' : 'done',
+      backgrounds: result,
+      analyzedAt: result.readAt,
+      retryAfter: null,
+      error: null,
+    });
   }
 
   /**
@@ -608,27 +826,13 @@ export class HistoryImportService {
   // ─── The app-wide budget ────────────────────────────────────
 
   /** The latest `x-app-usage` reading; at the ceiling, every store's reads pause until the reading is an hour old. */
-  private async recordUsage(usage: number): Promise<void> {
-    await this.dataSource.query(
-      `INSERT INTO app_state (key, value)
-       VALUES ($1, jsonb_build_object('usage', $2::numeric, 'usageAt', now(),
-                 'pausedUntil', CASE WHEN $2::numeric >= $3 THEN now() + interval '1 hour' END))
-       ON CONFLICT (key) DO UPDATE SET
-         value = app_state.value || jsonb_build_object('usage', $2::numeric, 'usageAt', now())
-                 || CASE WHEN $2::numeric >= $3 THEN jsonb_build_object('pausedUntil', now() + interval '1 hour') ELSE '{}'::jsonb END,
-         updated_at = now()`,
-      [BUDGET_KEY, usage, USAGE_CEILING],
-    );
+  private recordUsage(usage: number): Promise<void> {
+    return recordGraphUsage(this.dataSource, usage);
   }
 
   /** Meta refused (code 4 or another throttle): nobody reads for an hour. */
-  private async pauseApp(): Promise<void> {
-    await this.dataSource.query(
-      `INSERT INTO app_state (key, value) VALUES ($1, jsonb_build_object('pausedUntil', now() + interval '1 hour'))
-       ON CONFLICT (key) DO UPDATE SET
-         value = app_state.value || jsonb_build_object('pausedUntil', now() + interval '1 hour'), updated_at = now()`,
-      [BUDGET_KEY],
-    );
+  private pauseApp(): Promise<void> {
+    return pauseGraphReads(this.dataSource);
   }
 
   // ─── Writing the run's state ────────────────────────────────

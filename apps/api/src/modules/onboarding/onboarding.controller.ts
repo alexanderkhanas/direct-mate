@@ -216,6 +216,13 @@ export class OnboardingController {
     return this.history.request(user.tenantId);
   }
 
+  /** «Прочитати ще раз» (an agency store, stage 5a): read the Direct again; only conversations that changed are read. */
+  @Post('history/refresh')
+  @HttpCode(200)
+  historyRefresh(@CurrentUser() user: JwtPayload) {
+    return this.history.refresh(user.tenantId);
+  }
+
   @Post('history/apply')
   @HttpCode(200)
   async historyApply(@CurrentUser() user: JwtPayload, @Body() dto: HistoryApplyDto) {

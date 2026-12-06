@@ -79,6 +79,7 @@ function fakeGraph(
       const after = Number(new URL(url).searchParams.get('after') ?? 0);
       const page = threads.slice(after, after + 25).map((_, i) => ({
         id: `conv-${after + i}`,
+        updated_time: '2026-11-20T10:00:00Z',
         participants: {
           data: [
             { id: SHOP, username: 'lliana.store' },
@@ -112,6 +113,12 @@ interface SetupOpts {
   workerEnabled?: boolean;
   /** The store's `flow_config.historyImport`. */
   limits?: unknown;
+  /** The store's agent profile (`agency` reads backgrounds, stage 5a). */
+  profile?: string;
+  /** What the background store says it already has for a contact (by Instagram id). */
+  existing?: Record<string, { hidden?: boolean; threadUpdatedAt?: string }>;
+  /** What keeping a background returns. */
+  summarise?: (input: { externalUserId: string }) => Promise<unknown>;
 }
 
 /**
@@ -129,7 +136,10 @@ function setup(opts: SetupOpts = {}) {
     if (sql.includes('FROM messages') && sql.includes("role = 'manager'")) {
       return (params[1] as string[]).filter((id) => opts.managerMids?.includes(id)).map((mid) => ({ mid }));
     }
-    if (sql.includes("flow_config->'historyImport'")) return opts.limits === undefined ? [] : [{ limits: opts.limits }];
+    if (sql.includes("flow_config->'historyImport'")) {
+      return [{ limits: opts.limits, profile: opts.profile ?? null, name: 'Пробний кадр', timezone: 'Europe/Kyiv', services: [{ title: 'TikTok', aliases: ['тікток'] }] }];
+    }
+    if (sql.includes('SELECT agent_profile AS profile FROM store_configs')) return [{ profile: opts.profile ?? null }];
     if (sql.includes('FROM tenants t')) return [{ history_import: row, instagram: opts.connected !== false }];
     if (sql.includes("jsonb_build_object('startedAt', now())")) {
       const holds = row.runId === params[1] && row.status === 'running' && row.consent;
@@ -155,9 +165,23 @@ function setup(opts: SetupOpts = {}) {
   const graph = new GraphHistoryClient(dataSource as never, { decrypt: () => 'token' } as never);
   const model = opts.model ?? new MockLanguageModelV4({ doGenerate: [text(JSON.stringify(ANALYSIS))] });
   const config = { get: (key: string) => (key === 'historyImport.workerEnabled' ? (opts.workerEnabled ?? true) : undefined) };
-  const service = new HistoryImportService(dataSource as never, graph, { resolve: () => ({ model, providerOptions: {} }) } as never, config as never);
+  const backgrounds = {
+    existing: jest.fn(async (_tenantId: string, _channel: string, id: string) => {
+      const known = opts.existing?.[id];
+      return known ? { id: `bg-${id}`, hidden: !!known.hidden, threadUpdatedAt: known.threadUpdatedAt ? new Date(known.threadUpdatedAt) : null } : null;
+    }),
+    summarise: jest.fn(opts.summarise ?? (async (input: { externalUserId: string }) => ({ status: 'saved', id: `bg-${input.externalUserId}`, kind: 'client' }))),
+    clearAll: jest.fn(async () => undefined),
+  };
+  const service = new HistoryImportService(
+    dataSource as never,
+    graph,
+    { resolve: () => ({ model, providerOptions: {} }) } as never,
+    config as never,
+    backgrounds as never,
+  );
   service.callGapMs = 0;
-  return { service, row, budget, writes, query, model };
+  return { service, row, budget, writes, query, model, backgrounds };
 }
 
 const realFetch = global.fetch;
@@ -484,6 +508,125 @@ describe('HistoryImportService', () => {
       expect(write.sql).toMatch(/\|\| jsonb_build_object\('consent', false, 'status', 'idle'\)/);
       // No condition on the current status: running and done are reset too.
       expect(write.sql).not.toMatch(/IN \('queued', 'limited'\)/);
+      // An agency's backgrounds go with the permission (stage 5a).
+      expect(write.sql).toContain("'backgrounds'");
+      expect(t.backgrounds.clearAll).toHaveBeenCalledWith('t1');
+    });
+
+    it('setConsent(true) keeps the backgrounds', async () => {
+      const t = setup();
+      await t.service.setConsent('t1', true);
+      expect(t.backgrounds.clearAll).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('an agency store: what happened before the agent joined (stage 5a)', () => {
+    it("reads every one-to-one conversation, those nobody answered too, and keeps each as the contact's background", async () => {
+      const graph = fakeGraph(Array.from({ length: 6 }, (_, i) => thread(i, { reply: i % 2 === 0 })), { groups: [3] });
+      const t = setup({ profile: 'agency' });
+      await t.service.run('t1', t.row);
+
+      expect(graph.messageCalls()).toBe(5);
+      expect(t.backgrounds.summarise).toHaveBeenCalledTimes(5);
+      const first = t.backgrounds.summarise.mock.calls[0][0] as unknown as Record<string, unknown>;
+      expect(first).toMatchObject({
+        tenantId: 't1',
+        channel: 'instagram',
+        externalUserId: 'user-0',
+        username: 'olena0',
+        accountId: SHOP,
+        source: 'batch',
+        threadUpdatedAt: '2026-11-20T10:00:00Z',
+        timezone: 'Europe/Kyiv',
+        agency: { name: 'Пробний кадр', services: ['TikTok (тікток)'] },
+      });
+      expect(first.names).toEqual(['olena0']);
+      expect((first.messages as GraphMessage[]).map((m) => m.id)).toEqual(['s0-1', 'c0-2', 'c0-1']);
+
+      expect(t.row.status).toBe('done');
+      expect(t.row.backgrounds).toMatchObject({ conversations: 5, read: 5, summarised: 5, unchanged: 0, failed: 0, messages: 13 });
+      // The shop's tone and terms aren't drafted for an agency.
+      expect(t.model.doGenerateCalls).toHaveLength(0);
+      expect(t.row.tone).toBeUndefined();
+    });
+
+    it("skips a conversation unchanged since its last read and a contact the owner forgot, reading only the rest", async () => {
+      const graph = fakeGraph(Array.from({ length: 4 }, (_, i) => thread(i)));
+      const t = setup({
+        profile: 'agency',
+        existing: { 'user-0': { threadUpdatedAt: '2026-11-20T10:00:00Z' }, 'user-1': { hidden: true }, 'user-2': { threadUpdatedAt: '2026-11-01T00:00:00Z' } },
+      });
+      await t.service.run('t1', t.row);
+      expect(graph.calls.some((u) => /\/conv-[01]\?/.test(u))).toBe(false);
+      expect(t.backgrounds.summarise.mock.calls.map(([input]) => (input as { externalUserId: string }).externalUserId)).toEqual(['user-2', 'user-3']);
+      expect(t.row.backgrounds).toMatchObject({ conversations: 4, read: 2, unchanged: 1, forgotten: 1, summarised: 2 });
+    });
+
+    it('reads 100 conversations by default', async () => {
+      const graph = fakeGraph(Array.from({ length: 120 }, (_, i) => thread(i)));
+      const t = setup({ profile: 'agency' });
+      await t.service.run('t1', t.row);
+      expect(graph.messageCalls()).toBe(100);
+      expect(t.row.backgrounds).toMatchObject({ conversations: 100, read: 100 });
+    });
+
+    it("counts what couldn't be kept and carries on", async () => {
+      fakeGraph(Array.from({ length: 3 }, (_, i) => thread(i)));
+      const outcomes = [
+        { status: 'failed', error: 'timeout' },
+        { status: 'no_words', id: 'bg-1' },
+        { status: 'saved', id: 'bg-2', kind: 'team' },
+      ];
+      const t = setup({ profile: 'agency', summarise: async () => outcomes.shift() });
+      await t.service.run('t1', t.row);
+      expect(t.row.status).toBe('done');
+      expect(t.row.backgrounds).toMatchObject({ read: 3, failed: 1, noWords: 1, summarised: 1, labelOnly: 1 });
+    });
+
+    it("stops at Meta's budget, keeps what it read, and waits for the app's pause to end", async () => {
+      fakeGraph(Array.from({ length: 10 }, (_, i) => thread(i)), { usage: (i) => (i < 2 ? 20 : 80) });
+      const t = setup({ profile: 'agency' });
+      await t.service.run('t1', t.row);
+      expect(t.backgrounds.summarise).toHaveBeenCalledTimes(3);
+      expect(t.row.status).toBe('limited');
+      expect(t.row.retryAfter).toEqual(expect.any(String));
+      expect(t.row.backgrounds).toMatchObject({ read: 3, summarised: 3 });
+      expect(t.budget.pausedUntil).toBe('in an hour');
+    });
+
+    it("on Meta's code 4 pauses every store's reads and waits", async () => {
+      fakeGraph(Array.from({ length: 10 }, (_, i) => thread(i)), { limitAt: 2 });
+      const t = setup({ profile: 'agency' });
+      await t.service.run('t1', t.row);
+      expect(t.row.status).toBe('limited');
+      expect(t.row.backgrounds).toMatchObject({ read: 2 });
+      expect(t.budget.pausedUntil).toBe('in an hour');
+    });
+
+    it('is empty when the Direct has no one-to-one conversation', async () => {
+      fakeGraph([]);
+      const t = setup({ profile: 'agency' });
+      await t.service.run('t1', t.row);
+      expect(t.row.status).toBe('empty');
+    });
+  });
+
+  describe('«Прочитати ще раз» (stage 5a)', () => {
+    it('queues a finished import of an agency store again', async () => {
+      const t = setup({ profile: 'agency', state: { status: 'done' } });
+      await t.service.refresh('t1');
+      const write = t.writes.find((w) => w.sql.includes("'status', 'queued'"))!;
+      expect(write.sql).toContain("IN ('idle', 'done', 'empty', 'failed')");
+      expect(write.params).toEqual(['t1']);
+    });
+
+    it("refuses a shop store, and a store that hasn't allowed reading", async () => {
+      await expect(setup({ state: { status: 'done' } }).service.refresh('t1')).rejects.toMatchObject({
+        response: { details: { reason: 'not_agency' } },
+      });
+      await expect(setup({ profile: 'agency', state: { consent: false, status: 'idle' } }).service.refresh('t1')).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
     });
   });
 

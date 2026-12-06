@@ -18,6 +18,20 @@ export interface HistoryExample {
   manager: string;
 }
 
+/** An agency store's read (stage 5a): what it kept per conversation, counted. Mirrors `HistoryBackgroundStats`. */
+export interface HistoryBackgroundStats {
+  readAt: string;
+  conversations: number;
+  read: number;
+  summarised: number;
+  labelOnly: number;
+  noWords: number;
+  unchanged: number;
+  forgotten: number;
+  failed: number;
+  messages: number;
+}
+
 export interface HistoryImport {
   consent: boolean;
   status: HistoryImportStatus;
@@ -30,6 +44,8 @@ export interface HistoryImport {
   facts?: HistoryFact[];
   applied?: boolean;
   error?: string | null;
+  /** An agency store's read (stage 5a). */
+  backgrounds?: HistoryBackgroundStats;
 }
 
 /** GET /onboarding/history */
@@ -108,5 +124,14 @@ export function useStartHistoryImport() {
       // The consent is the read permission («read the Direct»): Settings and the launch step show it.
       void qc.invalidateQueries({ queryKey: ['direct-permissions'] });
     },
+  });
+}
+
+/** «Прочитати ще раз» for an agency store (stage 5a): reads its Direct again; only conversations that changed are read. */
+export function useRefreshHistory() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<HistoryImportView>('/onboarding/history/refresh').then((r) => r.data),
+    onSuccess: (view) => qc.setQueryData(HISTORY_KEY, view),
   });
 }

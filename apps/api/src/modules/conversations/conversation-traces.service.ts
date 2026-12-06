@@ -30,6 +30,10 @@ export interface PersistAgentTurnInput {
     screen?: { model: string; ms: number; error?: string };
     /** Why the agency settings don't parse (`config_invalid`). */
     detail?: string;
+    /** The contact's background the screen and the agent were given (stage 5a): its id, kind, stage, source, read time. */
+    background?: { id: string; kind: string; stage: string | null; source: string; readAt: string };
+    /** The read on first contact this turn did (stage 5a). */
+    firstContact?: { status: string; ms: number; error?: string };
   } | null;
   /**
    * The agency agent's question to its team this turn (`number` null in a dry run, which records none), the team's
@@ -105,6 +109,8 @@ export class ConversationTracesService {
             ...(input.engagement.verdict && { verdict: input.engagement.verdict }),
             ...(input.engagement.screen && input.engagement.screen),
             ...(input.engagement.detail && { detail: input.engagement.detail }),
+            ...(input.engagement.background && { background: input.engagement.background }),
+            ...(input.engagement.firstContact && { firstContact: input.engagement.firstContact }),
           }
         : null;
       await this.repo.insert({

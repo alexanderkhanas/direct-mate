@@ -67,6 +67,13 @@ export class Customer {
   @Column({ type: 'timestamptz', nullable: true })
   ownershipAskedAt!: Date | null;
 
+  /**
+   * The agency agent looked for this contact's earlier Instagram conversation once, when they first wrote (stage 5a,
+   * `FirstContactReader`), found or not. A failure leaves it unset, so the next message tries again.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  backgroundCheckedAt!: Date | null;
+
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;
 

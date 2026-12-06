@@ -488,6 +488,7 @@ async function main(): Promise<void> {
       expectedFailure: scenario.expectedFailure ?? null,
       timestamp: new Date().toISOString(),
       turns,
+      ...(scenario.contact?.background && { background: scenario.contact.background }),
     });
   }
 

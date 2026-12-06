@@ -30,6 +30,15 @@ const withStyle = (style: Partial<AgencyConfig['style']>): AgencyConfig => ({
 describe('buildAgencyPrompt', () => {
   const prompt = buildAgencyPrompt(AGENCY, CONFIG);
 
+  it('says how to use what happened before the agent joined: no repeated questions, no confirmed prices (stage 5a)', () => {
+    const section = prompt.slice(prompt.indexOf('## Before you joined'), prompt.indexOf('## Current clients'));
+    expect(prompt.indexOf('## A manager in this chat')).toBeLessThan(prompt.indexOf('## Before you joined'));
+    expect(section).toContain("Don't ask again what it already answers; save what still holds to the brief with update_brief.");
+    expect(section).toContain('Never state one as agreed or confirm it.');
+    expect(section).toContain('ask the team (ask_team, about the contact)');
+    expect(section).toContain('when it and the conversation disagree, the conversation wins');
+  });
+
   it('opens with the canary and the role, then the sections in the order of the plan', () => {
     expect(prompt.startsWith(`[${PROMPT_CANARY}] You are the AI assistant of «Пробний кадр (demo)»`)).toBe(true);
     const order = [

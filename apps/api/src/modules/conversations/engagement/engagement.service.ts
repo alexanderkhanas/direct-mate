@@ -5,8 +5,12 @@ import { ConversationStatus, MessageRole } from '@direct-mate/shared';
 import { returnedRows } from '../../../common/db';
 import type { AgentHistoryEntry } from '../../agent/agent.types';
 import { trailingCustomerWords } from '../../agent/customer-text';
-import { managerPauseHoursOf, parseAgencyConfig } from '../../agent/profiles/agency/agency-config';
+import { managerPauseHoursOf, parseAgencyConfig, type AgencyConfig } from '../../agent/profiles/agency/agency-config';
+import { profileRunner } from '../../agent/profiles/agent-profile';
 import type { AgentStoreSettings } from '../../agent/store-settings.service';
+import { backgroundTrace, type BackgroundTrace, type ContactBackgroundView } from '../../contact-backgrounds/background-kinds';
+import { ContactBackgroundsService } from '../../contact-backgrounds/contact-backgrounds.service';
+import { FirstContactReader, type FirstContactOutcome } from '../../contact-backgrounds/first-contact-reader';
 import { LeadBriefService } from '../../leads/lead-brief.service';
 import { TelegramService, type TelegramButton } from '../../notifications/telegram.service';
 import {
@@ -51,9 +55,11 @@ export interface EngagementTurn {
   conversationId: string;
   customerId: string;
   mode: 'live' | 'demo' | 'dry_run';
+  /** The trace source: the read on first contact runs only for a real Instagram turn (stage 5a). */
+  source?: string;
   /** The history the agent would get; it ends with the contact's new messages. */
   history: AgentHistoryEntry[];
-  settings: Pick<AgentStoreSettings, 'tenantName' | 'agencyConfig'>;
+  settings: Pick<AgentStoreSettings, 'tenantName' | 'agencyConfig'> & Partial<Pick<AgentStoreSettings, 'profile' | 'timezone'>>;
 }
 
 /** Whether the agent answers this turn, and which rule said so. */
@@ -72,6 +78,10 @@ export interface EngagementDecision {
    * them for a current client (`CLIENT_NOTE`).
    */
   note?: string;
+  /** The background the screen and the agent were given (stage 5a), for the trace. */
+  background?: BackgroundTrace;
+  /** The read on first contact, when this turn did one (stage 5a). */
+  firstContact?: { status: Exclude<FirstContactOutcome['status'], 'skipped'>; ms: number; error?: string };
 }
 
 /**
@@ -183,6 +193,9 @@ export class EngagementService implements OnModuleInit {
     private readonly leads: LeadBriefService,
     private readonly screen: EngagementScreen,
     private readonly config: ConfigService,
+    /** What happened before the agent joined (stage 5a); absent in older tests. */
+    private readonly backgrounds?: ContactBackgroundsService,
+    private readonly firstContact?: FirstContactReader,
   ) {}
 
   onModuleInit(): void {
@@ -216,32 +229,80 @@ export class EngagementService implements OnModuleInit {
       this.logger.warn(`The agency config of tenant ${turn.tenantId} is invalid, so the turn stays silent: ${parsed.errors.slice(0, 3).join('; ')}`);
       return { ...decision, detail: parsed.errors.slice(0, 10).join('; ') };
     }
-    // The team said to answer this contact: the agent hears it, or its own «a manager is working with them» silence
-    // would undo the team's word (rule 3 may have decided first, so this goes by the standing, not the rule).
-    if (decision?.answer && row?.agent_standing === 'engage' && !change) return { ...decision, note: ENGAGED_NOTE };
-    if (decision || !config) return decision ?? { answer: false, rule: 'config_invalid', silentReason: 'config_invalid' };
+    // Silenced by the rules (a mute, the list, no words): nothing more is read.
+    if (decision && !decision.answer) return decision;
+    if (!decision && !config) return { answer: false, rule: 'config_invalid', silentReason: 'config_invalid' };
+
+    // What happened before the agent joined (stage 5a): read once when the contact first writes, then given to the
+    // screen; the agent's profile loads the same background into its turn context.
+    const before = config ? await this.background(turn, config) : { view: null, fields: {} };
+    if (decision) {
+      // The team said to answer this contact: the agent hears it, or its own «a manager is working with them» silence
+      // would undo the team's word (rule 3 may have decided first, so this goes by the standing, not the rule).
+      if (row?.agent_standing === 'engage' && !change) return { ...decision, ...before.fields, note: ENGAGED_NOTE };
+      return { ...decision, ...before.fields };
+    }
 
     // 7. The screen.
     const scope = { tenantId: turn.tenantId, conversationId: turn.conversationId, customerId: turn.customerId };
     const [brief, earlier] = await Promise.all([this.leads.current(scope), this.leads.earlierSubmitted(scope)]);
     const result = await this.screen.classify({
       agencyName: turn.settings.tenantName,
-      services: config.services.map((s) => ({ title: s.title, aliases: s.aliases })),
+      services: config!.services.map((s) => ({ title: s.title, aliases: s.aliases })),
       requestWithTeam: brief?.status === 'submitted' || !!earlier,
       history: turn.history,
+      background: before.view,
     });
     const screen = { model: result.model, ms: result.ms, ...(result.error !== undefined && { error: result.error }) };
-    if (!result.verdict) return { answer: false, rule: 'screen', silentReason: 'screen_failed', screen };
+    if (!result.verdict) return { answer: false, rule: 'screen', silentReason: 'screen_failed', screen, ...before.fields };
     if (!ANSWERED_VERDICTS.has(result.verdict)) {
-      return { answer: false, rule: 'screen', verdict: result.verdict, silentReason: result.verdict, screen };
+      return { answer: false, rule: 'screen', verdict: result.verdict, silentReason: result.verdict, screen, ...before.fields };
     }
     return {
       answer: true,
       rule: 'screen',
       verdict: result.verdict,
       screen,
+      ...before.fields,
       ...(result.verdict === 'client_in_work' && { note: CLIENT_NOTE }),
     };
+  }
+
+  /**
+   * The contact's background (stage 5a), for a profile with the runner flag `contactBackgrounds`: their earlier
+   * conversation is read first when it is due (`FirstContactReader`: a real Instagram turn, once per contact, at most
+   * 20 s), then the kept background is loaded. Never throws: without one the turn goes on as before.
+   */
+  private async background(
+    turn: EngagementTurn,
+    config: AgencyConfig,
+  ): Promise<{ view: ContactBackgroundView | null; fields: Pick<EngagementDecision, 'background' | 'firstContact'> }> {
+    if (!this.backgrounds || !profileRunner(turn.settings.profile)?.contactBackgrounds) return { view: null, fields: {} };
+    try {
+      let firstContact: EngagementDecision['firstContact'];
+      if (this.firstContact) {
+        const started = Date.now();
+        const outcome = await this.firstContact.ensure({
+          tenantId: turn.tenantId,
+          customerId: turn.customerId,
+          mode: turn.mode,
+          source: turn.source ?? '',
+          timezone: turn.settings.timezone ?? 'Europe/Kyiv',
+          agency: {
+            name: turn.settings.tenantName,
+            services: config.services.map((s) => (s.aliases.length > 0 ? `${s.title} (${s.aliases.join(', ')})` : s.title)),
+          },
+        });
+        if (outcome.status !== 'skipped') {
+          firstContact = { status: outcome.status, ms: Date.now() - started, ...(outcome.status === 'failed' && { error: outcome.error }) };
+        }
+      }
+      const view = await this.backgrounds.forContact(turn.tenantId, turn.customerId);
+      return { view, fields: { ...(view && { background: backgroundTrace(view) }), ...(firstContact && { firstContact }) } };
+    } catch (err) {
+      this.logger.warn(`The background of contact ${turn.customerId} couldn't be loaded (the turn goes on): ${(err as Error).message}`);
+      return { view: null, fields: {} };
+    }
   }
 
   /** Rule 3's question on its own: the agent has a message here that wasn't a failed delivery. */

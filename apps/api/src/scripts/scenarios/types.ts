@@ -1,5 +1,7 @@
 // Simulator scenario types and shared tenant constants.
 
+import type { BackgroundStage, WaitingOn } from '../../modules/contact-backgrounds/background-kinds';
+
 /**
  * What a turn should produce. Runs are judged by reading the transcript the
  * simulator writes: the agent words every reply its own way.
@@ -205,6 +207,21 @@ export interface SimulatorTurn {
   expect?: SimulatorTurnExpect;
 }
 
+/**
+ * What a contact's conversation before the agency agent joined showed (stage 5a), as a read would have kept it:
+ * seeded for the simulated contact before the first turn (`contact.background`), removed by the next run's cleanup.
+ */
+export interface ScenarioBackground {
+  kind: 'client' | 'client_in_work' | 'job_seeker' | 'vendor' | 'team' | 'personal' | 'spam' | 'unclear';
+  stage?: BackgroundStage;
+  waitingOn?: WaitingOn;
+  summary?: string;
+  agreed?: string[];
+  open?: string[];
+  /** How long ago their last message then was. Default 30. */
+  lastMessageDaysAgo?: number;
+}
+
 export interface SimulatorScenario {
   name: string;
   description: string;
@@ -233,6 +250,8 @@ export interface SimulatorScenario {
     username?: string;
     standing?: 'mute' | 'engage';
     reason?: 'team_not_lead' | 'team_yes' | 'team_no' | 'manager_owned' | 'manager_released';
+    /** Their conversation before the agent joined (stage 5a), as the setup's read would have kept it. */
+    background?: ScenarioBackground;
   };
   /**
    * Messages already in the Direct before the first turn: saved, then moved

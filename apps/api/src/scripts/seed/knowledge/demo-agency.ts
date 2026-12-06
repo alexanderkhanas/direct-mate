@@ -153,3 +153,101 @@ export const DEMO_AGENCY_TENANT_SETTINGS = {
   /** The scrub is on, so `npm run pd:scrub -- --tenant demo-agency --dry` counts what it would clear, briefs included. */
   personalDataScrubDays: 30,
 };
+
+/**
+ * What the demo agency's Direct showed before its agent joined (stage 5a), as the setup's read keeps it: invented
+ * contacts, so Settings → Контакти has a list to show. Keyed by invented Instagram ids that no demo customer has.
+ */
+export const DEMO_AGENCY_BACKGROUNDS: Array<{
+  externalUserId: string;
+  username: string | null;
+  kind: 'client' | 'client_in_work' | 'job_seeker' | 'vendor' | 'team' | 'personal' | 'no_words';
+  stage: 'new' | 'talking' | 'offer_made' | 'call_planned' | 'moved' | 'in_work' | 'closed' | null;
+  waitingOn: 'agency' | 'contact' | 'nobody' | null;
+  lastFrom: 'contact' | 'agency';
+  summary: string | null;
+  agreed: string[];
+  open: string[];
+  /** Their last message, days before the seed. */
+  daysAgo: number;
+}> = [
+  {
+    externalUserId: 'demo-bg-1',
+    username: 'yoga_studio_demo',
+    kind: 'client',
+    stage: 'offer_made',
+    waitingOn: 'contact',
+    lastFrom: 'agency',
+    summary:
+      'Студія йоги, хочуть ведення Instagram, щоб набирати групи. Агенція назвала ціну від 16 000 грн на місяць і ' +
+      'надіслала, що входить; контакт обіцяв подумати.',
+    agreed: ['Агенція назвала ведення Instagram від 16 000 грн на місяць'],
+    open: ['Контакт мав повернутися з рішенням'],
+    daysAgo: 12,
+  },
+  {
+    externalUserId: 'demo-bg-2',
+    username: 'bakery_demo',
+    kind: 'client',
+    stage: 'new',
+    waitingOn: 'agency',
+    lastFrom: 'contact',
+    summary: 'Пекарня питала, скільки коштує зйомка за один день; ніхто з агенції не відповів.',
+    agreed: [],
+    open: ['Ціна зйомки за один день'],
+    daysAgo: 5,
+  },
+  {
+    externalUserId: 'demo-bg-3',
+    username: 'furniture_demo',
+    kind: 'client',
+    stage: 'call_planned',
+    waitingOn: 'agency',
+    lastFrom: 'contact',
+    summary:
+      'Магазин меблів, цікавить TikTok з нуля. Домовилися про дзвінок із керівником агенції, потім контакт попросив ' +
+      'перенести його на інший день.',
+    agreed: ['Дзвінок із керівником агенції'],
+    open: ['Новий час дзвінка'],
+    daysAgo: 3,
+  },
+  {
+    externalUserId: 'demo-bg-4',
+    username: 'restaurant_demo',
+    kind: 'client_in_work',
+    stage: 'in_work',
+    waitingOn: 'agency',
+    lastFrom: 'contact',
+    summary: 'Агенція веде TikTok ресторану. Обговорювали сценарії на грудень; клієнт надіслав правки до одного зі сценаріїв.',
+    agreed: ['Зйомка 15 грудня'],
+    open: ['Правки до сценарію'],
+    daysAgo: 1,
+  },
+  {
+    externalUserId: 'demo-bg-5',
+    username: 'videographer_demo',
+    kind: 'job_seeker',
+    stage: 'closed',
+    waitingOn: 'nobody',
+    lastFrom: 'agency',
+    summary: 'Відеограф шукав роботу; агенція попросила заповнити форму в шапці профілю.',
+    agreed: [],
+    open: [],
+    daysAgo: 30,
+  },
+  {
+    externalUserId: 'demo-bg-6',
+    username: 'sound_studio_demo',
+    kind: 'vendor',
+    stage: 'closed',
+    waitingOn: 'nobody',
+    lastFrom: 'agency',
+    summary: 'Студія звуку пропонувала озвучення для відео; агенція подякувала й залишила контакт.',
+    agreed: [],
+    open: [],
+    daysAgo: 45,
+  },
+  { externalUserId: 'demo-bg-7', username: 'team_member_demo', kind: 'team', stage: null, waitingOn: null, lastFrom: 'contact', summary: null, agreed: [], open: [], daysAgo: 2 },
+  { externalUserId: 'demo-bg-8', username: 'friend_demo', kind: 'personal', stage: null, waitingOn: null, lastFrom: 'agency', summary: null, agreed: [], open: [], daysAgo: 20 },
+  { externalUserId: 'demo-bg-9', username: null, kind: 'no_words', stage: null, waitingOn: null, lastFrom: 'contact', summary: null, agreed: [], open: [], daysAgo: 9 },
+];

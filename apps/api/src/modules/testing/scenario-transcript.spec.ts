@@ -95,6 +95,36 @@ describe('renderTranscript', () => {
   });
 });
 
+describe('renderTranscript: what happened before the agent joined (stage 5a)', () => {
+  it('shows the background the scenario seeded, before its turns', () => {
+    const md = renderTranscript(
+      [
+        {
+          ...RUNS[0],
+          scenario: 'demo_agency_background_returning_lead',
+          background: {
+            kind: 'client',
+            stage: 'call_planned',
+            waitingOn: 'contact',
+            summary: 'Кавʼярня, хочуть TikTok.',
+            agreed: ['Від 18 000 грн на місяць'],
+            lastMessageDaysAgo: 40,
+          },
+        },
+      ],
+      { label: 'demo-agency', startedAt: '2026-12-06T10:00:00.000Z' },
+    );
+    const at = md.indexOf('Before the agent joined');
+    expect(md.slice(at).split('\n').slice(0, 3)).toEqual([
+      'Before the agent joined (seeded, last message 40 days ago): client, call_planned, waiting on contact',
+      '- Summary: Кавʼярня, хочуть TikTok.',
+      '- Said or settled: Від 18 000 грн на місяць',
+    ]);
+    expect(at).toBeLessThan(md.indexOf('### Turn 1'));
+    expect(renderTranscript(RUNS, { label: 'x', startedAt: '' })).not.toContain('Before the agent joined');
+  });
+});
+
 describe('flags', () => {
   it('a run is flagged when any turn has a fact that differs', () => {
     expect(isFlagged(RUNS[0])).toBe(false);

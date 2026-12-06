@@ -135,6 +135,11 @@ export default () => ({
     answerModel: process.env.TEAM_ANSWER_MODEL || process.env.AGENT_MODEL || 'gpt-5.4-mini',
     workerEnabled: process.env.TEAM_QUESTIONS_WORKER_ENABLED !== 'false',
   },
+  // What happened in an agency store's Direct before the agent joined (ContactBackgroundsService, stage 5a): the model
+  // that reads each earlier conversation into a summary. The agent's model unless set.
+  contactBackgrounds: {
+    model: process.env.CONTACT_BACKGROUND_MODEL || process.env.AGENT_MODEL || 'gpt-5.4-mini',
+  },
   anthropic: {
     // For `claude-*` agent models once the Anthropic provider is installed
     // (Phase 6 model comparison).

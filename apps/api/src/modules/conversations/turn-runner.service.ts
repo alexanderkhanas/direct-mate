@@ -311,6 +311,7 @@ export class TurnRunner {
           conversationId: conversation.id,
           customerId: conversation.customer_id,
           mode: input.mode,
+          source: input.source,
           history,
           settings,
         });

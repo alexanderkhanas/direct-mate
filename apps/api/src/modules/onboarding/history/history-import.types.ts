@@ -34,6 +34,31 @@ export interface HistoryExample {
   manager: string;
 }
 
+/**
+ * What an agency store's read did (stage 5a): instead of the shop's tone and terms, each conversation's background is
+ * kept (`contact_backgrounds`). Counts of the last run.
+ */
+export interface HistoryBackgroundStats {
+  /** When the run ended. */
+  readAt: string;
+  /** One-to-one conversations looked at, newest first. */
+  conversations: number;
+  /** Conversations whose messages were read (the rest unchanged since the last read, or forgotten). */
+  read: number;
+  /** Read and kept, any kind. */
+  summarised: number;
+  /** Kept with the label only (team, personal, spam, unclear). */
+  labelOnly: number;
+  /** The contact never wrote a word. */
+  noWords: number;
+  unchanged: number;
+  /** The owner forgot them: skipped. */
+  forgotten: number;
+  /** Graph or the model failed for them: nothing kept, read again next time. */
+  failed: number;
+  messages: number;
+}
+
 export interface HistoryImport {
   /** The owner agreed to have recent chats read (the Instagram step's switch). */
   consent: boolean;
@@ -57,6 +82,8 @@ export interface HistoryImport {
   traits?: string[];
   examples?: HistoryExample[];
   facts?: HistoryFact[];
+  /** An agency store's read (stage 5a): what it kept per conversation, counted. */
+  backgrounds?: HistoryBackgroundStats;
   /** The owner applied the tone and examples (the `tone` step counts as done). */
   applied?: boolean;
   analyzedAt?: string | null;

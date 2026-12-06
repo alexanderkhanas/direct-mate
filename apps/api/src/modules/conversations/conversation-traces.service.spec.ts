@@ -56,6 +56,23 @@ describe('ConversationTracesService.persistAgentTurn and engagement', () => {
     );
   });
 
+  it('records the background the screen and the agent were given, and the read on first contact (stage 5a)', async () => {
+    const { service, repo } = setup();
+    const background = { id: 'bg-1', kind: 'client', stage: 'offer_made', source: 'first_contact', readAt: '2026-12-06T10:00:00.000Z' };
+    await service.persistAgentTurn({
+      ...BASE,
+      agentResult: AGENT,
+      engagement: { rule: 'screen', verdict: 'client', screen: { model: 'mini', ms: 300 }, background, firstContact: { status: 'read', ms: 2100 } },
+    });
+    expect(repo.insert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        guardResults: expect.objectContaining({
+          engagement: { rule: 'screen', verdict: 'client', model: 'mini', ms: 300, background, firstContact: { status: 'read', ms: 2100 } },
+        }),
+      }),
+    );
+  });
+
   it('keeps why the agency settings do not parse, as the agent\'s own silence did before', async () => {
     const { service, repo } = setup();
     await service.persistAgentTurn({

@@ -28,6 +28,8 @@ export interface ScrubCounts {
   teamFacts: number;
   /** Customer records whose name, username and phone were cleared. */
   customers: number;
+  /** The agency's backgrounds of earlier conversations (stage 5a) whose username was cleared. */
+  backgrounds: number;
 }
 
 export interface StoreScrubResult extends ScrubCounts {
@@ -157,13 +159,25 @@ export const CLEAR_CUSTOMERS = `
   RETURNING cu.id`;
 
 /**
+ * The agency's backgrounds of earlier conversations (stage 5a) keep the contact's username only for the owner's
+ * review: it goes once the read is the store's number of days old. The summary stays: it was written with personal
+ * data already taken out, like a scrubbed message's text.
+ */
+export const CLEAR_BACKGROUND_USERNAMES = `
+  UPDATE contact_backgrounds
+     SET username = NULL, updated_at = now()
+   WHERE tenant_id = $1 AND username IS NOT NULL AND read_at < now() - make_interval(days => $2)
+  RETURNING id`;
+
+/**
  * Takes customers' personal data out of what a store keeps, for stores that
  * switched it on (`tenant_settings.personal_data_scrub_days`): once a
  * conversation has been quiet that many days, its messages (text, voice
  * transcripts, quotes) are scrubbed (`scrubText`), its checkout details,
  * lead briefs, questions and messages to the team and trace contents cleared, our copies of
  * the customer's photos and voice messages deleted, and then the team's facts
- * about the customer and the customer's name and username.
+ * about the customer and the customer's name and username; the usernames kept
+ * with an agency's backgrounds go once the read is that many days old.
  *
  * One transaction per store; a dry run does the same work and rolls it back,
  * so its counts are what a real run would change, and deletes no files.
@@ -207,6 +221,7 @@ export class PersonalDataScrubber {
       teamNotices: 0,
       teamFacts: 0,
       customers: 0,
+      backgrounds: 0,
     };
     const prefix = `/uploads/customer-media/${store.id}/`;
     const files = new Set<string>();
@@ -252,6 +267,7 @@ export class PersonalDataScrubber {
       // Before the customers: the same «nothing left to scrub» condition, read while their rows still hold it.
       counts.teamFacts = returnedRows(await runner.query(CLEAR_LEAD_FACTS, [store.id, store.days])).length;
       counts.customers = returnedRows(await runner.query(CLEAR_CUSTOMERS, [store.id, store.days])).length;
+      counts.backgrounds = returnedRows(await runner.query(CLEAR_BACKGROUND_USERNAMES, [store.id, store.days])).length;
       if (files.size > 0) {
         await runner.query(`UPDATE instagram_media_mappings SET image_path = NULL WHERE tenant_id = $1 AND image_path = ANY($2::text[])`, [
           store.id,

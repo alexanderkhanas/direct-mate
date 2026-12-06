@@ -87,6 +87,44 @@ describe('what the engagement screen is shown', () => {
     expect(SCREEN_INSTRUCTIONS).toContain('a current client of the agency (a business the agency works for)');
   });
 
+  it("shows what the contact's earlier conversation showed, before the conversation (stage 5a)", () => {
+    const background = {
+      id: 'bg-1',
+      externalUserId: 'igsid-1',
+      username: null,
+      kind: 'client_in_work' as const,
+      stage: 'in_work' as const,
+      waitingOn: 'agency' as const,
+      lastFrom: 'contact' as const,
+      summary: 'Агенція веде їхній\nInstagram.',
+      agreed: ['Зйомка 28 листопада'],
+      open: [],
+      lastMessageAt: new Date('2026-11-28T10:00:00Z'),
+      readAt: new Date('2026-12-06T10:00:00Z'),
+      source: 'batch' as const,
+      messagesRead: 40,
+    };
+    const lines = screenPrompt({ ...INPUT, background }).split('\n');
+    const at = lines.findIndex((l) => l.startsWith('Before the assistant joined'));
+    expect(lines.slice(at, at + 4)).toEqual([
+      "Before the assistant joined (the contact's earlier Instagram conversation with the agency, read on 2026-12-06; their last message then: 2026-11-28; it may be out of date):",
+      '- They looked like: a current client of the agency (work for them was under way)',
+      '- Where it stood: the work for them was under way',
+      '- Summary: Агенція веде їхній Instagram.',
+    ]);
+    expect(at).toBeLessThan(lines.findIndex((l) => l.startsWith('The conversation, oldest first')));
+    // A label-only kind says who they looked like, nothing more.
+    const team = screenPrompt({ ...INPUT, background: { ...background, kind: 'team', stage: null, summary: null } });
+    expect(team).toContain("- They looked like: the agency's own team, an actor or a contractor talking about work");
+    expect(team).not.toContain('Where it stood');
+    expect(screenPrompt(INPUT)).not.toContain('Before the assistant joined');
+  });
+
+  it("tells the model the background shows who the contact is, but a question about services is still a client's", () => {
+    expect(SCREEN_INSTRUCTIONS).toContain('A block «Before the assistant joined»');
+    expect(SCREEN_INSTRUCTIONS).toContain("New messages that ask about the agency's services or prices are still client");
+  });
+
   it('keeps a lead who writes again a client: the assistant passing a request on makes no one a current client', () => {
     expect(SCREEN_INSTRUCTIONS).toContain("The AI assistant's own replies never make someone a current client.");
     expect(SCREEN_INSTRUCTIONS).toContain('when they ask for news or add details, that is client');
