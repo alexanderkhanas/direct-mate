@@ -4,6 +4,7 @@ import { returnedRows } from '../../common/db';
 import type { GraphMessage } from '../onboarding/history/graph-history.client';
 import {
   BACKGROUND_KINDS,
+  type AgencyNotes,
   type BackgroundKind,
   type BackgroundSource,
   type BackgroundStage,
@@ -35,6 +36,15 @@ export interface SummariseInput {
   timezone: string;
   agency: { name: string; services: string[] };
   timeoutMs?: number;
+  /** Also keep the agency's notes for the settings draft (the batch, stage 5a step 2). */
+  notes?: boolean;
+}
+
+/** One conversation's notes, for the draft: newest conversation first. */
+export interface DraftNotes {
+  kind: BackgroundKind;
+  lastMessageAt: Date | null;
+  notes: AgencyNotes;
 }
 
 export type SummariseOutcome =
@@ -148,12 +158,20 @@ export class ContactBackgroundsService {
       const thread = threadText({ messages: input.messages, accountId: input.accountId, names: input.names, timezone: input.timezone });
       if (thread.count === 0) return { status: 'empty' };
       if (!thread.contactHasWords) {
-        const id = await this.save(input, thread, null, { kind: 'no_words', stage: null, waitingOn: null, summary: null, agreed: [], open: [] });
+        const id = await this.save(input, thread, null, {
+          kind: 'no_words',
+          stage: null,
+          waitingOn: null,
+          summary: null,
+          agreed: [],
+          open: [],
+          agencyNotes: null,
+        });
         return id ? { status: 'no_words', id } : { status: 'hidden' };
       }
       const read = await this.reader.read(
         { agencyName: input.agency.name, services: input.agency.services, thread: thread.text },
-        input.timeoutMs ?? READER_TIMEOUT_MS,
+        { timeoutMs: input.timeoutMs ?? READER_TIMEOUT_MS, notes: input.notes },
       );
       if (!read.reading) return { status: 'failed', error: read.error ?? 'no_reading' };
       const clean = cleanReading(read.reading, input.names);
@@ -241,6 +259,18 @@ export class ContactBackgroundsService {
     return rows.length > 0;
   }
 
+  /** Every conversation's notes for the settings draft (stage 5a step 2): not forgotten, newest first, at most 300. */
+  async notesForDraft(tenantId: string): Promise<DraftNotes[]> {
+    const rows: Array<{ kind: BackgroundKind; last_message_at: Date | null; agency_notes: AgencyNotes }> = await this.dataSource.query(
+      `SELECT kind, last_message_at, agency_notes FROM contact_backgrounds
+        WHERE tenant_id = $1 AND hidden_at IS NULL AND agency_notes IS NOT NULL
+        ORDER BY last_message_at DESC NULLS LAST
+        LIMIT 300`,
+      [tenantId],
+    );
+    return rows.map((r) => ({ kind: r.kind, lastMessageAt: r.last_message_at ? new Date(r.last_message_at) : null, notes: r.agency_notes }));
+  }
+
   /** The read permission was withdrawn: everything drawn from the store's Direct goes, and contacts may be checked again. */
   async clearAll(tenantId: string): Promise<void> {
     await this.dataSource.query(`DELETE FROM contact_backgrounds WHERE tenant_id = $1`, [tenantId]);
@@ -262,14 +292,15 @@ export class ContactBackgroundsService {
       await this.dataSource.query(
         `INSERT INTO contact_backgrounds
            (tenant_id, channel, external_user_id, username, kind, stage, waiting_on, last_from, summary, agreed, open_items,
-            last_message_at, thread_updated_at, messages_read, source, model, read_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12, $13, $14, $15, $16, now())
+            last_message_at, thread_updated_at, messages_read, source, model, agency_notes, read_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12, $13, $14, $15, $16, $17::jsonb, now())
          ON CONFLICT (tenant_id, channel, external_user_id) DO UPDATE SET
            username = COALESCE(EXCLUDED.username, contact_backgrounds.username),
            kind = EXCLUDED.kind, stage = EXCLUDED.stage, waiting_on = EXCLUDED.waiting_on, last_from = EXCLUDED.last_from,
            summary = EXCLUDED.summary, agreed = EXCLUDED.agreed, open_items = EXCLUDED.open_items,
            last_message_at = EXCLUDED.last_message_at, thread_updated_at = EXCLUDED.thread_updated_at,
            messages_read = EXCLUDED.messages_read, source = EXCLUDED.source, model = EXCLUDED.model,
+           agency_notes = COALESCE(EXCLUDED.agency_notes, CASE WHEN EXCLUDED.source = 'first_contact' THEN contact_backgrounds.agency_notes END),
            read_at = now(), updated_at = now()
          WHERE contact_backgrounds.hidden_at IS NULL
          RETURNING id`,
@@ -290,6 +321,7 @@ export class ContactBackgroundsService {
           thread.count,
           input.source,
           model,
+          reading.agencyNotes ? JSON.stringify(reading.agencyNotes) : null,
         ],
       ),
     );

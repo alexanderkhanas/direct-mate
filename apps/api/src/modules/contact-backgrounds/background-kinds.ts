@@ -47,6 +47,23 @@ export const STAGE_WORDS: Record<BackgroundStage, string> = {
   closed: 'it had ended (declined by either side, or finished)',
 };
 
+/**
+ * What the agency's own messages in one conversation showed about how it works (stage 5a, step 2), in its words: the
+ * services it named with the prices it quoted, a «що входить» list it sent, the questions it asked, what it declined
+ * and how, how it offered a call, its replies to a job seeker or a vendor, and one exchange that shows its manner.
+ * Personal data cleaned out. The import groups every conversation's notes into a draft of the agency's settings.
+ */
+export interface AgencyNotes {
+  services: Array<{ name: string; prices: string[] }>;
+  includes: Array<{ service: string; text: string }>;
+  questions: string[];
+  declined: Array<{ what: string; reply: string }>;
+  call: string | null;
+  jobSeekerReply: string | null;
+  vendorReply: string | null;
+  example: { contact: string; agency: string } | null;
+}
+
 /** One contact's background as the screen, the agent and the admin read it. */
 export interface ContactBackgroundView {
   id: string;

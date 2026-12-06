@@ -1,6 +1,6 @@
 import type { GraphMessage } from '../onboarding/history/graph-history.client';
-import { redact, redactNames } from '../onboarding/history/redact';
-import { LABEL_ONLY, type BackgroundKind, type BackgroundStage, type LastFrom, type WaitingOn } from './background-kinds';
+import { hasPersonalData, redact, redactNames } from '../onboarding/history/redact';
+import { LABEL_ONLY, type AgencyNotes, type BackgroundKind, type BackgroundStage, type LastFrom, type WaitingOn } from './background-kinds';
 
 /** Each message is cut to this many characters before the model reads it. */
 export const MESSAGE_MAX_CHARS = 600;
@@ -69,9 +69,9 @@ export interface ThreadText {
 }
 
 /**
- * One conversation as the model reads it. Each message is flattened to one line (so its text can't pass for the
- * other side's line), cleaned of personal data (`cleanText`) and cut to MESSAGE_MAX_CHARS; a message without text is
- * NO_TEXT. Messages from `accountId` are the agency's. Past THREAD_MAX_CHARS the oldest messages are left out, and
+ * One conversation as the model reads it. Each message is flattened to one line, its line breaks as « / » (so its
+ * text can't pass for the other side's line), cleaned of personal data (`cleanText`) and cut to MESSAGE_MAX_CHARS; a
+ * message without text is NO_TEXT. Messages from `accountId` are the agency's. Past THREAD_MAX_CHARS the oldest messages are left out, and
  * the first line says so.
  */
 export function threadText(input: {
@@ -83,7 +83,9 @@ export function threadText(input: {
   const ordered = [...input.messages].sort((a, b) => Date.parse(a.created_time) - Date.parse(b.created_time));
   const lines = ordered.map((m) => {
     const fromAgency = m.from?.id === input.accountId;
-    const raw = m.message?.replace(/\s+/g, ' ').trim() ?? '';
+    // A line break inside a message becomes « / »: the message stays one line (it can't pass for the other side's),
+    // and a pasted list keeps its shape.
+    const raw = m.message?.replace(/\s*\n\s*/g, ' / ').replace(/\s+/g, ' ').trim() ?? '';
     return {
       at: m.created_time,
       fromAgency,
@@ -121,7 +123,19 @@ export function threadText(input: {
   };
 }
 
-/** What the model says about a thread, before cleaning. */
+/** The agency's notes as the model writes them: every part present, empty when the conversation doesn't show it. */
+export interface RawAgencyNotes {
+  services: Array<{ name: string; prices: string[] }>;
+  includes: Array<{ service: string; text: string }>;
+  questions: string[];
+  declined: Array<{ what: string; reply: string }>;
+  call: string;
+  jobSeekerReply: string;
+  vendorReply: string;
+  example: { contact: string; agency: string };
+}
+
+/** What the model says about a thread, before cleaning. `agencyNotes` only when they were asked for (the batch). */
 export interface ThreadReading {
   kind: Exclude<BackgroundKind, 'no_words'>;
   stage: BackgroundStage;
@@ -129,6 +143,7 @@ export interface ThreadReading {
   summary: string;
   agreed: string[];
   open: string[];
+  agencyNotes?: RawAgencyNotes;
 }
 
 export interface CleanReading {
@@ -138,15 +153,64 @@ export interface CleanReading {
   summary: string | null;
   agreed: string[];
   open: string[];
+  agencyNotes: AgencyNotes | null;
+}
+
+/** A price in an example would go stale: the settings hold the prices. Hryvnias and dollars, as agencies quote both. */
+const PRICE = /\d[\d\s]*(?:грн|₴|uah|гривень|гривні|\$|usd|дол)|\$\s?\d/iu;
+
+/** An example exchange worth keeping: it names no price and holds no token or name (personal, or wrong for the next client). */
+export function isCleanExample(contact: string, agency: string): boolean {
+  const both = `${contact}\n${agency}`;
+  return !PRICE.test(both) && !hasPersonalData(both);
+}
+
+/**
+ * The agency's notes as kept: every text cleaned (`cleanText`) and capped, empty parts dropped; the example only when
+ * it names no price and holds no token or name (it would be wrong for the next client, or personal). Null when
+ * nothing is left.
+ */
+export function cleanNotes(raw: RawAgencyNotes, names: readonly string[]): AgencyNotes | null {
+  const clean = (text: string | undefined, max: number) => clip(cleanText((text ?? '').replace(/[ \t]+/g, ' ').trim(), names), max);
+  const services = raw.services
+    .map((s) => ({ name: clean(s.name, 80), prices: [...new Set(s.prices.map((p) => clean(p, 80)).filter(Boolean))].slice(0, 6) }))
+    .filter((s) => s.name)
+    .slice(0, 12);
+  const includes = raw.includes
+    .map((i) => ({ service: clean(i.service, 80), text: clean(i.text, 800) }))
+    .filter((i) => i.text)
+    .slice(0, 6);
+  const questions = [...new Set(raw.questions.map((q) => clean(q, 200)).filter(Boolean))].slice(0, 12);
+  const declined = raw.declined
+    .map((d) => ({ what: clean(d.what, 120), reply: clean(d.reply, 400) }))
+    .filter((d) => d.what)
+    .slice(0, 6);
+  const contact = clean(raw.example?.contact, 500);
+  const agency = clean(raw.example?.agency, 500);
+  const example = contact && agency && isCleanExample(contact, agency) ? { contact, agency } : null;
+  const notes: AgencyNotes = {
+    services,
+    includes,
+    questions,
+    declined,
+    call: clean(raw.call, 400) || null,
+    jobSeekerReply: clean(raw.jobSeekerReply, 500) || null,
+    vendorReply: clean(raw.vendorReply, 500) || null,
+    example,
+  };
+  const empty =
+    !services.length && !includes.length && !questions.length && !declined.length && !notes.call && !notes.jobSeekerReply && !notes.vendorReply && !example;
+  return empty ? null : notes;
 }
 
 /**
  * What is kept of a reading: a label-only kind (team, personal, spam, unclear) keeps the label alone; otherwise the
- * texts are cleaned again (`cleanText`: a name the model wrote out goes), trimmed, capped and deduplicated.
+ * texts are cleaned again (`cleanText`: a name the model wrote out goes), trimmed, capped and deduplicated, and the
+ * agency's notes too (`cleanNotes`).
  */
 export function cleanReading(reading: ThreadReading, names: readonly string[]): CleanReading {
   if (LABEL_ONLY.has(reading.kind)) {
-    return { kind: reading.kind, stage: null, waitingOn: null, summary: null, agreed: [], open: [] };
+    return { kind: reading.kind, stage: null, waitingOn: null, summary: null, agreed: [], open: [], agencyNotes: null };
   }
   const clean = (text: string, max: number) => clip(cleanText(text.replace(/\s+/g, ' ').trim(), names), max);
   const list = (items: string[], max: number) => [...new Set(items.map((i) => clean(i, LINE_MAX_CHARS)).filter(Boolean))].slice(0, max);
@@ -157,5 +221,6 @@ export function cleanReading(reading: ThreadReading, names: readonly string[]): 
     summary: clean(reading.summary, SUMMARY_MAX_CHARS) || null,
     agreed: list(reading.agreed, MAX_AGREED),
     open: list(reading.open, MAX_OPEN),
+    agencyNotes: reading.agencyNotes ? cleanNotes(reading.agencyNotes, names) : null,
   };
 }

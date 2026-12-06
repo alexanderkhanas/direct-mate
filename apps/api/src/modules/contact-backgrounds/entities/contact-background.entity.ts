@@ -1,5 +1,5 @@
 import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn, Unique, UpdateDateColumn } from 'typeorm';
-import type { BackgroundKind, BackgroundSource, BackgroundStage, LastFrom, WaitingOn } from '../background-kinds';
+import type { AgencyNotes, BackgroundKind, BackgroundSource, BackgroundStage, LastFrom, WaitingOn } from '../background-kinds';
 
 /**
  * What happened in a contact's Instagram conversation with the store before the agency agent joined (stage 5a): the
@@ -47,6 +47,10 @@ export class ContactBackground {
 
   @Column({ type: 'jsonb', default: () => "'[]'::jsonb" })
   openItems!: string[];
+
+  /** What the agency's own messages showed about how it works (the batch only): the settings draft is made from these. */
+  @Column({ type: 'jsonb', nullable: true })
+  agencyNotes!: AgencyNotes | null;
 
   @Column({ type: 'timestamptz', nullable: true })
   lastMessageAt!: Date | null;

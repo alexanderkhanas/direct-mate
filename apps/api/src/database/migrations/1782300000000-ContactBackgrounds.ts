@@ -12,6 +12,9 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *   (`customers.external_user_id`), so a row needs no customer record. `username` is for the owner's review; the
  *   personal-data scrub clears it N days after the read. `hidden_at`: the owner forgot the row («Забути»): its text is
  *   gone and neither read fills it again. Withdrawing the read permission deletes every row of the store.
+ *   `agency_notes` (the batch only): what the agency's own messages in that conversation show about how it works
+ *   (services and the prices it quoted, «що входить», its questions, what it declined, the call, its replies to job
+ *   seekers and vendors, one example exchange), cleaned of personal data; the import groups them into a settings draft.
  * - `customers.background_checked_at`: the contact's earlier conversation was looked for once, found or not, so a
  *   contact is checked once.
  */
@@ -35,6 +38,7 @@ export class ContactBackgrounds1782300000000 implements MigrationInterface {
         summary text,
         agreed jsonb NOT NULL DEFAULT '[]'::jsonb,
         open_items jsonb NOT NULL DEFAULT '[]'::jsonb,
+        agency_notes jsonb,
         last_message_at timestamptz,
         thread_updated_at timestamptz,
         messages_read integer NOT NULL DEFAULT 0,

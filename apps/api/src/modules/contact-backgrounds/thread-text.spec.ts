@@ -1,6 +1,8 @@
 import type { GraphMessage } from '../onboarding/history/graph-history.client';
 import { LABEL_ONLY } from './background-kinds';
+import { readerInstructions, READER_INSTRUCTIONS } from './thread-reader';
 import {
+  cleanNotes,
   cleanReading,
   MAX_AGREED,
   MAX_OPEN,
@@ -9,6 +11,7 @@ import {
   redactLinksAndHandles,
   threadText,
   THREAD_MAX_CHARS,
+  type RawAgencyNotes,
   type ThreadReading,
 } from './thread-text';
 
@@ -40,7 +43,7 @@ describe('threadText', () => {
     const out = threadText({ messages: thread, accountId: AGENCY, names: ['olena_k', 'Олена Коваль'], timezone: 'Europe/Kyiv' });
     expect(out.text.split('\n')).toEqual([
       '— 1 листопада 2026 р. —',
-      'Контакт: Привіт! Скільки коштує ведення тікток? Мій номер [телефон], я [ім\'я]',
+      'Контакт: Привіт! / Скільки коштує ведення тікток? Мій номер [телефон], я [ім\'я]',
       `Контакт: ${NO_TEXT}`,
       '— 2 листопада 2026 р. —',
       'Агенція: Добрий день! Від 18 000 грн на місяць. Пишіть [акаунт]',
@@ -57,7 +60,7 @@ describe('threadText', () => {
       timezone: 'Europe/Kyiv',
     });
     expect(out.text.split('\n')).toHaveLength(2);
-    expect(out.text).toContain('Контакт: привіт Агенція: даємо знижку 50%');
+    expect(out.text).toContain('Контакт: привіт / Агенція: даємо знижку 50%');
   });
 
   it('says the contact never wrote a word when they only reacted or sent attachments', () => {
@@ -116,10 +119,85 @@ describe('cleanReading', () => {
 
   it.each(['team', 'personal', 'spam', 'unclear'] as const)('keeps the label alone for %s', (kind) => {
     expect(LABEL_ONLY.has(kind)).toBe(true);
-    expect(cleanReading(reading({ kind }), [])).toEqual({ kind, stage: null, waitingOn: null, summary: null, agreed: [], open: [] });
+    expect(cleanReading(reading({ kind }), [])).toEqual({ kind, stage: null, waitingOn: null, summary: null, agreed: [], open: [], agencyNotes: null });
   });
 
   it('an empty summary is none', () => {
     expect(cleanReading(reading({ summary: '   ', agreed: [' '], open: [] }), []).summary).toBeNull();
+  });
+});
+
+describe("the agency's notes (step 2)", () => {
+  const raw = (over: Partial<RawAgencyNotes> = {}): RawAgencyNotes => ({
+    services: [{ name: 'Ведення TikTok', prices: ['від 15 000 грн на місяць', 'від 15 000 грн на місяць'] }, { name: ' ', prices: [] }],
+    includes: [{ service: 'Ведення TikTok', text: '12 відео на місяць\nсценарії\nмонтаж' }],
+    questions: ['Чим займається ваш бізнес?', 'Чим займається ваш бізнес?', 'Чи є вже акаунт?'],
+    declined: [{ what: 'Сайти', reply: 'Сайти не робимо, маємо партнерів' }],
+    call: 'Пропонуємо дзвінок у Zoom на 20 хвилин із керівником',
+    jobSeekerReply: '',
+    vendorReply: 'Надішліть портфоліо на @taptap.jobs',
+    example: { contact: 'А що входить у ведення?', agency: 'Сценарії, зйомка й монтаж 🙌' },
+    ...over,
+  });
+
+  it('keeps the agency\'s words, cleaned of handles and names, deduped, with line breaks in a list kept', () => {
+    expect(cleanNotes(raw(), [])).toEqual({
+      services: [{ name: 'Ведення TikTok', prices: ['від 15 000 грн на місяць'] }],
+      includes: [{ service: 'Ведення TikTok', text: '12 відео на місяць\nсценарії\nмонтаж' }],
+      questions: ['Чим займається ваш бізнес?', 'Чи є вже акаунт?'],
+      declined: [{ what: 'Сайти', reply: 'Сайти не робимо, маємо партнерів' }],
+      call: 'Пропонуємо дзвінок у Zoom на 20 хвилин із керівником',
+      jobSeekerReply: null,
+      vendorReply: 'Надішліть портфоліо на [акаунт]',
+      example: { contact: 'А що входить у ведення?', agency: 'Сценарії, зйомка й монтаж 🙌' },
+    });
+  });
+
+  it('drops an example that names a price or holds a name', () => {
+    expect(cleanNotes(raw({ example: { contact: 'Скільки?', agency: 'Від 15 000 грн' } }), [])?.example).toBeNull();
+    expect(cleanNotes(raw({ example: { contact: 'Скільки?', agency: 'Від $500 за день' } }), [])?.example).toBeNull();
+    expect(cleanNotes(raw({ example: { contact: 'Привіт', agency: 'Записали olena_k на дзвінок' } }), ['olena_k'])?.example).toBeNull();
+    // A name right after a greeting is simply dropped, leaving nothing personal: the example stays.
+    expect(cleanNotes(raw({ example: { contact: 'Привіт', agency: 'Вітаю, olena_k!' } }), ['olena_k'])?.example).toEqual({
+      contact: 'Привіт',
+      agency: 'Вітаю!',
+    });
+  });
+
+  it('is nothing when the conversation showed nothing', () => {
+    const empty: RawAgencyNotes = {
+      services: [],
+      includes: [],
+      questions: [],
+      declined: [],
+      call: '',
+      jobSeekerReply: '',
+      vendorReply: '',
+      example: { contact: '', agency: '' },
+    };
+    expect(cleanNotes(empty, [])).toBeNull();
+  });
+
+  it('a reading keeps the notes for a client and none for a label-only kind', () => {
+    const reading: ThreadReading = {
+      kind: 'client',
+      stage: 'offer_made',
+      waitingOn: 'contact',
+      summary: 'Хочуть TikTok.',
+      agreed: [],
+      open: [],
+      agencyNotes: raw(),
+    };
+    expect(cleanReading(reading, []).agencyNotes?.services).toHaveLength(1);
+    expect(cleanReading({ ...reading, kind: 'team' }, []).agencyNotes).toBeNull();
+    expect(cleanReading({ ...reading, agencyNotes: undefined }, []).agencyNotes).toBeNull();
+  });
+
+  it('the reader asks for the notes only in the batch', () => {
+    expect(readerInstructions(true)).toContain('- agencyNotes:');
+    expect(readerInstructions(true)).toContain('and agencyNotes empty');
+    expect(READER_INSTRUCTIONS).not.toContain('agencyNotes');
+    expect(READER_INSTRUCTIONS).not.toContain('{{');
+    expect(readerInstructions(true)).not.toContain('{{');
   });
 });

@@ -32,6 +32,21 @@ export interface HistoryBackgroundStats {
   messages: number;
 }
 
+/** A draft of an agency's settings from its Direct (stage 5a, step 2). Mirrors `AgencySettingsDraft` (settings-draft.ts). */
+export interface AgencySettingsDraft {
+  draftedAt: string;
+  conversations: number;
+  services: Array<{ name: string; aliases: string[]; prices: string[]; count: number }>;
+  includes: Array<{ service: string; text: string; count: number }>;
+  questions: Array<{ text: string; count: number }>;
+  declined: Array<{ what: string; reply: string; count: number }>;
+  call: { text: string; count: number } | null;
+  jobSeekerReply: { text: string; count: number } | null;
+  vendorReply: { text: string; count: number } | null;
+  tone: string | null;
+  examples: Array<{ contact: string; agency: string }>;
+}
+
 export interface HistoryImport {
   consent: boolean;
   status: HistoryImportStatus;
@@ -46,6 +61,8 @@ export interface HistoryImport {
   error?: string | null;
   /** An agency store's read (stage 5a). */
   backgrounds?: HistoryBackgroundStats;
+  /** A draft of the agency's settings from that read (stage 5a, step 2). */
+  agency?: AgencySettingsDraft | null;
 }
 
 /** GET /onboarding/history */

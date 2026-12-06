@@ -1,0 +1,97 @@
+import type { AgencyNotes } from './background-kinds';
+import type { DraftNotes } from './contact-backgrounds.service';
+import { cleanDraft, DRAFT_INPUT_MAX_CHARS, DRAFT_INSTRUCTIONS, notesText, type draftSchema } from './settings-draft';
+import type { z } from 'zod';
+
+const NOTES: AgencyNotes = {
+  services: [{ name: 'Ведення TikTok', prices: ['від 15 000 грн на місяць'] }],
+  includes: [{ service: 'Ведення TikTok', text: '12 відео на місяць\nсценарії' }],
+  questions: ['Чим займається ваш бізнес?', 'Чи є вже акаунт?'],
+  declined: [{ what: 'Сайти', reply: 'Сайти не робимо' }],
+  call: 'Дзвінок у Zoom на 20 хвилин',
+  jobSeekerReply: null,
+  vendorReply: null,
+  example: { contact: 'А що входить?', agency: 'Сценарії, зйомка й монтаж' },
+};
+
+const row = (over: Partial<DraftNotes> = {}): DraftNotes => ({
+  kind: 'client',
+  lastMessageAt: new Date('2026-11-12T10:00:00Z'),
+  notes: NOTES,
+  ...over,
+});
+
+describe('notesText', () => {
+  it('writes a block per conversation, newest first as given, with every part the notes hold', () => {
+    const { text, used } = notesText([row(), row({ kind: 'vendor', notes: { ...NOTES, services: [], vendorReply: 'Надішліть портфоліо' } })], 'Europe/Kyiv');
+    expect(used).toBe(2);
+    expect(text.split('\n\n')[0].split('\n')).toEqual([
+      '### Conversation 1 (a prospective client; last message 12 листопада 2026 р.)',
+      'Services: Ведення TikTok — від 15 000 грн на місяць',
+      'Includes (Ведення TikTok): 12 відео на місяць / сценарії',
+      'Questions: Чим займається ваш бізнес? | Чи є вже акаунт?',
+      'Declined: Сайти — «Сайти не робимо»',
+      'Call: Дзвінок у Zoom на 20 хвилин',
+      'Example: Контакт: А що входить? || Агенція: Сценарії, зйомка й монтаж',
+    ]);
+    expect(text).toContain('### Conversation 2 (a vendor;');
+    expect(text).toContain('Vendor reply: Надішліть портфоліо');
+  });
+
+  it('stops at its size, keeping the newest conversations', () => {
+    const big = { ...NOTES, includes: [{ service: 'X', text: 'а'.repeat(5000) }] };
+    const { text, used } = notesText(Array.from({ length: 40 }, () => row({ notes: big })), 'Europe/Kyiv');
+    expect(used).toBeLessThan(40);
+    expect(text.length).toBeLessThanOrEqual(DRAFT_INPUT_MAX_CHARS);
+  });
+
+  it('the instructions keep the agency\'s wording and invent nothing', () => {
+    expect(DRAFT_INSTRUCTIONS).toContain("in the agency's own wording");
+    expect(DRAFT_INSTRUCTIONS).toContain('Never invent a service, a price, a term or a reply.');
+  });
+});
+
+describe('cleanDraft', () => {
+  const out = (over: Partial<z.infer<typeof draftSchema>> = {}): z.infer<typeof draftSchema> => ({
+    services: [
+      { name: 'Ведення TikTok', aliases: ['тікток', 'тікток', 'тт'], prices: ['від 15 000 грн на місяць'], count: 14.6 },
+      { name: 'Зйомка за день', aliases: [], prices: ['від 9 000 грн'], count: 40 },
+      { name: '  ', aliases: [], prices: [], count: 1 },
+    ],
+    includes: [{ service: 'Ведення TikTok', text: '12 відео на місяць / сценарії / монтаж', count: 6 }],
+    questions: [{ text: 'Чим займається ваш бізнес?', count: 9 }, { text: '', count: 1 }],
+    declined: [{ what: 'Сайти', reply: 'Не робимо, але маємо партнерів', count: 3 }],
+    call: { text: 'Дзвінок у Zoom на 20 хвилин з керівником', count: 5 },
+    jobSeekerReply: { text: '', count: 0 },
+    vendorReply: { text: 'Надішліть портфоліо на @taptap.jobs', count: 2 },
+    tone: 'Пишемо на «ви», коротко й тепло.',
+    examples: [
+      { contact: 'А що входить?', agency: 'Сценарії, зйомка й монтаж' },
+      { contact: 'Скільки?', agency: 'Від 15 000 грн' },
+    ],
+    ...over,
+  });
+
+  it('cleans, caps and orders what the model grouped, and keeps a list\'s lines', () => {
+    const draft = cleanDraft(out(), 20, new Date('2026-12-06T10:00:00Z'));
+    expect(draft.draftedAt).toBe('2026-12-06T10:00:00.000Z');
+    expect(draft.conversations).toBe(20);
+    // Counts are whole and never more than the conversations read; the most shown service first.
+    expect(draft.services).toEqual([
+      { name: 'Зйомка за день', aliases: [], prices: ['від 9 000 грн'], count: 20 },
+      { name: 'Ведення TikTok', aliases: ['тікток', 'тт'], prices: ['від 15 000 грн на місяць'], count: 15 },
+    ]);
+    expect(draft.includes).toEqual([{ service: 'Ведення TikTok', text: '12 відео на місяць\nсценарії\nмонтаж', count: 6 }]);
+    expect(draft.questions).toEqual([{ text: 'Чим займається ваш бізнес?', count: 9 }]);
+    expect(draft.call).toEqual({ text: 'Дзвінок у Zoom на 20 хвилин з керівником', count: 5 });
+    expect(draft.jobSeekerReply).toBeNull();
+    expect(draft.vendorReply).toEqual({ text: 'Надішліть портфоліо на [акаунт]', count: 2 });
+    expect(draft.tone).toBe('Пишемо на «ви», коротко й тепло.');
+    // An example that names a price is wrong for the next client: dropped.
+    expect(draft.examples).toEqual([{ contact: 'А що входить?', agency: 'Сценарії, зйомка й монтаж' }]);
+  });
+
+  it('an empty tone is none', () => {
+    expect(cleanDraft(out({ tone: ' ' }), 3, new Date()).tone).toBeNull();
+  });
+});

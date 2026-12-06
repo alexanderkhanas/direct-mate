@@ -300,6 +300,11 @@ in (XXL ≡ 2XL), so one table may hold two size systems (trousers 42–58 and j
   the agency agent), saved as it's done; a conversation unchanged since its last read (Meta's `updated_time`) or forgotten
   by the owner isn't read again, so a budget stop resumes where it stopped. No tone, examples or notes facts for an
   agency; counts in `history_import.backgrounds`. `POST /onboarding/history/refresh` («Прочитати ще раз», agency stores only).
+  Each reading also keeps the agency's notes (`contact_backgrounds.agency_notes`: services and the prices it quoted,
+  «що входить», its questions, declines, the call, its replies to job seekers and vendors, an example exchange, from its
+  own messages only), and a finished batch groups every conversation's notes into a draft of the agency's settings
+  with a tone and examples (`settings-draft.ts`, `history_import.agency`), read-only in Settings → Запуск («Що ми
+  дізналися з вашого Direct», «Копіювати»); nothing is applied by itself.
 - Only replies a person wrote become examples: before the store connected, every shop reply; after, only those whose
   mid matches a saved `manager` message (an echo). Before the analysis call, `redact.ts` removes phones (UA and
   international), emails, cards, IBAN, Nova Poshta numbers, street addresses, participant usernames and names after a

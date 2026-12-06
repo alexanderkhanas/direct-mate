@@ -266,6 +266,28 @@ const uk = {
     },
   },
 
+  // «Що ми дізналися з вашого Direct» (stage 5a, step 2)
+  direct_draft: {
+    title: 'Що ми дізналися з вашого Direct',
+    desc: 'Чернетка з розмов, які прочитав AI-агент: послуги й ціни, які називала команда, що входить, питання й відповіді. Само нічого не змінюється: скопіюйте потрібне в розділи й перевірте ціни.',
+    drafted: 'Складено {date}, розмов: {n}.',
+    count: '· розмов: {n}',
+    no_price: 'ціну не називали',
+    services: 'Послуги й ціни',
+    includes: 'Що входить: {service}',
+    questions: 'Питання, які ставить команда',
+    declined: 'Чого не робите',
+    call: 'Як пропонуєте дзвінок',
+    job_seekers: 'Відповідь кандидатам',
+    vendors: 'Відповідь підрядникам',
+    tone: 'Тон',
+    examples: 'Приклади відповідей',
+    contact: 'Клієнт',
+    agency: 'Команда',
+    copy: 'Копіювати',
+    copied: 'Скопійовано',
+  },
+
   // Errors next to the fields
   err: {
     required: 'Заповніть це поле',
@@ -612,6 +634,27 @@ const en: typeof uk = {
       in_work: 'Work under way',
       closed: 'Ended',
     },
+  },
+
+  direct_draft: {
+    title: 'What we learned from your Direct',
+    desc: 'A draft from the conversations the AI agent read: the services and prices the team quoted, what is included, questions and replies. Nothing changes by itself: copy what you need into the sections and check the prices.',
+    drafted: 'Drafted on {date} from {n} conversations.',
+    count: '· conversations: {n}',
+    no_price: 'no price quoted',
+    services: 'Services and prices',
+    includes: 'What is included: {service}',
+    questions: 'Questions the team asks',
+    declined: "What you don't do",
+    call: 'How you offer a call',
+    job_seekers: 'Reply to job seekers',
+    vendors: 'Reply to vendors',
+    tone: 'Tone',
+    examples: 'Example replies',
+    contact: 'Client',
+    agency: 'Team',
+    copy: 'Copy',
+    copied: 'Copied',
   },
 
   err: {

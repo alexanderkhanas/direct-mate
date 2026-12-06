@@ -74,7 +74,7 @@ describe('ContactBackgroundsService.summarise', () => {
 
     const insert = queries.find((q) => q.sql.startsWith('INSERT INTO contact_backgrounds'))!;
     expect(insert.sql).toContain('WHERE contact_backgrounds.hidden_at IS NULL');
-    const [tenant, channel, external, username, kind, stage, waiting, lastFrom, summary, agreed, open, lastAt, updated, count, source, model] =
+    const [tenant, channel, external, username, kind, stage, waiting, lastFrom, summary, agreed, open, lastAt, updated, count, source, model, notes] =
       insert.params;
     expect([tenant, channel, external, username, kind, stage, waiting, lastFrom]).toEqual([
       't1', 'instagram', 'u1', 'olena_k', 'client', 'call_planned', 'contact', 'agency',
@@ -83,7 +83,7 @@ describe('ContactBackgroundsService.summarise', () => {
     expect(JSON.parse(agreed as string)).toEqual(['Від 18 000 грн на місяць']);
     expect(JSON.parse(open as string)).toEqual([]);
     expect((lastAt as Date).toISOString()).toBe('2026-11-01T11:00:00.000Z');
-    expect([updated, count, source, model]).toEqual(['2026-11-01T11:00:00Z', 2, 'batch', 'gpt-test']);
+    expect([updated, count, source, model, notes]).toEqual(['2026-11-01T11:00:00Z', 2, 'batch', 'gpt-test', null]);
     // No message text is ever written.
     expect(JSON.stringify(insert.params)).not.toContain('Зідзвонимось');
   });
@@ -107,6 +107,39 @@ describe('ContactBackgroundsService.summarise', () => {
 
     const hidden = setup({ hidden: true });
     await expect(hidden.service.summarise(input())).resolves.toEqual({ status: 'hidden' });
+  });
+
+  it("asks for the agency's notes in the batch and keeps them, cleaned (step 2)", async () => {
+    const withNotes: ReaderResult = {
+      ...READING,
+      reading: {
+        ...READING.reading!,
+        agencyNotes: {
+          services: [{ name: 'Ведення TikTok', prices: ['від 18 000 грн на місяць'] }],
+          includes: [],
+          questions: ['Чим займається ваш бізнес?'],
+          declined: [],
+          call: 'Зідзвонимось на 15 хвилин',
+          jobSeekerReply: '',
+          vendorReply: '',
+          example: { contact: '', agency: '' },
+        },
+      },
+    };
+    const { service, reader, queries } = setup({ reading: withNotes });
+    await service.summarise(input({ notes: true }));
+    expect(reader.read).toHaveBeenCalledWith(expect.anything(), { timeoutMs: 60_000, notes: true });
+    const notes = JSON.parse(queries.find((q) => q.sql.startsWith('INSERT'))!.params[16] as string);
+    expect(notes).toEqual({
+      services: [{ name: 'Ведення TikTok', prices: ['від 18 000 грн на місяць'] }],
+      includes: [],
+      questions: ['Чим займається ваш бізнес?'],
+      declined: [],
+      call: 'Зідзвонимось на 15 хвилин',
+      jobSeekerReply: null,
+      vendorReply: null,
+      example: null,
+    });
   });
 
   it('keeps the label alone for a team chat', async () => {
@@ -160,6 +193,14 @@ describe('ContactBackgroundsService reads', () => {
     expect(sql).toContain('WHERE id = $1 AND tenant_id = $2 AND hidden_at IS NULL');
     expect(queries[0].params).toEqual(['bg-1', 't1']);
     await expect(setup({ forgotten: false }).service.forget('t1', 'bg-2')).resolves.toBe(false);
+  });
+
+  it('hands the draft every conversation\'s notes, not forgotten, newest first', async () => {
+    const { service, queries } = setup();
+    await expect(service.notesForDraft('t1')).resolves.toEqual([]);
+    expect(queries[0].sql).toContain('hidden_at IS NULL AND agency_notes IS NOT NULL');
+    expect(queries[0].sql).toContain('ORDER BY last_message_at DESC NULLS LAST');
+    expect(queries[0].params).toEqual(['t1']);
   });
 
   it('withdrawing the read permission deletes every row of the store and lets contacts be checked again', async () => {

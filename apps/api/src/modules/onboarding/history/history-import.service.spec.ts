@@ -119,6 +119,8 @@ interface SetupOpts {
   existing?: Record<string, { hidden?: boolean; threadUpdatedAt?: string }>;
   /** What keeping a background returns. */
   summarise?: (input: { externalUserId: string }) => Promise<unknown>;
+  /** The conversations' notes the settings draft reads (stage 5a, step 2). */
+  notes?: unknown[];
 }
 
 /**
@@ -172,6 +174,7 @@ function setup(opts: SetupOpts = {}) {
     }),
     summarise: jest.fn(opts.summarise ?? (async (input: { externalUserId: string }) => ({ status: 'saved', id: `bg-${input.externalUserId}`, kind: 'client' }))),
     clearAll: jest.fn(async () => undefined),
+    notesForDraft: jest.fn(async () => opts.notes ?? []),
   };
   const service = new HistoryImportService(
     dataSource as never,
@@ -508,8 +511,9 @@ describe('HistoryImportService', () => {
       expect(write.sql).toMatch(/\|\| jsonb_build_object\('consent', false, 'status', 'idle'\)/);
       // No condition on the current status: running and done are reset too.
       expect(write.sql).not.toMatch(/IN \('queued', 'limited'\)/);
-      // An agency's backgrounds go with the permission (stage 5a).
+      // An agency's backgrounds and settings draft go with the permission (stage 5a).
       expect(write.sql).toContain("'backgrounds'");
+      expect(write.sql).toContain("'agency'");
       expect(t.backgrounds.clearAll).toHaveBeenCalledWith('t1');
     });
 
@@ -601,6 +605,64 @@ describe('HistoryImportService', () => {
       expect(t.row.status).toBe('limited');
       expect(t.row.backgrounds).toMatchObject({ read: 2 });
       expect(t.budget.pausedUntil).toBe('in an hour');
+    });
+
+    it("drafts the agency's settings from every conversation's notes once the read is done (step 2)", async () => {
+      fakeGraph(Array.from({ length: 2 }, (_, i) => thread(i)));
+      const draft = {
+        services: [{ name: 'Ведення TikTok', aliases: ['тікток'], prices: ['від 15 000 грн на місяць'], count: 2 }],
+        includes: [],
+        questions: [{ text: 'Чим займається ваш бізнес?', count: 2 }],
+        declined: [],
+        call: { text: '', count: 0 },
+        jobSeekerReply: { text: '', count: 0 },
+        vendorReply: { text: '', count: 0 },
+        tone: 'Пишемо на «ви».',
+        examples: [],
+      };
+      const model = new MockLanguageModelV4({ doGenerate: [text(JSON.stringify(draft))] });
+      const notes = [
+        {
+          kind: 'client',
+          lastMessageAt: new Date('2026-11-20T10:00:00Z'),
+          notes: { services: [{ name: 'Ведення TikTok', prices: ['від 15 000 грн на місяць'] }], includes: [], questions: [], declined: [], call: null, jobSeekerReply: null, vendorReply: null, example: null },
+        },
+      ];
+      const t = setup({ profile: 'agency', model, notes });
+      await t.service.run('t1', t.row);
+
+      // The batch asks for the notes; the draft reads them in one call.
+      expect(t.backgrounds.summarise.mock.calls.every(([input]) => (input as { notes?: boolean }).notes === true)).toBe(true);
+      expect(model.doGenerateCalls).toHaveLength(1);
+      expect(JSON.stringify(model.doGenerateCalls[0].prompt)).toContain('Services: Ведення TikTok — від 15 000 грн на місяць');
+      expect(t.row.status).toBe('done');
+      expect(t.row.agency).toMatchObject({
+        conversations: 1,
+        services: [{ name: 'Ведення TikTok', aliases: ['тікток'], prices: ['від 15 000 грн на місяць'], count: 1 }],
+        questions: [{ text: 'Чим займається ваш бізнес?', count: 1 }],
+        call: null,
+        tone: 'Пишемо на «ви».',
+      });
+    });
+
+    it('keeps the earlier draft when the draft call fails, and writes none when no conversation has notes', async () => {
+      fakeGraph(Array.from({ length: 2 }, (_, i) => thread(i)));
+      const broken = new MockLanguageModelV4({ doGenerate: async () => Promise.reject(new Error('model down')) });
+      const earlier = { draftedAt: '2026-12-01T00:00:00.000Z', conversations: 5 };
+      const t = setup({
+        profile: 'agency',
+        model: broken,
+        notes: [{ kind: 'client', lastMessageAt: null, notes: { services: [{ name: 'TikTok', prices: [] }], includes: [], questions: [], declined: [], call: null, jobSeekerReply: null, vendorReply: null, example: null } }],
+        state: { agency: earlier as never },
+      });
+      await t.service.run('t1', t.row);
+      expect(t.row.status).toBe('done');
+      expect(t.row.agency).toEqual(earlier);
+
+      fakeGraph(Array.from({ length: 2 }, (_, i) => thread(i)));
+      const none = setup({ profile: 'agency' });
+      await none.service.run('t1', none.row);
+      expect(none.row.agency).toBeNull();
     });
 
     it('is empty when the Direct has no one-to-one conversation', async () => {

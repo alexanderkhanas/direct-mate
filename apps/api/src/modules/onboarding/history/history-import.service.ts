@@ -12,6 +12,7 @@ import { AgentModelFactory } from '../../agent/model.factory';
 import { profileRunner } from '../../agent/profiles/agent-profile';
 import { LABEL_ONLY } from '../../contact-backgrounds/background-kinds';
 import { ContactBackgroundsService } from '../../contact-backgrounds/contact-backgrounds.service';
+import { cleanDraft, DRAFT_INSTRUCTIONS, draftSchema, notesText, type AgencySettingsDraft } from '../../contact-backgrounds/settings-draft';
 import {
   GraphHistoryClient,
   GraphRequestError,
@@ -250,7 +251,7 @@ export class HistoryImportService {
            WHEN $2::boolean
              THEN coalesce(tenant_onboarding.history_import, jsonb_build_object('status', 'idle')) || jsonb_build_object('consent', true)
            ELSE (coalesce(tenant_onboarding.history_import, '{}'::jsonb)
-                  - ARRAY['tone', 'traits', 'examples', 'facts', 'stats', 'backgrounds', 'analyzedAt', 'retryAfter', 'error',
+                  - ARRAY['tone', 'traits', 'examples', 'facts', 'stats', 'backgrounds', 'agency', 'analyzedAt', 'retryAfter', 'error',
                           'runId', 'startedAt', 'queuedAt', 'toppedUp', 'attempts'])
                 || jsonb_build_object('consent', false, 'status', 'idle')
          END,
@@ -721,6 +722,7 @@ export class HistoryImportService {
             source: 'batch',
             timezone: store.timezone,
             agency: { name: store.name, services: store.services },
+            notes: true,
           });
           if (outcome.status === 'saved') {
             stats.summarised += 1;
@@ -760,13 +762,47 @@ export class HistoryImportService {
       await this.finish(tenantId, runId, { status: 'limited', backgrounds: result, retryAfter: new Date(Date.now() + RETRY_MS).toISOString() });
       return;
     }
+    // The settings draft from every conversation's notes (step 2). A failed call keeps the earlier draft.
+    let agency: AgencySettingsDraft | null | undefined;
+    try {
+      agency = await this.draftSettings(tenantId, runId, store);
+    } catch (err) {
+      if (err instanceof RunStopped) throw err;
+      this.logger.warn(`History import ${tenantId}: the settings draft failed, the earlier one stays: ${(err as Error).message}`);
+    }
     await this.finish(tenantId, runId, {
       status: stats.conversations === 0 ? 'empty' : 'done',
       backgrounds: result,
+      ...(agency !== undefined && { agency }),
       analyzedAt: result.readAt,
       retryAfter: null,
       error: null,
     });
+  }
+
+  /**
+   * A draft of the agency's settings from every conversation's notes (stage 5a, step 2): one model call groups the
+   * services and the prices quoted, «що входить» texts, questions, declines, the call, the job-seeker and vendor
+   * replies, a tone paragraph and examples (`settings-draft.ts`). Null when no conversation has notes; a model failure
+   * throws, and the caller keeps the earlier draft.
+   */
+  async draftSettings(tenantId: string, runId: string, store: Pick<StoreFacts, 'timezone'>): Promise<AgencySettingsDraft | null> {
+    const notes = await this.backgrounds!.notesForDraft(tenantId);
+    if (notes.length === 0) return null;
+    const { text, used } = notesText(notes, store.timezone);
+    await this.heartbeat(tenantId, runId);
+    const resolved = this.models.resolve({});
+    const result = await generateText({
+      model: resolved.model,
+      instructions: DRAFT_INSTRUCTIONS,
+      output: Output.object({ schema: draftSchema, name: 'agency_settings_draft' }),
+      messages: [{ role: 'user', content: text }],
+      providerOptions: resolved.providerOptions,
+      maxRetries: 2,
+      abortSignal: AbortSignal.timeout(ANALYSIS_TIMEOUT_MS),
+    });
+    if (!result.output) throw new Error('The settings draft returned nothing');
+    return cleanDraft(result.output, used, new Date());
   }
 
   /**

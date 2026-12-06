@@ -17,6 +17,7 @@ import { CallsCard, LinksCard, QuestionsCard } from './ConversationCards';
 import { AnnounceAiCard, ManagerPauseCard, ReplyDelayCard, StyleCard } from './ReplyCards';
 import { HiringCard, QuietCard } from './ContactCards';
 import { BackgroundsCard } from './BackgroundsCard';
+import { DirectDraftCard } from './DirectDraftCard';
 import { AgencyNotesCard, HandoffLineCard, WelcomeLineCard } from './StoreTextCards';
 import { SECTION_IDS, SECTION_PATHS, resolveSection, sectionOf, type SectionId } from './sections';
 
@@ -248,6 +249,7 @@ function SectionCards({ id, settings }: { id: SectionId; settings: TenantSetting
         <>
           <OperatingModeSection agency />
           <DirectPermissionsSection />
+          <DirectDraftCard />
         </>
       );
     case 'services':

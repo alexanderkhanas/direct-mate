@@ -5,6 +5,8 @@
  * that shape the queue.
  */
 
+import type { AgencySettingsDraft } from '../../contact-backgrounds/settings-draft';
+
 export type HistoryImportStatus =
   /** The owner's consent is recorded, but no import has been asked for yet (or a pending one was called off). */
   | 'idle'
@@ -84,6 +86,8 @@ export interface HistoryImport {
   facts?: HistoryFact[];
   /** An agency store's read (stage 5a): what it kept per conversation, counted. */
   backgrounds?: HistoryBackgroundStats;
+  /** A draft of the agency's settings from every conversation's notes (stage 5a, step 2); null when none had notes. */
+  agency?: AgencySettingsDraft | null;
   /** The owner applied the tone and examples (the `tone` step counts as done). */
   applied?: boolean;
   analyzedAt?: string | null;
