@@ -69,6 +69,10 @@ export class TeamQuestion {
   @Column({ type: 'timestamptz', nullable: true })
   remindedAt!: Date | null;
 
+  /** The reminder an hour after a live question, while the contact has had no reply (stage 3f). */
+  @Column({ type: 'timestamptz', nullable: true })
+  earlyRemindedAt!: Date | null;
+
   /** Taken by a person, or expired. */
   @Column({ type: 'timestamptz', nullable: true })
   closedAt!: Date | null;

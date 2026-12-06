@@ -34,13 +34,16 @@ function teamLines(team: TeamContext, date: (d: Date | null) => string): string[
   if (team.open) {
     lines.push(
       `- You asked the team (about ${team.open.about === 'contact' ? 'this contact' : 'the agency'}): «${team.open.question}». ` +
-        "No answer yet: don't ask again; if they ask about it, say you're still waiting for the team.",
+        "No answer yet: don't ask again. You didn't tell the contact when you asked, so unless you've said so since, they " +
+        "don't know you're checking: answer what else they write, " +
+        "with a few words that you'll write about the rest soon; if they ask about it, tell them you're checking with " +
+        'the team and will write as soon as you know.',
     );
   }
   for (const a of team.answers) {
     lines.push(
       `- The team answered your question «${a.question}»: «${a.answer}». Tell the contact now, in your own words, exactly ` +
-        'what the answer says, then carry on.',
+        "what the answer says, answer anything else in their messages you haven't answered yet, then carry on.",
     );
   }
   if (team.contactFacts.length > 0) {

@@ -146,14 +146,14 @@ describe('the agency tools', () => {
       const t = setup();
       const result = await t.exec<{ ok: boolean; staged: unknown; note: string }>('ask_team', QUESTION);
       expect(result).toMatchObject({ ok: true, staged: { type: 'ask_team', about: 'agency', question: 'Чи ведемо ми LinkedIn і яка ціна?' } });
-      expect(result.note).toContain('checking with the team');
+      expect(result.note).toContain('Write nothing more to the contact in this turn');
       expect(t.teamQuestions.askCheck).toHaveBeenCalledWith(SCOPE);
     });
 
     it('refuses a second question while one is open, and past the daily limits: the agent answers as before', async () => {
       const open = await setup('', null, { check: { ok: false, reason: 'open', number: 7 } }).exec<{ ok: boolean; error: string }>('ask_team', QUESTION);
       expect(open.ok).toBe(false);
-      expect(open.error).toContain('still waiting for the team');
+      expect(open.error).toContain("tell them you're checking with the team");
       for (const reason of ['conversation_limit', 'store_limit'] as const) {
         const limited = await setup('', null, { check: { ok: false, reason } }).exec<{ ok: boolean; error: string }>('ask_team', QUESTION);
         expect(limited.ok).toBe(false);

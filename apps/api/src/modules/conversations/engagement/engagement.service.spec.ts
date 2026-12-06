@@ -18,7 +18,7 @@ const CUSTOMER = '6f1c2b1e-8a43-4c5e-9f0a-1b2c3d4e5f60';
 const AGENCY = { ...structuredClone(DEMO_AGENCY_CONFIG), engagement: { neverAnswer: ['@olya_team'] } };
 
 interface Options {
-  facts?: { username?: string | null; agent_standing?: string | null; agent_standing_reason?: string | null; replied?: boolean } | null;
+  facts?: { username?: string | null; agent_standing?: string | null; agent_standing_reason?: string | null; replied?: boolean; asked_team?: boolean } | null;
   screen?: Partial<ScreenResult>;
   brief?: { status: string } | null;
   earlier?: { status: string } | null;
@@ -104,6 +104,13 @@ describe('EngagementService.decide', () => {
     expect(t.queries[0].params).toEqual([CUSTOMER, 't1', 'c1', 'assistant']);
     expect(t.queries[0].sql).toContain("delivery_status IS DISTINCT FROM 'failed'");
     expect(t.queries[0].sql).toContain('cu.tenant_id = $2');
+    expect(t.screen.classify).not.toHaveBeenCalled();
+  });
+
+  it('answers without the screen once the agent asked its team here, though it sent nothing yet (3f)', async () => {
+    const t = setup({ facts: { asked_team: true } });
+    expect(await t.service.decide(turn())).toEqual({ answer: true, rule: 'asked_team' });
+    expect(t.queries[0].sql).toContain('EXISTS (SELECT 1 FROM team_questions q WHERE q.conversation_id = $3 AND q.tenant_id = $2) AS asked_team');
     expect(t.screen.classify).not.toHaveBeenCalled();
   });
 

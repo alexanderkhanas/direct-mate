@@ -42,6 +42,11 @@ export interface TurnPlan {
   correction(report: AttemptReport): string;
   /** The model chose to send nothing (the agency's stay_silent). A handoff in the same turn beats it. */
   silence?(steps: AgentStepRecord[]): AgentSilence | null;
+  /**
+   * The turn waits for someone before it replies (the agency's question to its team, stage 3f): nothing is sent, the
+   * staged effects are kept, whatever the model wrote. A handoff in the same turn beats it.
+   */
+  waiting?(steps: AgentStepRecord[]): AgentSilence | null;
   /** Stop conditions on top of the step cap and `repliedAfterHandoff`. */
   stopWhen?: Array<StopCondition<ToolSet>>;
   /** How the history marks a message a person from the store wrote; the shop's wording when left out. */

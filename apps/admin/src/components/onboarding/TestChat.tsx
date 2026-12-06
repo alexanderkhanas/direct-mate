@@ -90,7 +90,12 @@ interface SendResult {
   teamNotice?: TeamNotice;
   /** `complaint` (the agency, stage 3e): a handoff that sends nothing at all. */
   handoffReason?: string;
+  /** The owner's answer as the team (3f): what our Telegram bot said when nothing went on to the agent. */
+  teamReply?: string;
 }
+
+/** The agency agent asked its team and sends nothing until it answers (stage 3f, the silent check). */
+const WAITING_FOR_TEAM = 'waiting_for_team';
 
 // Keeps focus (and the phone keyboard) in the composer when a send button or chip is tapped.
 const keepFocus = (e: MouseEvent) => e.preventDefault();
@@ -140,6 +145,9 @@ export function TestChat({
   /** The agency agent passed the last message on to its team (3e), or left a complaint to it without a word. */
   const [teamNotice, setTeamNotice] = useState<TeamNotice | null>(null);
   const [complaint, setComplaint] = useState(false);
+  /** The owner's answer as the team (3f), shown while the agent writes; then what our bot said if it went nowhere. */
+  const [teamAnswer, setTeamAnswer] = useState<string | null>(null);
+  const [teamReply, setTeamReply] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -177,22 +185,54 @@ export function TestChat({
       setTeamQuestion(null);
       setTeamNotice(null);
       setComplaint(false);
+      setTeamAnswer(null);
+      setTeamReply(null);
     },
-    onSuccess: (reply) => {
-      if (reply.status === 'silent') setSilence(reply.silentReason ?? '');
-      setTeamQuestion(reply.teamQuestion ?? null);
-      setTeamNotice(reply.teamNotice ?? null);
-      setComplaint(reply.handoffReason === 'complaint' && reply.messages.length === 0);
-      qc.setQueryData<ChatData>(CHAT_KEY, (old) => ({ messages: [...(old?.messages ?? []), ...reply.messages] }));
-      void qc.invalidateQueries({ queryKey: CHAT_KEY });
-      // The first message marks the store as tested.
-      if (setup && apiState(setup.status, 'test') !== 'done') void setup.refresh();
-    },
+    onSuccess: (reply) => showReply(reply),
     onError: (err: any, body) => {
       const limited = err?.response?.status === 429;
       setError(limited ? 'limit' : 'reply');
       // Over the limit the message wasn't saved: give the text back so it isn't lost.
       if (limited) setText((current) => current || body.text);
+      void qc.invalidateQueries({ queryKey: CHAT_KEY });
+    },
+  });
+
+  /** What a turn produced: the agent's messages, and the notes that explain an empty reply. */
+  const showReply = (reply: SendResult) => {
+    setSilence(reply.status === 'silent' ? (reply.silentReason ?? '') : null);
+    setTeamQuestion(reply.teamQuestion ?? null);
+    setTeamNotice(reply.teamNotice ?? null);
+    setComplaint(reply.handoffReason === 'complaint' && reply.messages.length === 0);
+    setTeamReply(reply.teamReply ?? null);
+    qc.setQueryData<ChatData>(CHAT_KEY, (old) => ({ messages: [...(old?.messages ?? []), ...reply.messages] }));
+    void qc.invalidateQueries({ queryKey: CHAT_KEY });
+    // The first message marks the store as tested.
+    if (setup && apiState(setup.status, 'test') !== 'done') void setup.refresh();
+  };
+
+  /**
+   * The owner answers as the team (stage 3f): the agent checks with its team silently, so without this the test chat
+   * would wait for an answer that never comes. The API reads it like «/answer» in Telegram and runs the agent's reply.
+   */
+  const answerAsTeam = useMutation({
+    mutationKey: SEND_KEY,
+    mutationFn: (body: { text: string }) =>
+      api.post<SendResult>('/onboarding/test-chat/team-answer', body).then((r) => r.data),
+    onMutate: (body) => {
+      setError(null);
+      setSilence(null);
+      setTeamQuestion(null);
+      setTeamReply(null);
+      setTeamAnswer(body.text);
+    },
+    onSuccess: (reply) => {
+      setTeamAnswer(null);
+      showReply(reply);
+    },
+    onError: (err: any) => {
+      setTeamAnswer(null);
+      setError(err?.response?.status === 429 ? 'limit' : 'reply');
       void qc.invalidateQueries({ queryKey: CHAT_KEY });
     },
   });
@@ -216,6 +256,8 @@ export function TestChat({
     setTeamQuestion(null);
     setTeamNotice(null);
     setComplaint(false);
+    setTeamAnswer(null);
+    setTeamReply(null);
     reset.mutate(undefined, { onError: () => setError('reset') });
   };
   // The sheet's own header resets the chat too: the silence and team notes go with the messages.
@@ -225,6 +267,8 @@ export function TestChat({
       setTeamQuestion(null);
       setTeamNotice(null);
       setComplaint(false);
+      setTeamAnswer(null);
+      setTeamReply(null);
     }
   }, [messages.length]);
 
@@ -326,7 +370,7 @@ export function TestChat({
                 ))}
               </span>
             )}
-            {silence !== null && !waiting && (
+            {silence !== null && silence !== WAITING_FOR_TEAM && !waiting && (
               <span className="my-1 flex-none self-center text-center text-xs text-dm-muted">
                 {SILENT_REASONS.includes(silence)
                   ? t('agency.test_chat.silent', { reason: t(`agency.silent_reason.${silence}`) })
@@ -334,9 +378,22 @@ export function TestChat({
               </span>
             )}
             {teamQuestion && !waiting && (
-              <span className="my-1 flex flex-none flex-col gap-0.5 self-center text-center text-xs text-dm-muted">
+              <span className="my-1 flex flex-none flex-col items-center gap-0.5 self-center text-center text-xs text-dm-muted">
                 <span>{t('team_questions.asked', { number: teamQuestion.number, question: teamQuestion.question })}</span>
                 <span>{t('team_questions.asked_note')}</span>
+                {silence === WAITING_FOR_TEAM && (
+                  <TeamAnswerBox onAnswer={(value) => answerAsTeam.mutate({ text: value })} disabled={waiting} />
+                )}
+              </span>
+            )}
+            {teamAnswer && (
+              <span className="my-1 flex-none self-center text-center text-xs text-dm-muted">
+                {t('team_questions.answered', { text: teamAnswer })}
+              </span>
+            )}
+            {teamReply && !waiting && (
+              <span className="my-1 flex-none self-center whitespace-pre-line text-center text-xs text-dm-muted">
+                {t('team_questions.bot_said', { text: teamReply })}
               </span>
             )}
             {teamNotice && !waiting && (
@@ -448,6 +505,40 @@ export function TestChat({
         )}
       </div>
     </div>
+  );
+}
+
+/** The owner's answer as the team, under the agent's question in the test chat (stage 3f). */
+function TeamAnswerBox({ onAnswer, disabled }: { onAnswer: (text: string) => void; disabled: boolean }) {
+  const { t } = useT();
+  const [value, setValue] = useState('');
+  const send = () => {
+    const trimmed = value.trim();
+    if (!trimmed || disabled) return;
+    onAnswer(trimmed);
+    setValue('');
+  };
+  return (
+    <form
+      className="mt-1.5 flex w-full max-w-[380px] items-center gap-1.5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        send();
+      }}
+    >
+      <input
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        maxLength={1000}
+        disabled={disabled}
+        placeholder={t('team_questions.answer_placeholder')}
+        aria-label={t('team_questions.answer_label')}
+        className="h-9 min-w-0 flex-1 rounded-full border border-dm-line2 px-3.5 text-sm text-dm-ink placeholder:text-dm-faint focus:border-blue-600 focus:outline-none focus:ring-[3px] focus:ring-blue-100 disabled:opacity-45"
+      />
+      <SetupButton type="submit" variant="secondary" size="sm" disabled={disabled || !value.trim()}>
+        {t('team_questions.answer_send')}
+      </SetupButton>
+    </form>
   );
 }
 

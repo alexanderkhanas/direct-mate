@@ -4,6 +4,7 @@ import { APICallError, isStepCount, RetryError, ToolLoopAgent, type ModelMessage
 import { CustomerMediaService, LoadedImage } from '../customer-media/customer-media.service';
 import { ReplyModeration } from './guards/reply-moderation.service';
 import { AgentModelFactory } from './model.factory';
+import type { TurnPlan } from './profiles/agent-profile';
 import { AgentProfileRegistry } from './profiles/profile-registry';
 import { AgentStoreSettingsService } from './store-settings.service';
 import { HANDOFF_TOOL } from './tools';
@@ -49,6 +50,8 @@ interface Outcome {
   handoff: AgentHandoff | null;
   /** Only on a turn that sends nothing on purpose. */
   silence?: AgentSilence;
+  /** Only on a turn that waits for the agency's team: nothing is sent, the effects stay. */
+  waiting?: AgentSilence;
 }
 
 /**
@@ -175,7 +178,7 @@ export class AgentService {
 
       const first = await generate();
       this.record(first, 1, steps, usage);
-      const firstOutcome = await this.evaluate(first, steps, check, attempts, false, plan.silence);
+      const firstOutcome = await this.evaluate(first, steps, check, attempts, false, plan);
       if (firstOutcome) return result(firstOutcome);
 
       const second = await generate([
@@ -183,7 +186,7 @@ export class AgentService {
         { role: 'system', content: plan.correction(attempts[0]) },
       ]);
       this.record(second, 2, steps, usage);
-      return result((await this.evaluate(second, steps, check, attempts, true, plan.silence))!);
+      return result((await this.evaluate(second, steps, check, attempts, true, plan))!);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error(`Agent turn failed for conversation ${input.conversationId}: ${message}`);
@@ -198,14 +201,25 @@ export class AgentService {
     check: (text: string) => Promise<AttemptReport>,
     attempts: AttemptReport[],
     final: boolean,
-    silence?: (steps: AgentStepRecord[]) => AgentSilence | null,
+    plan: Pick<TurnPlan, 'silence' | 'waiting'>,
   ): Promise<Outcome | null> {
     const text = attempt.text.trim();
     // The model chose to send nothing (the agency's stay_silent): no reply, no effects. A handoff beats it.
-    const silent = silence?.(steps) ?? null;
+    const silent = plan.silence?.(steps) ?? null;
     if (silent && !collectEffects(steps).handoff) {
       attempts.push({ text, grounding: [], style: [] });
       return { reply: null, effects: [], handoff: null, silence: silent };
+    }
+    // The turn asked the agency's team (stage 3f): nothing goes out until it answers, whatever the model wrote, and
+    // the question (with a brief or a message to the team from the same turn) is kept for the runner to commit. The
+    // text isn't checked: it is never sent, and the trace keeps it. A handoff beats it.
+    const waiting = plan.waiting?.(steps) ?? null;
+    if (waiting) {
+      const { effects, handoff } = collectEffects(steps);
+      if (!handoff) {
+        attempts.push({ text, grounding: [], style: [] });
+        return { reply: null, effects, handoff: null, waiting };
+      }
     }
     const report = await check(text);
     attempts.push(report);

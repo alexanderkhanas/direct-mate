@@ -10,6 +10,7 @@ import { campaignCodesIn, type AgencyConfig } from '../../agent/profiles/agency/
  * | 1 | The contact is muted, or their username is on the list      | silent            |
  * | 2 | The agency settings don't parse                             | silent            |
  * | 3 | The agent already replied in this conversation              | answer            |
+ * | 3b| The agent asked its team about this conversation (stage 3f) | answer            |
  * | 4 | The new messages hold a campaign code word                  | answer            |
  * | 5 | The new messages have no words                              | silent            |
  * | 6 | The team said to answer this contact                        | answer            |
@@ -21,6 +22,7 @@ export const ENGAGEMENT_RULES = [
   'never_answer_list',
   'config_invalid',
   'replied_before',
+  'asked_team',
   'campaign',
   'no_words',
   'engaged',
@@ -54,6 +56,11 @@ export interface EngagementFacts {
   config: AgencyConfig | null;
   /** The agent has a message in this conversation that wasn't a failed delivery. */
   repliedBefore: boolean;
+  /**
+   * The agent asked its team about this conversation (stage 3f). The check is silent, so the turn that passes on the
+   * answer, and a message while it waits, may come before any reply of its own: it already took the contact on.
+   */
+  askedTeam?: boolean;
   /** What the contact typed or dictated since the last reply, attachment labels left out (`trailingCustomerWords`). */
   words: string;
 }
@@ -125,6 +132,8 @@ export function applyRules(facts: EngagementFacts): RulesResult {
   if (!config) return { decision: silent('config_invalid'), change };
   // 3. Inside a conversation the agent decides itself (its own stay_silent).
   if (facts.repliedBefore) return { decision: answer('replied_before'), change };
+  // 3b. It asked its team about them and sent nothing yet (stage 3f): the same, before any screen could undo it.
+  if (facts.askedTeam) return { decision: answer('asked_team'), change };
   // 4. Before rule 5, so a «+» code word works.
   if (campaignCodesIn(facts.words, config).length > 0) return { decision: answer('campaign'), change };
   // 5. Emoji, a sticker, a photo alone, a story reaction or mention, a shared post, a voice message with no transcript.

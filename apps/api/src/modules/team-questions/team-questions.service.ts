@@ -15,6 +15,7 @@ import {
   answerLines,
   contactLabel,
   CORRECT_HINT,
+  earlyReminderText,
   expiredText,
   keptLine,
   listText,
@@ -44,6 +45,8 @@ export const MAX_NOTICES_PER_STORE_PER_DAY = 50;
 export const WINDOW_HOURS = 24;
 /** The one reminder: 4 hours before the window closes. */
 export const REMIND_AFTER_HOURS = 20;
+/** The check is silent (stage 3f): the contact has had nothing, so the team is reminded once an hour after the question. */
+export const EARLY_REMIND_AFTER_MINUTES = 60;
 /** Store facts in the agent's prompt, and a lead's facts in its turn context: the newest. */
 const STORE_FACTS_IN_PROMPT = 60;
 const CONTACT_FACTS_IN_CONTEXT = 20;
@@ -797,7 +800,7 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
 
   // ─── No answer ─────────────────────────────────────────────────
 
-  /** Every 10 minutes: resend what never reached the chats, the one reminder, the expiry. */
+  /** Every 10 minutes: resend what never reached the chats, the reminder after an hour, the one at 20 h, the expiry. */
   @Cron(CronExpression.EVERY_10_MINUTES)
   async tick(): Promise<void> {
     if (!this.config.get<boolean>('teamQuestions.workerEnabled')) return;
@@ -812,11 +815,12 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
     }
   }
 
-  async checkOpen(): Promise<{ resent: number; reminded: number; expired: number }> {
+  async checkOpen(): Promise<{ resent: number; remindedEarly: number; reminded: number; expired: number }> {
     const resent = await this.resendUndelivered();
+    const remindedEarly = await this.remindEarly();
     const reminded = await this.remind();
     const expired = await this.expireDue();
-    return { resent, reminded, expired };
+    return { resent, remindedEarly, reminded, expired };
   }
 
   /** A live question no chat got (Telegram down, or no bot token at the time): tried again. */
@@ -835,6 +839,33 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
       if ((await this.deliver(q.id, q.tenant_id, questionText(copyOf(q), this.conversationLink(q.conversation_id)))) > 0) resent++;
     }
     return resent;
+  }
+
+  /**
+   * «⏰ №12 · …: клієнт чекає вже годину»: once, an hour after a live question still open (stage 3f: the check is
+   * silent, so the contact has had nothing). Claimed in one UPDATE; skipped once the 20-hour reminder went. As a reply
+   * to the question, so a reply to it pins the question too; a question no chat got is repeated in full.
+   */
+  private async remindEarly(): Promise<number> {
+    const due = returnedRows<QuestionRow>(
+      await this.dataSource.query(
+        `UPDATE team_questions q SET early_reminded_at = now(), updated_at = now()
+           FROM customers cu
+          WHERE cu.id = q.customer_id AND q.status = 'open' AND q.mode = 'live'
+            AND q.early_reminded_at IS NULL AND q.reminded_at IS NULL
+            AND q.asked_at <= now() - make_interval(mins => $1)
+            AND q.asked_at > now() - make_interval(hours => $2)
+          RETURNING ${QUESTION_COLUMNS}`,
+        [EARLY_REMIND_AFTER_MINUTES, REMIND_AFTER_HOURS],
+      ),
+    );
+    for (const q of due) {
+      const messages = q.telegram_messages ?? [];
+      const text = earlyReminderText({ ...copyOf(q), delivered: messages.length > 0 }, this.conversationLink(q.conversation_id));
+      const sent = messages.length > 0 ? await this.telegram.replyIn(messages, text) : await this.telegram.postToTenant(q.tenant_id, text);
+      if (sent.length > 0) await this.addMessages(q.id, sent);
+    }
+    return due.length;
   }
 
   /** «⏰ №12 без відповіді»: once, 20 hours after the contact's last message (claimed in one UPDATE). */

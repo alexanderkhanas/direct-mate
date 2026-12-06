@@ -170,7 +170,7 @@ describe('AgencyProfile through AgentService', () => {
   describe('asking the team (stage 3c)', () => {
     const LINKEDIN = [{ role: 'customer' as const, text: 'Скільки коштує ведення LinkedIn?' }];
 
-    it('stages the question when the runner lets it ask, and «уточню в команди» then passes the guard', async () => {
+    it('stages the question when the runner lets it ask, and sends nothing: the silent check (3f)', async () => {
       const model = new MockLanguageModelV4({
         doGenerate: [
           call('ask_team', { about: 'agency', question: 'Чи ведемо ми LinkedIn і яка ціна?' }),
@@ -180,9 +180,42 @@ describe('AgencyProfile through AgentService', () => {
       const { agent, team } = buildAgent(model);
       const result = await run(agent, LINKEDIN, { canAskTeam: true });
       expect(result.effects).toEqual([{ type: 'ask_team', about: 'agency', question: 'Чи ведемо ми LinkedIn і яка ціна?' }]);
-      expect(result.attempts.map((a) => a.grounding)).toEqual([[]]);
-      expect(result.reply).toContain('Уточню в команди');
+      // Whatever the model wrote, nothing goes out until the team answers; the text stays in the attempt, unchecked.
+      expect(result.reply).toBeNull();
+      expect(result.handoff).toBeNull();
+      expect(result.waiting).toEqual({ reason: 'waiting_for_team' });
+      expect(result.silence).toBeUndefined();
+      expect(result.attempts).toEqual([{ text: expect.stringContaining('Уточню в команди'), grounding: [], style: [] }]);
       expect(team.askCheck).toHaveBeenCalledWith({ tenantId: 't1', conversationId: 'c1', customerId: 'u1' });
+    });
+
+    it('an empty reply after the question is no failure: the turn waits for the team (3f)', async () => {
+      const model = new MockLanguageModelV4({
+        doGenerate: [
+          call('ask_team', { about: 'agency', question: 'Чи ведемо ми LinkedIn?' }),
+          text(''),
+        ],
+      });
+      const { agent } = buildAgent(model);
+      const result = await run(agent, LINKEDIN, { canAskTeam: true });
+      // An empty reply is no failure here: the turn waits for the team.
+      expect(result.waiting).toEqual({ reason: 'waiting_for_team' });
+      expect(result.handoff).toBeNull();
+      expect(result.effects.map((e) => e.type)).toEqual(['ask_team']);
+    });
+
+    it('a handoff in the same turn beats the wait (3f)', async () => {
+      const model = new MockLanguageModelV4({
+        doGenerate: [
+          call('ask_team', { about: 'contact', question: 'Чи обіцяли їй знижку?' }),
+          call('handoff', { reason: 'customer_asked_for_human', summaryForManager: 'Просить людину.' }),
+          text('Звісно, передаю.'),
+        ],
+      });
+      const { agent } = buildAgent(model);
+      const result = await run(agent, LINKEDIN, { canAskTeam: true });
+      expect(result.waiting).toBeUndefined();
+      expect(result.handoff?.reason).toBe('customer_asked_for_human');
     });
 
     it("refuses when the runner doesn't let it ask, and retries a «уточню в команди» nothing backs", async () => {

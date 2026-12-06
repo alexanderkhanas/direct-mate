@@ -38,6 +38,8 @@ export const AGENCY_AFTER_HANDOFF_NOTE =
 
 export const ASK_TEAM_TOOL = 'ask_team';
 export const TELL_TEAM_TOOL = 'tell_team';
+/** Why a turn that asked the team sends nothing (stage 3f): the trace's `silent_reason`. */
+export const WAITING_FOR_TEAM = 'waiting_for_team';
 
 /** What a question to the team is about: the agency (a service, price, term) or this contact (their own arrangement). */
 export const TEAM_QUESTION_ABOUT = ['agency', 'contact'] as const;
@@ -257,10 +259,11 @@ export function submitLeadTool(deps: AgencyToolDeps, ctx: AgencyToolContext) {
 }
 
 /**
- * Asks the agency's team in Telegram (stage 3c). Stages the question; the runner sends it (live) or records it (demo)
- * once the reply passes the guards. Refused when the runner says the team can't be asked this turn, when a question is
- * already open in this conversation (or was asked earlier in this turn), and past the daily limits: then the agent
- * answers as before.
+ * Asks the agency's team in Telegram (stage 3c). Stages the question; the runner sends it (live) or records it (demo).
+ * Since stage 3f the check is silent: a turn whose question went through sends the contact nothing (`waitingFrom`),
+ * and the reply comes once the team answers. Refused when the runner says the team can't be asked this turn, when a
+ * question is already open in this conversation (or was asked earlier in this turn), and past the daily limits: then
+ * the agent answers as before.
  */
 export function askTeamTool(deps: AgencyToolDeps, ctx: AgencyToolContext) {
   // One question per turn, across both attempts and parallel calls: claimed before the check, freed on a refusal.
@@ -270,9 +273,9 @@ export function askTeamTool(deps: AgencyToolDeps, ctx: AgencyToolContext) {
       "Ask the agency's team in Telegram what you can't answer yourself: a service, price or term that the services " +
       "sheet, the store notes and what the team told you don't hold; something the contact says someone at the agency " +
       'promised or arranged; a request to confirm or change what a manager arranged. Write the team one short, ' +
-      'self-contained question in Ukrainian. Then, in your reply, tell the contact you are checking with the team and ' +
-      'will come back with the answer, and carry on with what you can. Only about the agency\'s work or this contact\'s ' +
-      'own arrangement, one question at a time.',
+      'self-contained question in Ukrainian. Then write nothing to the contact in this turn: they get one reply once ' +
+      "the team answers, with the answer and whatever else you would say. Don't tell them you are checking. Only about " +
+      "the agency's work or this contact's own arrangement, one question at a time.",
     inputSchema: z.object({
       about: z
         .enum(TEAM_QUESTION_ABOUT)
@@ -295,8 +298,8 @@ export function askTeamTool(deps: AgencyToolDeps, ctx: AgencyToolContext) {
           ok: false,
           error:
             check.reason === 'open'
-              ? "You already asked the team and are waiting for the answer. Don't ask again: tell the contact you are " +
-                'still waiting for the team.'
+              ? "You already asked the team and are waiting for the answer. Don't ask again. Answer what else they " +
+                "wrote; if they ask about it, tell them you're checking with the team and will write as soon as you know."
               : `Today's questions to the team are used up. ${ANSWER_AS_BEFORE}`,
         };
       }
@@ -305,8 +308,8 @@ export function askTeamTool(deps: AgencyToolDeps, ctx: AgencyToolContext) {
         ok: true,
         staged,
         note:
-          'The question goes to the team when your reply is sent. Tell the contact you are checking with the team and ' +
-          "will come back with the answer; carry on with what you can (the questions still open). Don't answer it yourself.",
+          'The question goes to the team. Write nothing more to the contact in this turn: nothing is sent now, and ' +
+          "your reply comes once the team answers. Don't answer it yourself.",
       };
     },
   });
@@ -386,6 +389,19 @@ export function agencyHandoffTool() {
       note: reason === 'complaint' ? COMPLAINT_HANDOFF_NOTE : AGENCY_AFTER_HANDOFF_NOTE,
     }),
   });
+}
+
+/**
+ * The turn waits for the team (stage 3f), when an `ask_team` call in it staged a question: nothing goes to the contact
+ * until the team answers. A refused question doesn't count: then the agent answers as before.
+ */
+export function waitingFrom(steps: Array<{ toolResults: Array<{ toolName: string; output: unknown }> }>): AgentSilence | null {
+  const asked = steps.some((step) =>
+    step.toolResults.some(
+      (r) => r.toolName === ASK_TEAM_TOOL && (r.output as { staged?: { type?: string } } | null)?.staged?.type === 'ask_team',
+    ),
+  );
+  return asked ? { reason: WAITING_FOR_TEAM } : null;
 }
 
 /** The turn's silence, when the model called stay_silent in it. */

@@ -106,8 +106,29 @@ describe('TestChatService', () => {
     const onboarding = { markTested: jest.fn(async () => undefined) };
     const query = jest.fn(async (): Promise<unknown> => [{ n: 0 }]);
     const config = { get: jest.fn((): unknown => undefined) };
-    const svc = new TestChatService({ query } as never, conversations as never, turnRunner as never, {} as never, {} as never, onboarding as never, config as never);
-    return { svc, conversations, turnRunner, onboarding, query, config };
+    const team = {
+      answerFromTeam: jest.fn(async (): Promise<unknown> => ({
+        reply: '✅ №1 · контакт без імені: передаю відповідь.',
+        action: 'answered',
+        question: { id: 'q1', number: 1, conversationId: 'c1' },
+        relayConversationId: 'c1',
+        kept: [
+          { id: 'f1', number: 1, scope: 'store', text: 'Ведення LinkedIn — від 14 000 грн на місяць.' },
+          { id: 'f0', number: 0, scope: 'contact', text: 'Старий факт.', moved: true },
+        ],
+      })),
+    };
+    const svc = new TestChatService(
+      { query } as never,
+      conversations as never,
+      turnRunner as never,
+      {} as never,
+      {} as never,
+      onboarding as never,
+      config as never,
+      team as never,
+    );
+    return { svc, conversations, turnRunner, onboarding, query, config, team };
   }
 
   it("answers on a paused store, in demo mode, in the owner's test channel", async () => {
@@ -119,6 +140,42 @@ describe('TestChatService', () => {
       expect.objectContaining({ mode: 'demo', source: 'owner_test', ignorePause: true }),
     );
     expect(t.onboarding.markTested).toHaveBeenCalledWith('t1');
+  });
+
+  it('answers as the team (3f): reads it as a demo «/answer» for the test conversation, runs the reply, keeps no new fact', async () => {
+    const t = chat();
+    t.query.mockImplementation(async (sql?: unknown) => (String(sql).includes('FROM conversations c') ? [{ id: 'c1' }] : [{ n: 0 }]));
+    t.turnRunner.run.mockResolvedValueOnce({ messages: [{ kind: 'reply', text: 'Так, ведемо LinkedIn — від 14 000 грн.' }], handoff: null, status: 'replied' } as never);
+    const result = await t.svc.teamAnswer('t1', { text: 'так, від 14 000' });
+    expect(t.team.answerFromTeam).toHaveBeenCalledWith({ tenantId: 't1', text: 'так, від 14 000', mode: 'demo', conversationId: 'c1' });
+    expect(t.turnRunner.run).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'c1', mode: 'demo', source: 'owner_test', ignorePause: true }),
+    );
+    expect(result).toEqual(expect.objectContaining({ messages: [{ role: 'bot', text: 'Так, ведемо LinkedIn — від 14 000 грн.' }], teamAction: 'answered' }));
+    expect(result.teamReply).toBeUndefined();
+    // The new fact goes; a fact the answer only moved was the team's already.
+    const deleted = t.query.mock.calls.find((c) => String((c as unknown[])[0]).startsWith('DELETE FROM team_facts')) as unknown[] | undefined;
+    expect(deleted?.[1]).toEqual(['t1', ['f1']]);
+  });
+
+  it('answers as the team: nothing passed on (the chat taken) shows the bot\'s reply; no question to answer is refused', async () => {
+    const t = chat();
+    t.query.mockImplementation(async (sql?: unknown) => (String(sql).includes('FROM conversations c') ? [{ id: 'c1' }] : [{ n: 0 }]));
+    t.team.answerFromTeam.mockResolvedValueOnce({
+      reply: '👤 №1 · контакт без імені: чат ваш, AI-агент у ньому не відповідає.',
+      action: 'taken',
+      question: { id: 'q1', number: 1, conversationId: 'c1' },
+      relayConversationId: null,
+      kept: [],
+    });
+    const result = await t.svc.teamAnswer('t1', { text: 'я сам напишу' });
+    expect(t.turnRunner.run).not.toHaveBeenCalled();
+    expect(result).toEqual(expect.objectContaining({ messages: [], teamAction: 'taken', teamReply: expect.stringContaining('чат ваш') }));
+
+    const empty = chat();
+    empty.query.mockImplementation(async (sql?: unknown) => (String(sql).includes('FROM conversations c') ? [] : [{ n: 0 }]));
+    await expect(empty.svc.teamAnswer('t1', { text: 'так' })).rejects.toThrow(BadRequestException);
+    await expect(empty.svc.teamAnswer('t1', { text: '   ' })).rejects.toThrow(BadRequestException);
   });
 
   it("only takes photos this store uploaded, never an arbitrary URL", async () => {
@@ -137,7 +194,7 @@ describe('TestChatService', () => {
       { role: 'user', text: 'Є сорочка?', attachments: null, raw_payload: null, created_at: new Date('2026-11-08T12:32:00Z') },
       { role: 'assistant', text: 'Так.', attachments: null, raw_payload: { imageUrls: ['/a.jpg'] }, created_at: new Date('2026-11-08T12:32:07Z') },
     ]);
-    const svc = new TestChatService({ query } as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+    const svc = new TestChatService({ query } as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
     expect(await svc.history('t1')).toEqual([
       { role: 'customer', text: 'Є сорочка?', createdAt: '2026-11-08T12:32:00.000Z' },
       { role: 'bot', text: 'Так.', imageUrls: ['/a.jpg'], createdAt: '2026-11-08T12:32:07.000Z' },

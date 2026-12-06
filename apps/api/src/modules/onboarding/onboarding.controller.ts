@@ -108,6 +108,13 @@ class TestMessageDto {
   photoUrl?: string;
 }
 
+/** The owner's answer as the team, to the agency agent's question in the test chat (stage 3f). */
+class TestTeamAnswerDto {
+  @IsString()
+  @MaxLength(1000)
+  text!: string;
+}
+
 @ApiTags('onboarding')
 @UseGuards(JwtAuthGuard)
 @ApiBearerAuth()
@@ -227,6 +234,13 @@ export class OnboardingController {
   @HttpCode(200)
   testChatMessage(@CurrentUser() user: JwtPayload, @Body() dto: TestMessageDto) {
     return this.testChat.send(user.tenantId, dto);
+  }
+
+  /** The agency agent asked its team in the test chat: the owner answers as the team, and the agent replies. */
+  @Post('test-chat/team-answer')
+  @HttpCode(200)
+  testChatTeamAnswer(@CurrentUser() user: JwtPayload, @Body() dto: TestTeamAnswerDto) {
+    return this.testChat.teamAnswer(user.tenantId, dto);
   }
 
   @Post('test-chat/photo')

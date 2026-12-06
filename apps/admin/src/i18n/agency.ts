@@ -232,6 +232,7 @@ const uk = {
     never_answer_list: 'контакт у списку «Кому AI-агент не відповідає»',
     unclear: 'незрозуміло, чи це звернення до агенції',
     screen_failed: 'не вдалося перевірити, чи це звернення до агенції',
+    waiting_for_team: 'чекає на відповідь команди',
     failed_before_reply: 'стався збій до першої відповіді',
   },
 
@@ -503,6 +504,7 @@ const en: typeof uk = {
     never_answer_list: 'the contact is on the «Who the AI agent doesn’t answer» list',
     unclear: 'it isn’t clear this is for the agency',
     screen_failed: 'it couldn’t check whether this is for the agency',
+    waiting_for_team: 'it is waiting for the team’s answer',
     failed_before_reply: 'something failed before its first reply',
   },
 

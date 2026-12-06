@@ -198,6 +198,11 @@ export interface AgentTurnResult {
   images?: { inContext: number; unavailable: number; rejected: boolean };
   /** Set only when the turn sends nothing on purpose; then `reply` is null, with no effects and no handoff. */
   silence?: AgentSilence;
+  /**
+   * The turn asked the agency's team and sends nothing until it answers (stage 3f): `reply` is null, no handoff, and
+   * the staged effects stay (the question, and a brief or a message to the team from the same turn).
+   */
+  waiting?: AgentSilence;
   durationMs: number;
   error?: string;
 }

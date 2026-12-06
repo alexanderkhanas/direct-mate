@@ -7,7 +7,7 @@ import { returnedRows } from '../../common/db';
 import { AgentService, trailingCustomerText } from '../agent/agent.service';
 import { AgentStoreSettings, AgentStoreSettingsService } from '../agent/store-settings.service';
 import { productsInReply } from '../agent/turn-products';
-import type { AgentHistoryEntry, AgentTurnResult, LeadChanges, StagedEffect } from '../agent/agent.types';
+import type { AgentHistoryEntry, AgentSilence, AgentTurnResult, LeadChanges, StagedEffect } from '../agent/agent.types';
 import { profileRunner } from '../agent/profiles/agent-profile';
 import { leadCardParams, leadUpdateParams, type LeadCardParams } from '../agent/profiles/agency/agency-brief';
 import { announcesAi, findService, parseAgencyConfig } from '../agent/profiles/agency/agency-config';
@@ -394,6 +394,9 @@ export class TurnRunner {
         };
       }
 
+      // The agent asked its team and waits for the answer (stage 3f): `finish` commits the question (with a brief or a
+      // message to the team from the same turn) and sends nothing, not even the welcome line. The reply comes with
+      // the team's answer.
       const result = await this.finish(input, conversation, settings, history, startedAt, traceId, {
         reply: agentResult.reply,
         handoff: agentResult.handoff,
@@ -402,6 +405,7 @@ export class TurnRunner {
         focusMediaId: built.focusMediaId,
         engagement,
         relaying,
+        ...(agentResult.waiting && { waiting: agentResult.waiting }),
       });
       // A conversation the bot took on counts toward the plan (and ends a trial at its limit).
       if (newConversation && result.messages.length > 0) {
@@ -551,6 +555,8 @@ export class TurnRunner {
       engagement?: EngagementDecision | null;
       /** The team's answers this turn passes on (a profile with `teamQuestions`): marked relayed once the reply is saved. */
       relaying?: Array<{ id: string; number: number }>;
+      /** The turn asked the agency's team and sends nothing until it answers (stage 3f). */
+      waiting?: AgentSilence;
     },
   ): Promise<TurnRunResult> {
     let { reply, handoff } = outcome;
@@ -745,8 +751,10 @@ export class TurnRunner {
       )
       .slice(0, MAX_IMAGES);
 
+    // Waiting for the team (stage 3f), unless a commit failed and a person took over: nothing goes to the contact.
+    const waiting = !handoff && !reply ? (outcome.waiting ?? null) : null;
     const messages: OutgoingMessage[] = [];
-    const welcome = outcome.firstReply && !silentHandoff ? this.welcomeLine(settings) : null;
+    const welcome = outcome.firstReply && !silentHandoff && !waiting ? this.welcomeLine(settings) : null;
     if (welcome) messages.push({ kind: 'welcome', text: welcome });
     if (reply) messages.push({ kind: 'reply', text: reply, ...(images.length > 0 && { imageUrls: images }) });
     if (paymentText) messages.push({ kind: 'payment_details', text: paymentText });
@@ -811,6 +819,7 @@ export class TurnRunner {
       committed.orderId,
       outcome.error ?? null,
       {
+        ...(waiting && { silentReason: waiting.reason }),
         engagement: outcome.engagement,
         ...((teamAsked || committed.teamAnswersRelayed || teamTold) && {
           teamQuestions: {
@@ -823,7 +832,8 @@ export class TurnRunner {
     );
 
     return {
-      status: handoff ? 'handed_off' : 'replied',
+      status: handoff ? 'handed_off' : waiting ? 'silent' : 'replied',
+      ...(waiting && { silentReason: waiting.reason }),
       messages,
       handoff,
       committed,

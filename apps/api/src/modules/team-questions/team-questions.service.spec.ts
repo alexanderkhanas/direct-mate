@@ -106,6 +106,7 @@ interface Options {
   storeFacts?: string[];
   contactFacts?: string[];
   reminders?: unknown[];
+  earlyReminders?: unknown[];
   expiries?: unknown[];
   undelivered?: QuestionRow[];
   listed?: unknown[];
@@ -159,6 +160,7 @@ function setup(opts: Options = {}) {
     if (s.startsWith("UPDATE team_questions SET status = 'taken'")) return opts.taken === false ? [[], 0] : [[{ id: 'q12' }], 1];
     if (s.startsWith("UPDATE team_questions SET status = 'expired'")) return [[{ id: 'q12' }], 1];
     if (s.startsWith('UPDATE team_questions q SET reminded_at')) return [opts.reminders ?? [], (opts.reminders ?? []).length];
+    if (s.startsWith('UPDATE team_questions q SET early_reminded_at')) return [opts.earlyReminders ?? [], (opts.earlyReminders ?? []).length];
     if (s.startsWith("UPDATE team_questions q SET status = 'expired'")) return [opts.expiries ?? [], (opts.expiries ?? []).length];
     if (s.startsWith('UPDATE conversations c SET reply_due_at')) return opts.rearmed === false ? [[], 0] : [[{ id: CONV }], 1];
     if (s.startsWith('UPDATE team_facts SET removed_at = now(), updated_at = now() WHERE id = $1 AND tenant_id = $2 AND removed_at IS NULL RETURNING')) {
@@ -204,6 +206,7 @@ describe('TeamQuestionsService: asking', () => {
         '❓ Питання №13 від AI-агента',
         '👤 Олена @olena.cafe: «Скільки коштує ведення LinkedIn?»',
         'AI-агент питає: Чи ведемо ми LinkedIn і яка ціна?',
+        'Клієнт ще не отримав відповіді: AI-агент напише йому, щойно ви відповісте.',
         '',
         'Відповісти: /answer і ваш текст, у відповідь на це повідомлення.',
         'https://platform.directmate.app/conversations/c1',
@@ -710,12 +713,30 @@ describe('TeamQuestionsService: no answer', () => {
   it('reminds once at 20 hours, as a reply to the question, and a reply to the reminder pins it too', async () => {
     const lastSaid = new Date(Date.now() - 20.2 * 3_600_000);
     const t = setup({ reminders: [{ ...question(), last_said: lastSaid }] });
-    expect(await t.service.checkOpen()).toEqual({ resent: 0, reminded: 1, expired: 0 });
+    expect(await t.service.checkOpen()).toEqual({ resent: 0, remindedEarly: 0, reminded: 1, expired: 0 });
     const [claim] = t.find('UPDATE team_questions q SET reminded_at');
     expect(claim.params).toEqual([20, 24]);
     expect(claim.sql).toContain("q.status = 'open' AND q.mode = 'live' AND q.reminded_at IS NULL");
     expect(t.telegram.replyIn).toHaveBeenCalledWith([{ chatId: '111', messageId: 501 }], expect.stringContaining('⏰ №12 без відповіді. Через 4 год'));
     expect(t.find('UPDATE team_questions SET telegram_messages')[0].params).toEqual(['q12', JSON.stringify([{ chatId: '111', messageId: 888 }])]);
+  });
+
+  it('reminds once an hour after a live question, while the contact has had nothing (3f), as a reply to the question', async () => {
+    const t = setup({ earlyReminders: [question()] });
+    expect((await t.service.checkOpen()).remindedEarly).toBe(1);
+    const [claim] = t.find('UPDATE team_questions q SET early_reminded_at');
+    expect(claim.params).toEqual([60, 20]);
+    expect(claim.sql).toContain("q.status = 'open' AND q.mode = 'live' AND q.early_reminded_at IS NULL AND q.reminded_at IS NULL");
+    expect(claim.sql).toContain('q.asked_at <= now() - make_interval(mins => $1)');
+    expect(t.telegram.replyIn).toHaveBeenCalledWith(
+      [{ chatId: '111', messageId: 501 }],
+      expect.stringContaining('клієнт чекає вже годину й поки нічого не отримав'),
+    );
+    expect(t.find('UPDATE team_questions SET telegram_messages')[0].params).toEqual(['q12', JSON.stringify([{ chatId: '111', messageId: 888 }])]);
+    // A question no chat got is repeated in full.
+    const undelivered = setup({ earlyReminders: [question({ telegram_messages: [] })] });
+    await undelivered.service.checkOpen();
+    expect(undelivered.telegram.postToTenant).toHaveBeenCalledWith(T, expect.stringContaining('❓ Питання №12 від AI-агента'));
   });
 
   it('repeats a question that never reached the chats in its reminder', async () => {

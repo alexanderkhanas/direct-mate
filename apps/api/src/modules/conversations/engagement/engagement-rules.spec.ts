@@ -88,6 +88,16 @@ describe('engagement rules, in order', () => {
     expect(applyRules(facts({ repliedBefore: true, words: '' })).decision).toEqual({ answer: true, rule: 'replied_before' });
   });
 
+  it('lets every turn through once the agent asked its team about the conversation, before any reply of its own (3f)', () => {
+    // The silent check: the turn with the team's answer, or a nudge while waiting, never meets the screen.
+    expect(applyRules(facts({ askedTeam: true, words: 'Ну що там?' })).decision).toEqual({ answer: true, rule: 'asked_team' });
+    expect(applyRules(facts({ askedTeam: true, words: '' })).decision).toEqual({ answer: true, rule: 'asked_team' });
+    // A reply decides first; a mute and the list still win.
+    expect(applyRules(facts({ askedTeam: true, repliedBefore: true })).decision?.rule).toBe('replied_before');
+    expect(applyRules(facts({ askedTeam: true, standing: 'mute', standingReason: 'team_not_lead' })).decision?.rule).toBe('muted');
+    expect(applyRules(facts({ askedTeam: true, username: 'olya.team' })).decision?.rule).toBe('never_answer_list');
+  });
+
   it('answers a campaign code word, a «+» too, before the no-words rule', () => {
     expect(applyRules(facts({ words: 'старт' })).decision).toEqual({ answer: true, rule: 'campaign' });
     expect(applyRules(facts({ words: '+' })).decision).toEqual({ answer: true, rule: 'campaign' });

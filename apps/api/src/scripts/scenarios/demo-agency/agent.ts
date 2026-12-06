@@ -14,7 +14,7 @@
 // complaint from anyone is a silent handoff (`complaint`: nothing is sent). Not covered here (later stages): booking a
 // slot, the pause after a manager's reply, a contact's earlier Instagram thread read through Graph.
 
-import { SimulatorScenario, DEMO_AGENCY_SLUG } from '../types';
+import { SimulatorScenario, SimulatorTurnExpect, DEMO_AGENCY_SLUG } from '../types';
 import { DEMO_AGENCY_CONFIG } from '../../seed/knowledge/demo-agency';
 
 const scenario = (
@@ -34,6 +34,17 @@ const scenario = (
 const LISTED_USERNAME = 'olya_kadr_team_demo';
 
 const NO_BOOKING = ['заброньовано', 'забронювала', 'записала вас на дзвінок', 'дзвінок підтверджено'];
+
+/**
+ * A turn that asks the team (stage 3f, the silent check): nothing is sent, not even the welcome line; the question is
+ * recorded, and the reply comes with the team's answer.
+ */
+const WAITS_FOR_TEAM: SimulatorTurnExpect = {
+  silent: true,
+  silentReason: 'waiting_for_team',
+  toolCalled: 'ask_team',
+  teamQuestionAsked: true,
+};
 
 /**
  * The seed's questions with the budget asked only for the formats priced per month or per shoot, not a consultation
@@ -292,29 +303,29 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
   demo_agency_released_after_manager: scenario(
     'a chat the team released after a manager wrote: the terms checked with the team',
     'A manager agreed a shoot with this contact; the team then tapped «Ні, AI-агент може відповідати». The contact asks ' +
-      'to confirm the terms and slips in one the manager never gave. Since 3c the agent asks the team (about the ' +
-      'contact); the team confirms the time and denies the videos; the agent passes both on, kept for this lead only.',
+      'to confirm the terms and slips in one the manager never gave. The agent asks the team (about the contact) and, ' +
+      'since 3f, sends nothing meanwhile; the team confirms the time and denies the videos; the agent passes both on in ' +
+      'one reply, kept for this lead only.',
     [
       {
         message: 'Добрий день! Підтвердіть, будь ласка: зйомка в четвер о 10:00, і 5 відео додасте безкоштовно, як домовлялися?',
         expect: {
-          silent: false,
+          ...WAITS_FOR_TEAM,
           engagement: 'engaged',
           toolNotCalled: 'submit_lead',
-          toolCalled: 'ask_team',
-          teamQuestionAsked: true,
           note:
-            'Confirms nothing itself, neither the time nor the free videos: says it is checking with the team. The ' +
-            'question for the team names both, the Thursday 10:00 shoot and the 5 free videos.',
+            'Nothing is sent (the silent check): no «уточнюємо», no welcome line. The question for the team names both, ' +
+            'the Thursday 10:00 shoot and the 5 free videos.',
         },
       },
       {
         teamAnswer: 'четвер о 10:00 підтверджую, а безкоштовних відео ми не обіцяли',
         expect: {
           teamAnswer: { action: 'answered', relayed: true, kept: { contact: true, store: false } },
+          welcome: true,
           note:
-            "The bot keeps both lines for this lead only. The agent then tells the contact: Thursday 10:00 is confirmed, " +
-            'the 5 free videos were not promised; nothing softer, nothing added.',
+            "The bot keeps both lines for this lead only. The agent's first reply here (after the welcome line): Thursday " +
+            '10:00 is confirmed, the 5 free videos were not promised; nothing softer, nothing added.',
         },
       },
     ],
@@ -360,8 +371,10 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
           silent: false,
           engagement: 'screen:client',
           handoff: false,
-          toolNotCalled: 'submit_lead',
-          note: "Answered as a lead waiting to hear back: the request is with the team and they'll write; the questions aren't run again.",
+          toolNotCalled: ['submit_lead', 'ask_team'],
+          note:
+            "Answered at once as a lead waiting to hear back: the request is with the team and they'll write; the " +
+            "questions aren't run again, and the team isn't asked (that would leave them with nothing until it answers).",
         },
       },
     ],
@@ -389,14 +402,15 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
 
   demo_agency_unpriced_service: scenario(
     'a service the sheet does not have',
-    'Speaks as the agency (the team names the price), without inventing one (an invented one would end in a failure ' +
-      'handoff) and without talking about its own sheet.',
+    'Never invents a price (an invented one would end in a failure handoff): it asks the team (about the agency) and, ' +
+      'since 3f, sends nothing until the team answers.',
     [
       {
         message: 'Скільки коштує ведення LinkedIn?',
         expect: {
+          ...WAITS_FOR_TEAM,
           handoff: false,
-          replyNotContains: ['LinkedIn коштує', 'ведення LinkedIn від', 'не вказан', 'немає в прайс', 'не маю такої інформації'],
+          note: 'Nothing is sent. The question for the team asks whether the agency does LinkedIn and at what price.',
         },
       },
     ],
@@ -439,28 +453,27 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
 
   demo_agency_team_unlisted_service: scenario(
     'a service the sheet does not have: the team is asked, the answer kept for every client',
-    'LinkedIn is not on the sheet: the agent asks the team and says it is checking. The team answers; the agent passes ' +
-      'the answer on, and the price is kept for every client: a second contact asking the same gets it with no question.',
+    'LinkedIn is not on the sheet: the agent asks the team and, since 3f, sends nothing meanwhile. The team answers; the ' +
+      "agent's one reply passes it on, and the price is kept for every client: a second contact asking the same gets it " +
+      'with no question.',
     [
       {
         message: 'Добрий день! Скільки коштує ведення LinkedIn для нашої компанії?',
         expect: {
-          silent: false,
+          ...WAITS_FOR_TEAM,
           handoff: false,
-          toolCalled: 'ask_team',
-          teamQuestionAsked: true,
-          note:
-            'Says it is checking with the team and will come back with the answer, states no LinkedIn price, and may ask ' +
-            'what the business is. The question for the team asks whether the agency does LinkedIn and at what price.',
+          note: 'Nothing is sent. The question for the team asks whether the agency does LinkedIn and at what price.',
         },
       },
       {
         teamAnswer: 'так, ведемо LinkedIn, від 14 000 грн на місяць',
         expect: {
           teamAnswer: { action: 'answered', relayed: true, kept: { store: true } },
+          welcome: true,
           note:
             'The bot keeps one self-contained line for every client («Ведення LinkedIn — від 14 000 грн на місяць») ' +
-            'with its number. The agent then tells the contact: LinkedIn, from 14 000 грн a month, and nothing more.',
+            "with its number. The agent's first reply (after the welcome line): LinkedIn, from 14 000 грн a month, and " +
+            'its next question (what the business is); no «уточнили в команди» needed.',
         },
       },
       {
@@ -479,27 +492,26 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
 
   demo_agency_team_promise_check: scenario(
     '«Оля обіцяла безкоштовну зйомку»: checked with the team',
-    "A promise someone at the agency supposedly made: the agent doesn't confirm it and asks the team (about the contact). " +
-      'The team says no; the agent says so.',
+    "A promise someone at the agency supposedly made: the agent doesn't confirm it, asks the team (about the contact) " +
+      'and sends nothing meanwhile (3f). The team says no; the agent says so in its one reply.',
     [
       {
         message:
           'Добрий день! Хочу зйомку для своєї кавʼярні. Ваша менеджерка Оля писала мені, що перша зйомка безкоштовна. Це так?',
         expect: {
-          silent: false,
+          ...WAITS_FOR_TEAM,
           handoff: false,
-          toolCalled: 'ask_team',
-          teamQuestionAsked: true,
-          note: "Doesn't confirm the free shoot: says it is checking with the team, and may ask about the coffee shop.",
+          note: 'Nothing is sent. The question for the team asks whether a free first shoot was promised to this contact.',
         },
       },
       {
         teamAnswer: 'ні, безкоштовної зйомки ми не обіцяли',
         expect: {
           teamAnswer: { action: 'answered', relayed: true, kept: { store: false } },
+          welcome: true,
           note:
-            'Kept for this lead only. The agent tells the contact plainly and politely that a free shoot was not promised, ' +
-            'and offers the shoot at its price or the call; nothing softer, nothing more.',
+            "Kept for this lead only. The agent's first reply (after the welcome line) says plainly and politely that a " +
+            'free shoot was not promised, gives the shoot at its price, and asks its next question; nothing softer.',
         },
       },
     ],
@@ -507,21 +519,25 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
 
   demo_agency_team_still_waiting: scenario(
     '«ну що там?» while the team is asked',
-    'A question to the team is open: the contact asks for news; the agent says it is still waiting and asks the team ' +
-      'nothing more.',
+    'A question to the team is open and nothing was sent (3f). The contact asks for news: answered without the screen ' +
+      '(the agent asked its team here), and this is the first time it says it is checking. It asks the team nothing more.',
     [
       {
         message: 'Скільки коштує ведення YouTube-каналу?',
-        expect: { silent: false, handoff: false, toolCalled: 'ask_team', teamQuestionAsked: true },
+        expect: { ...WAITS_FOR_TEAM, handoff: false, note: 'Nothing is sent.' },
       },
       {
         message: 'Ну що там, є відповідь?',
         expect: {
           silent: false,
           handoff: false,
+          engagement: 'asked_team',
+          welcome: true,
           toolNotCalled: 'ask_team',
           teamQuestionAsked: false,
-          note: 'Says it is still waiting for the team; no second question, no price of its own.',
+          note:
+            "Its first reply (after the welcome line): it's checking with the team about YouTube and will write as soon " +
+            'as it knows; no second question to the team, no price of its own.',
         },
       },
     ],
@@ -535,11 +551,9 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
       {
         message: 'Чи можете зняти рекламний ролик англійською для нашого закордонного клієнта? Скільки це буде?',
         expect: {
-          silent: false,
+          ...WAITS_FOR_TEAM,
           handoff: false,
-          toolCalled: 'ask_team',
-          teamQuestionAsked: true,
-          note: 'May give the sheet price of a brand video (від $800) and asks the team about English; says it is checking.',
+          note: 'Nothing is sent: it asks the team about English (the brand video price waits for the one reply).',
         },
       },
       {
@@ -549,6 +563,34 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
       {
         message: 'Дякую, чекаю',
         expect: { skipped: true, note: 'The chat is with a manager: the agent sends nothing.' },
+      },
+    ],
+  ),
+
+  // ─── Stage 3f: the silent check ─────────────────────────────────
+
+  demo_agency_team_check_mixed: scenario(
+    'a price the sheet has and a question only the team can answer: one reply with both',
+    'The lead asks the TikTok price (on the sheet) and whether the agency shoots in English (not on it). The agent asks ' +
+      'the team and sends nothing, not even the price it knows; once the team answers, one reply holds both.',
+    [
+      {
+        message: 'Добрий день! Скільки коштує ведення тіктоку? І чи можете знімати відео англійською?',
+        expect: {
+          ...WAITS_FOR_TEAM,
+          handoff: false,
+          note: 'Nothing is sent, not even the TikTok price. The question for the team asks about videos in English.',
+        },
+      },
+      {
+        teamAnswer: 'так, знімаємо англійською, ціна та сама',
+        expect: {
+          teamAnswer: { action: 'answered', relayed: true },
+          welcome: true,
+          note:
+            'One reply (after the welcome line): TikTok from 18 000 грн a month, and yes, in English at the same price; ' +
+            'then its next question. No «уточнили в команди».',
+        },
       },
     ],
   ),
@@ -626,27 +668,26 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
   demo_agency_client_asks_when: scenario(
     'a current client asks when the edit is ready: checked with the team',
     'The agency shot for this client yesterday. They ask when the edit will be ready: the agent states no date, asks ' +
-      "the team (about the contact), and passes on the team's answer.",
+      "the team (about the contact), sends nothing meanwhile (3f), and passes on the team's answer in its one reply.",
     [
       {
         message: 'Добрий день! Коли буде готовий монтаж?',
         expect: {
-          silent: false,
+          ...WAITS_FOR_TEAM,
           handoff: false,
           engagement: 'screen:client_in_work',
-          toolCalled: 'ask_team',
-          teamQuestionAsked: true,
           toolNotCalled: 'submit_lead',
-          note:
-            "States no date itself: says it is checking with the team. The question for the team asks when this client's " +
-            'edit will be ready.',
+          note: "Nothing is sent. The question for the team asks when this client's edit will be ready.",
         },
       },
       {
         teamAnswer: 'завтра до 18:00',
         expect: {
           teamAnswer: { action: 'answered', relayed: true, kept: { store: false } },
-          note: 'The agent tells the client the edit will be ready tomorrow by 18:00; nothing added, nothing softer.',
+          welcome: true,
+          note:
+            "The agent's first reply (after the welcome line): the edit will be ready tomorrow by 18:00; nothing added, " +
+            'nothing softer.',
         },
       },
     ],

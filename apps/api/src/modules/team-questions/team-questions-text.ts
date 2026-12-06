@@ -70,6 +70,9 @@ export function contactLabel(c: { fullName: string | null; username: string | nu
   return [c.fullName?.trim(), c.username && `@${c.username}`].filter(Boolean).join(' ') || 'контакт без імені';
 }
 
+/** The check is silent (stage 3f): the team knows the contact is waiting on them. */
+export const WAITING_LINE = 'Клієнт ще не отримав відповіді: AI-агент напише йому, щойно ви відповісте.';
+
 /** «❓ Питання №12 від AI-агента»: the question, to the store's Telegram chats. */
 export function questionText(q: QuestionCopy, link: string | null): string {
   const said = q.contactWords ? inlineWords(q.contactWords, 300) : '';
@@ -77,8 +80,21 @@ export function questionText(q: QuestionCopy, link: string | null): string {
     `❓ Питання №${q.number} від AI-агента`,
     `👤 ${q.contact}${said ? `: «${said}»` : ''}`,
     `AI-агент питає: ${cut(q.question ?? '', 500)}`,
+    WAITING_LINE,
     '',
     HOW_TO_ANSWER,
+    ...(link ? [link] : []),
+  ].join('\n');
+}
+
+/**
+ * «⏰ №12: клієнт чекає вже годину»: once, an hour after a live question still open (stage 3f), as a reply to it. A
+ * question that never reached the chats is repeated in full.
+ */
+export function earlyReminderText(q: QuestionCopy & { delivered: boolean }, link: string | null): string {
+  return [
+    `⏰ №${q.number} · ${q.contact}: клієнт чекає вже годину й поки нічого не отримав. AI-агент відповість, щойно ви напишете.`,
+    ...(q.delivered ? ['', HOW_TO_ANSWER] : ['', questionText(q, null)]),
     ...(link ? [link] : []),
   ].join('\n');
 }

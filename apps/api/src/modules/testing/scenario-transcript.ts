@@ -77,6 +77,13 @@ function renderTurn(t: ScenarioTurnLog): string[] {
       out.push(...quote(`${label}${m.text}${images}`));
     });
   }
+  // The silent check (stage 3f): the turn that asked the team sends nothing. What the model wrote anyway is shown, so
+  // a reader sees whether it followed «write nothing»; it never reached the contact.
+  if (t.status === 'silent' && t.silentReason === 'waiting_for_team') {
+    out.push('', "*Nothing sent: waiting for the team's answer.*");
+    const held = t.attempts.at(-1)?.text?.trim();
+    if (held) out.push('', 'Written but not sent:', ...quote(held));
+  }
 
   const facts: string[] = [];
   if (t.handoff) facts.push(`**Handoff:** ${t.handoff.reason}${t.handoff.summaryForManager ? ` — ${t.handoff.summaryForManager}` : ''}`);

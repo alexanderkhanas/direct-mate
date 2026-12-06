@@ -151,7 +151,8 @@ const FACTS = `
   SELECT cu.username, cu.agent_standing, cu.agent_standing_reason,
          EXISTS (SELECT 1 FROM messages m
                   WHERE m.conversation_id = $3 AND m.tenant_id = $2 AND m.role = $4
-                    AND m.delivery_status IS DISTINCT FROM 'failed') AS replied
+                    AND m.delivery_status IS DISTINCT FROM 'failed') AS replied,
+         EXISTS (SELECT 1 FROM team_questions q WHERE q.conversation_id = $3 AND q.tenant_id = $2) AS asked_team
     FROM customers cu
    WHERE cu.id = $1 AND cu.tenant_id = $2`;
 
@@ -195,6 +196,7 @@ export class EngagementService implements OnModuleInit {
       agent_standing: Standing | null;
       agent_standing_reason: string | null;
       replied: boolean;
+      asked_team: boolean;
     }> = await this.dataSource.query(FACTS, [turn.customerId, turn.tenantId, turn.conversationId, MessageRole.Assistant]);
     const parsed = parseAgencyConfig(turn.settings.agencyConfig);
     const config = parsed.ok ? parsed.config : null;
@@ -204,6 +206,7 @@ export class EngagementService implements OnModuleInit {
       username: row?.username ?? null,
       config,
       repliedBefore: !!row?.replied,
+      askedTeam: !!row?.asked_team,
       words: trailingCustomerWords(turn.history),
     });
     if (change) {

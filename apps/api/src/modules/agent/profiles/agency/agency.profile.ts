@@ -13,7 +13,7 @@ import { agencyCorrectionMessage } from './agency-correction';
 import { buildAgencyPrompt } from './agency-prompt';
 import { buildAgencyTurnContext } from './agency-turn-context';
 import { checkAgencyGrounding, checkUnpromptedAi } from './agency.guard';
-import { buildAgencyTools, silenceFrom, STAY_SILENT_TOOL } from './agency.tools';
+import { buildAgencyTools, silenceFrom, STAY_SILENT_TOOL, waitingFrom } from './agency.tools';
 
 /** How the history marks a message a person from the agency wrote. */
 export const AGENCY_MANAGER_MARKER = "The next message was written by a person from the agency's team, not by you.";
@@ -94,6 +94,8 @@ export class AgencyProfile implements AgentProfile {
       }),
       correction: agencyCorrectionMessage,
       silence: silenceFrom,
+      // A turn that asked the team sends nothing until it answers (stage 3f).
+      waiting: waitingFrom,
       stopWhen: [hasToolCall(STAY_SILENT_TOOL)],
       managerMarker: AGENCY_MANAGER_MARKER,
     };

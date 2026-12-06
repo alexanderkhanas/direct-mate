@@ -888,6 +888,83 @@ describe('TurnRunner: asking the team (stage 3c)', () => {
     expect(t.teamQuestions.ask).not.toHaveBeenCalled();
   });
 
+  describe('the silent check (stage 3f)', () => {
+    const WAITING = agentResult({
+      reply: null,
+      effects: [ASK],
+      waiting: { reason: 'waiting_for_team' },
+      attempts: [{ text: 'Уточню в команди.', grounding: [], style: [] }],
+    });
+    const ASKED = [{ role: 'customer', text: 'Скільки коштує LinkedIn?' }];
+
+    it('commits the question and sends nothing, not even the welcome line, in every mode', async () => {
+      for (const mode of ['live', 'demo', 'dry_run'] as const) {
+        // A first reply: the welcome line would go with any message.
+        const t = setup({ settings: AGENCY, agent: WAITING, history: ASKED });
+        const result = await t.run(mode);
+        expect(result).toMatchObject({ status: 'silent', silentReason: 'waiting_for_team', messages: [], handoff: null });
+        expect(t.saved).toEqual([]);
+        expect(t.conversations.escalate).not.toHaveBeenCalled();
+        if (mode === 'dry_run') {
+          expect(t.teamQuestions.ask).not.toHaveBeenCalled();
+        } else {
+          expect(t.teamQuestions.ask).toHaveBeenCalledWith(expect.objectContaining({ mode, about: 'agency', contactWords: 'Скільки коштує LinkedIn?' }));
+          expect(result.committed.teamQuestion).toEqual({ number: 9, question: 'Чи ведемо LinkedIn?', text: '❓ Питання №9' });
+        }
+        expect(t.traces.persistAgentTurn).toHaveBeenCalledWith(
+          expect.objectContaining({
+            decision: 'silent',
+            silentReason: 'waiting_for_team',
+            teamQuestions: { asked: expect.objectContaining({ about: 'agency' }) },
+          }),
+        );
+        // Nothing went out, so the plan's conversation count waits for the reply.
+        expect(t.subscriptions.recordConversation).not.toHaveBeenCalled();
+      }
+    });
+
+    it('still commits a brief and a message to the team from the same turn', async () => {
+      const t = setup({
+        settings: AGENCY,
+        history: ASKED,
+        agent: agentResult({
+          reply: null,
+          waiting: { reason: 'waiting_for_team' },
+          effects: [ASK, { type: 'submit_lead', briefId: 'b1' }, { type: 'tell_team', note: 'Клієнт надіслав фото.' }],
+        }),
+      });
+      const result = await t.run('demo');
+      expect(result.status).toBe('silent');
+      expect(t.leads.submit).toHaveBeenCalledWith('t1', 'b1');
+      expect(t.teamQuestions.tell).toHaveBeenCalled();
+      expect(result.committed).toMatchObject({ leadBriefId: 'b1', leadCard: 'CARD', teamNotice: { note: 'Клієнт погодив монтаж.' } });
+      expect(result.messages).toEqual([]);
+    });
+
+    it("a question that can't be recorded is the failure it was: silent before the first reply, a handoff after", async () => {
+      const before = setup({ settings: AGENCY, agent: WAITING, history: ASKED, team: { ask: null } });
+      expect(await before.run('live')).toMatchObject({ status: 'silent', silentReason: 'failed_before_reply' });
+      expect(before.engagement.noticeFailure).toHaveBeenCalledWith(expect.objectContaining({ reason: 'team_question_failed' }));
+      const after = setup({ settings: AGENCY, botReplied: true, agent: WAITING, history: ASKED, team: { ask: null } });
+      const result = await after.run('demo');
+      expect(result.handoff?.reason).toBe('team_question_failed');
+      expect(result.messages.map((m) => m.kind)).toEqual(['handoff_announce']);
+    });
+
+    it("the turn with the team's answer is the first reply: the welcome line, then the reply, and the answer relayed", async () => {
+      const t = setup({
+        settings: AGENCY,
+        history: ASKED,
+        team: { unrelayed: [{ id: 'q9', number: 9 }] },
+        agent: agentResult({ reply: 'Так, ведемо LinkedIn — від 14 000 грн. Чим займається ваш бізнес?' }),
+      });
+      const result = await t.run('demo');
+      expect(result.status).toBe('replied');
+      expect(result.messages.map((m) => m.kind)).toEqual(['welcome', 'reply']);
+      expect(t.teamQuestions.markRelayed).toHaveBeenCalledWith('t1', ['q9']);
+    });
+  });
+
   it("runs the turn that passes the team's answer on, though the agent's message is the last one, and marks it relayed", async () => {
     const waiting = { unrelayed: [{ id: 'q3', number: 3 }] };
     const t = setup({ settings: AGENCY, botReplied: true, history: AFTER_ASKING, team: waiting, agent: agentResult({ reply: 'LinkedIn ведемо: від 14 000 грн.' }) });

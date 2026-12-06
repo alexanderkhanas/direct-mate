@@ -120,9 +120,14 @@ describe('buildAgencyPrompt', () => {
   it('asks the team what the sheet and notes miss, one question at a time, and passes on only what the answer says (3c)', () => {
     const asking = prompt.slice(prompt.indexOf('## Asking the team'), prompt.indexOf('## Handing off'));
     expect(asking).toContain('Ask the team with ask_team when');
-    expect(asking).toContain("tell the contact you're checking with the team");
+    // The silent check (3f): nothing is sent in the asking turn; the reply comes with the answer.
+    expect(asking).toContain('Then write nothing to the contact in that turn: nothing is sent');
+    expect(asking).toContain("Never send a message only to say you're checking");
+    expect(asking).not.toContain("tell the contact you're checking with the team and will come back");
     expect(asking).toContain("While one is open (the context for this turn says so), don't ask again");
+    expect(asking).toContain("when they ask about it or press for an answer, tell them you're checking with the team");
     expect(asking).toContain('exactly what the answer says: nothing more, nothing softer, nothing stronger');
+    expect(asking).toContain("Answer anything else in their messages you haven't answered yet");
     expect(asking).toContain('Not a question but a handoff: they ask for a person');
     const handingOff = prompt.slice(prompt.indexOf('## Handing off'), prompt.indexOf('## Safety'));
     expect(handingOff).toContain("ask the team (see «Asking the team»), don't hand off");
@@ -167,7 +172,7 @@ describe('buildAgencyPrompt', () => {
   it("speaks as the agency about a price it wasn't given, never about its sheet", () => {
     expect(prompt).toContain('speak as the agency, never about your sheet or what you were given');
     // Since 3c it asks the team; the old answer stays for when it can't.
-    expect(prompt).toContain("Ask the team (ask_team, about the agency) and tell them you're checking");
+    expect(prompt).toContain('Ask the team (ask_team, about the agency); your reply comes with its answer');
     expect(prompt).toContain("When you can't ask, say the team will name the exact price");
     // With no store notes the fallback says the same, not «I don't have that information».
     const noNotes = buildAgencyPrompt({ ...AGENCY, knowledgeDoc: null }, CONFIG);
