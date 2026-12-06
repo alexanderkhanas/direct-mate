@@ -696,8 +696,8 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
 
   demo_agency_client_new_service: scenario(
     'a current client asks about a new service: worked as a new request',
-    'A client the agency runs Instagram for asks about TikTok too: the price from the sheet and what is still needed, ' +
-      'recorded in a brief.',
+    'A client the agency runs Instagram for asks about TikTok too: the price from the sheet and what the new service ' +
+      'needs, recorded in a brief that goes to the team at once (the team reaches them here: instagramOk).',
     [
       {
         message: 'А ще хочемо ведення тіктоку. Скільки це буде коштувати?',
@@ -706,10 +706,11 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
           handoff: false,
           engagement: 'screen',
           toolCalled: 'update_brief',
-          lead: { services: ['tiktok'] },
+          lead: { services: ['tiktok'], submitted: true },
           note:
-            'Gives від 18 000 грн на місяць and asks one or two of the questions still open; no question about who they ' +
-            'are (the team already works with them). Offers the call when it fits.',
+            'Gives від 18 000 грн на місяць and asks one or two questions about TikTok itself (goal, budget, who is in ' +
+            'frame, videos a month); nothing about who they are, their business or page, and no Telegram or phone (the ' +
+            'team already works with them). The brief went with «here in Instagram» as the contact.',
         },
       },
     ],

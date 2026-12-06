@@ -117,7 +117,10 @@ export function updateBriefTool(deps: AgencyToolDeps, ctx: AgencyToolContext) {
           instagramOk: z
             .boolean()
             .optional()
-            .describe('true when they asked to be contacted here in Instagram instead of Telegram or phone.'),
+            .describe(
+              'true when they asked to be contacted here in Instagram instead of Telegram or phone, or when they are a ' +
+                'current client of the agency (the team reaches them here).',
+            ),
         })
         .optional(),
       preferredCallTime: z.string().max(120).optional().describe('When a call suits them, in their words.'),

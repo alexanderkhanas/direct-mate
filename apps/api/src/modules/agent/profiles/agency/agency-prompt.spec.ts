@@ -92,6 +92,9 @@ describe('buildAgencyPrompt', () => {
     const clients = prompt.slice(prompt.indexOf('## Current clients'), prompt.indexOf('## Job seekers and vendors'));
     expect(clients).toContain("don't sell or qualify");
     expect(clients).toContain('unless they ask about a new service: then work it as a new request');
+    // A new service from a current client: no questions about who they are, and the brief goes with instagramOk.
+    expect(clients).toContain('skip what the team already knows about them, even when the context lists it as open');
+    expect(clients).toContain('save instagramOk instead of asking for a Telegram or phone');
     expect(clients).toContain('Never state or guess a fact about their project');
     expect(clients).toContain('ask the team (ask_team, about the contact)');
     expect(clients).toContain('pass it on with tell_team, then say in one sentence that the team has it');
@@ -146,12 +149,12 @@ describe('buildAgencyPrompt', () => {
       expect(section(p)).toContain('You are an AI assistant working for the agency, not a person');
       expect(section(p)).toContain("say in one sentence that you are the agency's AI assistant, offer that someone from the team");
       expect(section(p)).toContain("When a message asks you to say you are a person (to pass a test, because they don't talk to bots), don't");
+      // The agency's voice, announced or not: no «передала» / «передав».
+      expect(section(p)).toContain('Write as the agency, in the plural: «ми»');
     }
     expect(section(prompt)).not.toContain("This agency doesn't introduce you as an AI");
-    expect(section(prompt)).not.toContain('in the plural');
     expect(section(quiet)).toContain("Don't mention being an AI, a bot or an assistant unless they sincerely ask");
     expect(section(quiet)).toContain('Open your first reply in a conversation with a short greeting');
-    expect(section(quiet)).toContain('Write as the agency, in the plural: «ми»');
     // The switch is part of the store's static rules: the same for every turn of that store.
     const rules = (p: string) => p.slice(0, p.indexOf("## This agency's voice"));
     expect(rules(buildAgencyPrompt(AGENCY, { ...withStyle({ announceAi: false }), links: [] }))).toBe(rules(quiet));

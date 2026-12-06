@@ -208,7 +208,7 @@ describe('AgencyProfile through AgentService', () => {
       const { agent } = buildAgent(model, {
         team: {
           storeFacts: ['Ведення LinkedIn — від 14 000 грн на місяць.'],
-          contactFacts: ['Зйомку для цього клієнта підтверджено на четвер о 10:00.'],
+          contactFacts: [{ text: 'Монтаж для цього клієнта буде готовий завтра до 18:00.', keptAt: new Date('2026-12-03T12:00:00Z') }],
           open: { number: 4, about: 'contact', question: 'Чи обіцяли їй безкоштовні відео?' },
         },
       });
@@ -220,7 +220,11 @@ describe('AgencyProfile through AgentService', () => {
       expect(system.indexOf('## What the team told you')).toBeGreaterThan(system.indexOf('## Store notes'));
       expect(system).toContain('- Ведення LinkedIn — від 14 000 грн на місяць.');
       const context = String(prompt.at(-1)?.content);
-      expect(context).toContain('What the team told you about this contact: «Зйомку для цього клієнта підтверджено на четвер о 10:00.»');
+      // The day the team said it: «завтра» counts from then, not from today.
+      expect(context).toContain(
+        'What the team told you about this contact: «Монтаж для цього клієнта буде готовий завтра до 18:00.» (said on 3 грудня).',
+      );
+      expect(context).toContain('counts from the day it was said, not from today');
       expect(context).toContain("You asked the team (about this contact): «Чи обіцяли їй безкоштовні відео?». No answer yet: don't ask again");
       // The team's number stays theirs: the contact never needs it.
       expect(context).not.toContain('№4');

@@ -80,7 +80,7 @@ export class AgencyProfile implements AgentProfile {
           contactWords,
           trailingWords,
           submittedBefore,
-          teamTexts: [...team.answers.map((a) => a.answer), ...team.storeFacts, ...team.contactFacts],
+          teamTexts: [...team.answers.map((a) => a.answer), ...team.storeFacts, ...team.contactFacts.map((f) => f.text)],
           teamAsked: !!team.open || team.answers.length > 0,
         }),
         style: [

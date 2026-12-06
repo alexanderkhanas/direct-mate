@@ -7,7 +7,7 @@ import {
   TeamQuestionsService,
 } from './team-questions.service';
 import type { ReaderInput, TeamReading } from './team-message-reader';
-import { noticeText, READ_FAILED_TEXT, SEVERAL_STORES_TEXT, USAGE_TEXT } from './team-questions-text';
+import { noticeText, questionText, READ_FAILED_TEXT, SEVERAL_STORES_TEXT, USAGE_TEXT } from './team-questions-text';
 
 const T = 't1';
 const CONV = 'c1';
@@ -136,7 +136,9 @@ function setup(opts: Options = {}) {
     if (s.includes("scope = 'store' AND removed_at IS NULL AND text IS NOT NULL ORDER BY kept_at DESC LIMIT")) {
       return (opts.storeFacts ?? []).map((text) => ({ text }));
     }
-    if (s.includes("scope = 'contact' AND customer_id = $2")) return (opts.contactFacts ?? []).map((text) => ({ text }));
+    if (s.includes("scope = 'contact' AND customer_id = $2")) {
+      return (opts.contactFacts ?? []).map((text) => ({ text, kept_at: '2026-12-03T09:00:00.000Z' }));
+    }
     if (s.startsWith('SELECT id, number FROM team_questions')) return [{ id: 'q3', number: 3 }];
     if (s.startsWith('SELECT tenant_id, agent_profile FROM store_configs')) return opts.stores ?? [{ tenant_id: T, agent_profile: 'agency' }];
     if (s.startsWith('SELECT id, tenant_id FROM team_questions')) return opts.replied ? [opts.replied] : [];
@@ -270,8 +272,10 @@ describe('TeamQuestionsService: asking', () => {
       open: { number: 4, about: 'contact', question: 'Чи обіцяли?' },
       answers: [{ id: 'q3', number: 3, question: 'Чи ведемо LinkedIn?', answer: 'Так, від 14 000.' }],
       storeFacts: ['Ведення LinkedIn — від 14 000 грн на місяць.'],
-      contactFacts: ['Зйомка в четвер о 10:00.'],
+      // With the day each was kept: «завтра» in a fact counts from then.
+      contactFacts: [{ text: 'Зйомка в четвер о 10:00.', keptAt: new Date('2026-12-03T09:00:00.000Z') }],
     });
+    expect(t.queries.find((q) => q.sql.includes("scope = 'contact' AND customer_id = $2"))?.sql).toMatch(/^SELECT text, kept_at FROM/);
     // A lead's facts by the contact, in any of their conversations; store facts the newest, in number order.
     expect(t.queries.find((q) => q.sql.includes("scope = 'contact' AND customer_id = $2"))?.params).toEqual([T, CUST, 20]);
     expect(t.queries.find((q) => q.sql.includes("scope = 'store'"))?.sql).toContain('ORDER BY kept_at DESC LIMIT $2) f ORDER BY number');
@@ -385,6 +389,22 @@ describe('noticeText (stage 3e)', () => {
   it("quotes up to 1000 characters of the client's words: they are the edits themselves", () => {
     const text = noticeText({ contact: 'Олена', note: 'Правки до рілсів.', contactWords: `${'п'.repeat(1100)}` }, null);
     expect(text).toContain(`💬 «${'п'.repeat(1000)}…»`);
+  });
+
+  it("keeps the client's messages on their own lines, so two don't read as one sentence", () => {
+    const words = 'Дякую, зараз подивимось\nУ другому відео поміняйте музику,  а в першому приберіть напис\n\n';
+    const text = noticeText({ contact: 'Олена', note: 'Правки до двох рілсів.', contactWords: words }, null);
+    expect(text).toContain('💬 «Дякую, зараз подивимось\nУ другому відео поміняйте музику, а в першому приберіть напис»');
+  });
+});
+
+describe('questionText', () => {
+  it("quotes the contact's messages on one line, kept apart with « / »", () => {
+    const text = questionText(
+      { number: 1, contact: 'Олена', question: 'Коли буде готовий монтаж?', contactWords: 'Дякуємо, чекаємо!\nДобрий день! Коли буде готовий монтаж?' },
+      null,
+    );
+    expect(text).toContain('👤 Олена: «Дякуємо, чекаємо! / Добрий день! Коли буде готовий монтаж?»');
   });
 });
 

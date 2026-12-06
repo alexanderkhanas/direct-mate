@@ -70,8 +70,11 @@ export interface TeamTurnState {
   answers: Array<{ id: string; number: number; question: string; answer: string }>;
   /** Store-wide facts, oldest first (the prompt's section grows at its end). */
   storeFacts: string[];
-  /** This contact's facts, from any of their conversations. */
-  contactFacts: string[];
+  /**
+   * This contact's facts, from any of their conversations, with when each was kept: «монтаж буде готовий завтра» is
+   * read against that day, not today.
+   */
+  contactFacts: Array<{ text: string; keptAt: Date }>;
 }
 
 /** Whether `ask_team` may ask now, and why not. */
@@ -301,7 +304,7 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
     const [questions, store, contact]: [
       Array<{ id: string; number: number; about: TeamQuestionAbout; question: string | null; answer: string | null; status: TeamQuestionStatus }>,
       Array<{ text: string }>,
-      Array<{ text: string }>,
+      Array<{ text: string; kept_at: Date | string }>,
     ] = await Promise.all([
       this.dataSource.query(
         `SELECT id, number, about, question, answer, status FROM team_questions
@@ -317,7 +320,7 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
         [scope.tenantId, STORE_FACTS_IN_PROMPT],
       ),
       this.dataSource.query(
-        `SELECT text FROM (SELECT number, text FROM team_facts
+        `SELECT text, kept_at FROM (SELECT number, text, kept_at FROM team_facts
                              WHERE tenant_id = $1 AND scope = 'contact' AND customer_id = $2 AND removed_at IS NULL
                                AND text IS NOT NULL
                              ORDER BY kept_at DESC LIMIT $3) f
@@ -332,7 +335,7 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
         .filter((q) => q.status === 'answered' && q.answer?.trim())
         .map((q) => ({ id: q.id, number: q.number, question: q.question ?? '', answer: q.answer! })),
       storeFacts: store.map((f) => f.text),
-      contactFacts: contact.map((f) => f.text),
+      contactFacts: contact.map((f) => ({ text: f.text, keptAt: new Date(f.kept_at) })),
     };
   }
 

@@ -21,12 +21,15 @@ export interface TeamContext {
   open: { about: 'agency' | 'contact'; question: string } | null;
   /** The team's answers not yet passed on to the contact. */
   answers: Array<{ question: string; answer: string }>;
-  /** What the team told the agent about this contact, in any of their conversations. */
-  contactFacts: string[];
+  /** What the team told the agent about this contact, in any of their conversations, and when. */
+  contactFacts: Array<{ text: string; keptAt: Date }>;
 }
 
-/** The team's part of the context, in lines. Question numbers stay out: they are the team's, not the contact's. */
-function teamLines(team: TeamContext): string[] {
+/**
+ * The team's part of the context, in lines. Question numbers stay out: they are the team's, not the contact's. Each
+ * fact carries the day the team said it, so «завтра» in it is read against that day, not today.
+ */
+function teamLines(team: TeamContext, date: (d: Date | null) => string): string[] {
   const lines: string[] = [];
   if (team.open) {
     lines.push(
@@ -41,7 +44,12 @@ function teamLines(team: TeamContext): string[] {
     );
   }
   if (team.contactFacts.length > 0) {
-    lines.push(`- What the team told you about this contact: ${team.contactFacts.map((f) => `«${f}»`).join('; ')}.`);
+    const facts = team.contactFacts.map((f) => `«${f.text}» (said on ${date(f.keptAt)})`).join('; ');
+    lines.push(
+      `- What the team told you about this contact: ${facts}. A relative day in a fact («сьогодні», «завтра», «у ` +
+        "п'ятницю») counts from the day it was said, not from today; a date that has passed may be out of date, so ask " +
+        'the team again rather than repeat it.',
+    );
   }
   if (!team.canAsk && !team.open) {
     lines.push(
@@ -99,7 +107,7 @@ export function buildAgencyTurnContext(opts: {
   for (const code of campaignCodesIn(opts.trailingWords, config)) {
     lines.push(`- Their message contains the campaign code word «${code}»: explain that campaign's offer.`);
   }
-  if (opts.team) lines.push(...teamLines(opts.team));
+  if (opts.team) lines.push(...teamLines(opts.team, date));
   for (const note of opts.notes) lines.push(`- ${note}`);
   return lines.join('\n');
 }

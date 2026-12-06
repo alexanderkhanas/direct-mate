@@ -131,7 +131,7 @@ Every object is strict (an unknown key is an error), keys are unique, links are 
 - `qualification[].label` is the short name on the team's card and in the turn context.
 - `style.questionsPerMessage` (1–6, default 2) is rendered into the prompt's «at most N questions at a time»; above two, the prompt also allows the questions as a numbered list. Agencies differ: some managers send five or six numbered questions.
 - `style.allowRules` may only name banned phrases, never a russism.
-- `style.announceAi` (default true; stage 3d): off, the store sends no welcome line and the agent doesn't bring up being an AI, writing as the agency («ми»). Either way it never claims to be a person and answers «ви бот?» truthfully in one sentence, offering the team.
+- `style.announceAi` (default true; stage 3d): off, the store sends no welcome line and the agent doesn't bring up being an AI. Either way it writes as the agency («ми», since the first 3e run also when announced), never claims to be a person and answers «ви бот?» truthfully in one sentence, offering the team.
 - `call`'s slot fields wait for the calendar (stage 4); `engagement` is parsed and unused until 3a.
 - An invalid or missing config ends every turn silent before any model call (`config_invalid`, the errors in the trace's guard results).
 

@@ -32,6 +32,22 @@ const cut = (text: string, max: number) => {
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 };
 
+/**
+ * The contact's words on one line. They are their messages since the last reply, one per line: a « / » keeps them
+ * apart, so «Дякую, подивимось» and the edits after it don't read as one sentence.
+ */
+const inlineWords = (text: string, max: number) => cut(text.split(/\s*\n\s*/).filter(Boolean).join(' / '), max);
+
+/** The contact's words with their line breaks kept (blank lines dropped): a message the team reads in full. */
+const wordsBlock = (text: string, max: number) => {
+  const lines = text
+    .split('\n')
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
+  return lines.length > max ? `${lines.slice(0, max)}…` : lines;
+};
+
 /** How to answer: in a group with privacy mode on, a reply to the bot's message always reaches it. */
 export const HOW_TO_ANSWER = 'Відповісти: /answer і ваш текст, у відповідь на це повідомлення.';
 
@@ -56,7 +72,7 @@ export function contactLabel(c: { fullName: string | null; username: string | nu
 
 /** «❓ Питання №12 від AI-агента»: the question, to the store's Telegram chats. */
 export function questionText(q: QuestionCopy, link: string | null): string {
-  const said = q.contactWords ? cut(q.contactWords, 300) : '';
+  const said = q.contactWords ? inlineWords(q.contactWords, 300) : '';
   return [
     `❓ Питання №${q.number} від AI-агента`,
     `👤 ${q.contact}${said ? `: «${said}»` : ''}`,
@@ -83,7 +99,7 @@ export interface NoticeCopy {
  * edits themselves, so they are quoted at up to 1000 characters.
  */
 export function noticeText(n: NoticeCopy, link: string | null): string {
-  const said = n.contactWords ? cut(n.contactWords, 1000) : '';
+  const said = n.contactWords ? wordsBlock(n.contactWords, 1000) : '';
   return cutMessage(
     [
       `📌 Клієнт пише: ${n.contact}`,
@@ -160,7 +176,7 @@ export function listText(store: Array<{ number: number; text: string }>, contact
 
 /** The open questions, one line each, for asking back. */
 function openLines(open: QuestionCopy[]): string[] {
-  return open.map((q) => `№${q.number} · ${q.contact}: «${cut(q.contactWords || q.question || '', 120)}»`);
+  return open.map((q) => `№${q.number} · ${q.contact}: «${inlineWords(q.contactWords || q.question || '', 120)}»`);
 }
 
 /** «❓ На яке питання ця відповідь?»: several are open and the message named none. */
