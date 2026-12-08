@@ -125,6 +125,7 @@ describe('ContactBackgroundsService.summarise', () => {
           call: 'Зідзвонимось на 15 хвилин',
           jobSeekerReply: '',
           vendorReply: '',
+          terms: ['Працюємо за договором'],
           example: { contact: '', agency: '' },
         },
       },
@@ -141,6 +142,7 @@ describe('ContactBackgroundsService.summarise', () => {
       call: 'Зідзвонимось на 15 хвилин',
       jobSeekerReply: null,
       vendorReply: null,
+      terms: ['Працюємо за договором'],
       example: null,
     });
   });

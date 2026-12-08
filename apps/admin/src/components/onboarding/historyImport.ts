@@ -43,6 +43,8 @@ export interface AgencySettingsDraft {
   call: { text: string; count: number } | null;
   jobSeekerReply: { text: string; count: number } | null;
   vendorReply: { text: string; count: number } | null;
+  /** Lines for «Нотатки агенції»; missing on drafts made before they were collected. */
+  notes?: Array<{ text: string; count: number }>;
   tone: string | null;
   examples: Array<{ contact: string; agency: string }>;
 }

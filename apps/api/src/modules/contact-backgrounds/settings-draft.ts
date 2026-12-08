@@ -6,8 +6,8 @@ import { cleanText, dayLabel, isCleanExample } from './thread-text';
 /**
  * A draft of an agency's settings from its Direct (stage 5a, step 2): every conversation's notes (`AgencyNotes`, what
  * the agency's own messages showed) grouped by one model call into services with the prices it quoted, «що входить»
- * texts, its questions, what it declines, the call, its replies to job seekers and vendors, a tone paragraph and
- * example exchanges, each with how many conversations showed it. Shown read-only in Settings → Запуск to copy from;
+ * texts, its questions, what it declines, the call, its replies to job seekers and vendors, lines for its notes (its
+ * general terms), a tone paragraph and example exchanges, each with how many conversations showed it. Shown read-only in Settings → Запуск to copy from;
  * nothing is applied by itself.
  */
 export interface AgencySettingsDraft {
@@ -21,6 +21,8 @@ export interface AgencySettingsDraft {
   call: { text: string; count: number } | null;
   jobSeekerReply: { text: string; count: number } | null;
   vendorReply: { text: string; count: number } | null;
+  /** Lines for «Нотатки агенції»: its general terms. Missing on drafts made before they were collected. */
+  notes: Array<{ text: string; count: number }>;
   tone: string | null;
   examples: Array<{ contact: string; agency: string }>;
 }
@@ -28,7 +30,7 @@ export interface AgencySettingsDraft {
 /** What the draft call reads: the newest conversations' notes up to this many characters. */
 export const DRAFT_INPUT_MAX_CHARS = 120_000;
 
-export const DRAFT_INSTRUCTIONS = `You draft the settings of a marketing agency's AI assistant (the agency runs social media and makes short videos for businesses) from notes taken from its past Instagram conversations, one block per conversation, newest first. Each block says what the agency's own messages in that conversation showed: services and the prices it quoted, what a service includes, the questions it asked, what it declined, how it offered a call, its replies to job seekers and vendors, and one example exchange. Personal data was replaced with tokens such as [ім'я].
+export const DRAFT_INSTRUCTIONS = `You draft the settings of a marketing agency's AI assistant (the agency runs social media and makes short videos for businesses) from notes taken from its past Instagram conversations, one block per conversation, newest first. Each block says what the agency's own messages in that conversation showed: services and the prices it quoted, what a service includes, the questions it asked, what it declined, how it offered a call, its replies to job seekers and vendors, its general terms, and one example exchange. Personal data was replaced with tokens such as [ім'я].
 
 Return, in Ukrainian and in the agency's own wording:
 - services: each distinct service, merged across conversations: its usual name, other names used for it (aliases), the prices quoted as written (newest first when they differ), and count = how many conversations named it.
@@ -37,6 +39,7 @@ Return, in Ukrainian and in the agency's own wording:
 - declined: what the agency doesn't do, with its usual reply, with count.
 - call: how the agency usually offers a call or a meeting, with count; empty text when it never does.
 - jobSeekerReply, vendorReply: the agency's usual reply, with count; empty text when there is none.
+- notes: the agency's general terms (a contract, payment and how it's split, a minimum term, deadlines, how the work goes, what the client provides), merged, one per line in the agency's wording, with count. They go into the agency's notes for its assistant.
 - tone: one short paragraph (2 to 4 sentences) on how the agency writes, as guidance for the assistant, about the agency as «ми»: «ви» or «ти», how it greets, emoji, message length, typical phrases. Judge from the examples.
 - examples: up to 8 of the example exchanges that best show the agency's manner, unchanged, from different situations.
 
@@ -56,6 +59,7 @@ export const draftSchema = z.object({
   call: counted,
   jobSeekerReply: counted,
   vendorReply: counted,
+  notes: z.array(counted),
   tone: z.string(),
   examples: z.array(z.object({ contact: z.string(), agency: z.string() })),
 });
@@ -82,6 +86,7 @@ export function notesText(notes: readonly DraftNotes[], timezone: string): { tex
     if (call) lines.push(`Call: ${call}`);
     if (jobSeekerReply) lines.push(`Job seeker reply: ${jobSeekerReply}`);
     if (vendorReply) lines.push(`Vendor reply: ${vendorReply}`);
+    if (n.notes.terms?.length) lines.push(`Terms: ${n.notes.terms.join(' | ')}`);
     if (example) lines.push(`Example: Контакт: ${example.contact} || Агенція: ${example.agency}`);
     const block = lines.join('\n');
     if (size + block.length > DRAFT_INPUT_MAX_CHARS) break;
@@ -136,6 +141,10 @@ export function cleanDraft(out: z.infer<typeof draftSchema>, conversations: numb
     call: one(out.call, 500),
     jobSeekerReply: one(out.jobSeekerReply, 600),
     vendorReply: one(out.vendorReply, 600),
+    notes: out.notes
+      .map((n) => ({ text: clean(n.text, 300), count: count(n.count) }))
+      .filter((n) => n.text)
+      .slice(0, 15),
     tone: clean(out.tone, 1500) || null,
     examples: out.examples
       .map((e) => ({ contact: clean(e.contact, 500), agency: clean(e.agency, 500) }))

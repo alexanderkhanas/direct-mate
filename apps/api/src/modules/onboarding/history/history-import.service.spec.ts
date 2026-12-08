@@ -652,6 +652,7 @@ describe('HistoryImportService', () => {
         call: { text: '', count: 0 },
         jobSeekerReply: { text: '', count: 0 },
         vendorReply: { text: '', count: 0 },
+        notes: [{ text: 'Працюємо за договором', count: 2 }],
         tone: 'Пишемо на «ви».',
         examples: [],
       };
@@ -660,7 +661,17 @@ describe('HistoryImportService', () => {
         {
           kind: 'client',
           lastMessageAt: new Date('2026-11-20T10:00:00Z'),
-          notes: { services: [{ name: 'Ведення TikTok', prices: ['від 15 000 грн на місяць'] }], includes: [], questions: [], declined: [], call: null, jobSeekerReply: null, vendorReply: null, example: null },
+          notes: {
+            services: [{ name: 'Ведення TikTok', prices: ['від 15 000 грн на місяць'] }],
+            includes: [],
+            questions: [],
+            declined: [],
+            call: null,
+            jobSeekerReply: null,
+            vendorReply: null,
+            terms: ['Працюємо за договором'],
+            example: null,
+          },
         },
       ];
       const t = setup({ profile: 'agency', model, notes });
@@ -670,12 +681,14 @@ describe('HistoryImportService', () => {
       expect(t.backgrounds.summarise.mock.calls.every(([input]) => (input as { notes?: boolean }).notes === true)).toBe(true);
       expect(model.doGenerateCalls).toHaveLength(1);
       expect(JSON.stringify(model.doGenerateCalls[0].prompt)).toContain('Services: Ведення TikTok — від 15 000 грн на місяць');
+      expect(JSON.stringify(model.doGenerateCalls[0].prompt)).toContain('Terms: Працюємо за договором');
       expect(t.row.status).toBe('done');
       expect(t.row.agency).toMatchObject({
         conversations: 1,
         services: [{ name: 'Ведення TikTok', aliases: ['тікток'], prices: ['від 15 000 грн на місяць'], count: 1 }],
         questions: [{ text: 'Чим займається ваш бізнес?', count: 1 }],
         call: null,
+        notes: [{ text: 'Працюємо за договором', count: 1 }],
         tone: 'Пишемо на «ви».',
       });
     });

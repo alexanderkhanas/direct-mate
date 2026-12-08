@@ -132,6 +132,7 @@ export interface RawAgencyNotes {
   call: string;
   jobSeekerReply: string;
   vendorReply: string;
+  terms: string[];
   example: { contact: string; agency: string };
 }
 
@@ -185,6 +186,7 @@ export function cleanNotes(raw: RawAgencyNotes, names: readonly string[]): Agenc
     .map((d) => ({ what: clean(d.what, 120), reply: clean(d.reply, 400) }))
     .filter((d) => d.what)
     .slice(0, 6);
+  const terms = [...new Set((raw.terms ?? []).map((t) => clean(t, 300)).filter(Boolean))].slice(0, 8);
   const contact = clean(raw.example?.contact, 500);
   const agency = clean(raw.example?.agency, 500);
   const example = contact && agency && isCleanExample(contact, agency) ? { contact, agency } : null;
@@ -196,10 +198,19 @@ export function cleanNotes(raw: RawAgencyNotes, names: readonly string[]): Agenc
     call: clean(raw.call, 400) || null,
     jobSeekerReply: clean(raw.jobSeekerReply, 500) || null,
     vendorReply: clean(raw.vendorReply, 500) || null,
+    terms,
     example,
   };
   const empty =
-    !services.length && !includes.length && !questions.length && !declined.length && !notes.call && !notes.jobSeekerReply && !notes.vendorReply && !example;
+    !services.length &&
+    !includes.length &&
+    !questions.length &&
+    !declined.length &&
+    !notes.call &&
+    !notes.jobSeekerReply &&
+    !notes.vendorReply &&
+    !terms.length &&
+    !example;
   return empty ? null : notes;
 }
 

@@ -47,7 +47,7 @@ function DraftBlock({ title, copy, children }: { title: string; copy: string; ch
 /**
  * «Що ми дізналися з вашого Direct» (stage 5a, step 2; the «Історія Direct» page's second tab): the draft of the agency's
  * settings that the read of its Direct made (services and the prices the team quoted, «що входить», its questions, what
- * it declines, the call, the replies to job seekers and vendors, a tone and example replies), read-only, each block with
+ * it declines, the call, the replies to job seekers and vendors, lines for its notes, a tone and example replies), read-only, each block with
  * «Копіювати». Nothing is applied by itself: what's right is copied into Settings, the prices checked. Shown once a read
  * has drafted one.
  */
@@ -126,6 +126,18 @@ export function DirectDraftCard() {
             </p>
           </DraftBlock>
         ) : null,
+      )}
+
+      {(draft.notes ?? []).length > 0 && (
+        <DraftBlock title={k('notes')} copy={(draft.notes ?? []).map((n) => `- ${n.text}`).join('\n')}>
+          <ul className="list-disc space-y-1 pl-5">
+            {(draft.notes ?? []).map((n, i) => (
+              <li key={i} className="text-sm text-gray-800">
+                {n.text} {count(n.count)}
+              </li>
+            ))}
+          </ul>
+        </DraftBlock>
       )}
 
       {draft.tone && (

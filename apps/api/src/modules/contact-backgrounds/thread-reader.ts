@@ -46,6 +46,7 @@ const NOTES_INSTRUCTIONS = `- agencyNotes: what the agency's own messages show a
   - declined: what the agency said it doesn't do, with its reply as written.
   - call: how the agency offered a call or a meeting (how long, with whom, how), as written.
   - jobSeekerReply, vendorReply: the agency's reply to a job seeker or to a vendor, as written.
+  - terms: the agency's general terms as it stated them: a contract, payment and how it's split, a minimum term, deadlines, how the work goes, what the client has to provide. One per line, as written. Never something about this contact's own project (their dates, their order, what was agreed with them alone).
   - example: one exchange that shows the agency's manner: a contact's message and the agency's reply right after it, lightly cleaned. Leave it empty when the reply names a price, a date or a person, or holds a token in square brackets.
 `;
 
@@ -76,6 +77,7 @@ const notesSchema = z.object({
   call: z.string(),
   jobSeekerReply: z.string(),
   vendorReply: z.string(),
+  terms: z.array(z.string()),
   example: z.object({ contact: z.string(), agency: z.string() }),
 });
 const readingWithNotesSchema = z.object({ ...readingShape, agencyNotes: notesSchema });

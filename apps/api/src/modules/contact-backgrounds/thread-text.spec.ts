@@ -136,6 +136,7 @@ describe("the agency's notes (step 2)", () => {
     call: 'Пропонуємо дзвінок у Zoom на 20 хвилин із керівником',
     jobSeekerReply: '',
     vendorReply: 'Надішліть портфоліо на @taptap.jobs',
+    terms: ['Працюємо за договором', 'Працюємо за договором', 'Передоплата 50%, решта після зйомки', ' '],
     example: { contact: 'А що входить у ведення?', agency: 'Сценарії, зйомка й монтаж 🙌' },
     ...over,
   });
@@ -149,6 +150,7 @@ describe("the agency's notes (step 2)", () => {
       call: 'Пропонуємо дзвінок у Zoom на 20 хвилин із керівником',
       jobSeekerReply: null,
       vendorReply: 'Надішліть портфоліо на [акаунт]',
+      terms: ['Працюємо за договором', 'Передоплата 50%, решта після зйомки'],
       example: { contact: 'А що входить у ведення?', agency: 'Сценарії, зйомка й монтаж 🙌' },
     });
   });
@@ -173,9 +175,12 @@ describe("the agency's notes (step 2)", () => {
       call: '',
       jobSeekerReply: '',
       vendorReply: '',
+      terms: [],
       example: { contact: '', agency: '' },
     };
     expect(cleanNotes(empty, [])).toBeNull();
+    // Terms alone are worth keeping: they fill the agency's notes.
+    expect(cleanNotes({ ...empty, terms: ['Мінімальний термін ведення — 3 місяці'] }, [])?.terms).toEqual(['Мінімальний термін ведення — 3 місяці']);
   });
 
   it('a reading keeps the notes for a client and none for a label-only kind', () => {

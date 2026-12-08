@@ -11,6 +11,7 @@ const NOTES: AgencyNotes = {
   call: 'Дзвінок у Zoom на 20 хвилин',
   jobSeekerReply: null,
   vendorReply: null,
+  terms: ['Працюємо за договором', 'Передоплата 50%'],
   example: { contact: 'А що входить?', agency: 'Сценарії, зйомка й монтаж' },
 };
 
@@ -32,10 +33,14 @@ describe('notesText', () => {
       'Questions: Чим займається ваш бізнес? | Чи є вже акаунт?',
       'Declined: Сайти — «Сайти не робимо»',
       'Call: Дзвінок у Zoom на 20 хвилин',
+      'Terms: Працюємо за договором | Передоплата 50%',
       'Example: Контакт: А що входить? || Агенція: Сценарії, зйомка й монтаж',
     ]);
     expect(text).toContain('### Conversation 2 (a vendor;');
     expect(text).toContain('Vendor reply: Надішліть портфоліо');
+    // Notes read before the terms were collected have none: no line.
+    const { terms: _none, ...older } = NOTES;
+    expect(notesText([row({ notes: older })], 'Europe/Kyiv').text).not.toContain('Terms:');
   });
 
   it('stops at its size, keeping the newest conversations', () => {
@@ -64,6 +69,7 @@ describe('cleanDraft', () => {
     call: { text: 'Дзвінок у Zoom на 20 хвилин з керівником', count: 5 },
     jobSeekerReply: { text: '', count: 0 },
     vendorReply: { text: 'Надішліть портфоліо на @taptap.jobs', count: 2 },
+    notes: [{ text: 'Працюємо за договором', count: 7 }, { text: ' ', count: 1 }, { text: 'Мінімальний термін — 3 місяці', count: 40 }],
     tone: 'Пишемо на «ви», коротко й тепло.',
     examples: [
       { contact: 'А що входить?', agency: 'Сценарії, зйомка й монтаж' },
@@ -86,6 +92,11 @@ describe('cleanDraft', () => {
     expect(draft.call).toEqual({ text: 'Дзвінок у Zoom на 20 хвилин з керівником', count: 5 });
     expect(draft.jobSeekerReply).toBeNull();
     expect(draft.vendorReply).toEqual({ text: 'Надішліть портфоліо на [акаунт]', count: 2 });
+    // Lines for the agency's notes, in the model's order, counts capped like the rest.
+    expect(draft.notes).toEqual([
+      { text: 'Працюємо за договором', count: 7 },
+      { text: 'Мінімальний термін — 3 місяці', count: 20 },
+    ]);
     expect(draft.tone).toBe('Пишемо на «ви», коротко й тепло.');
     // An example that names a price is wrong for the next client: dropped.
     expect(draft.examples).toEqual([{ contact: 'А що входить?', agency: 'Сценарії, зйомка й монтаж' }]);
