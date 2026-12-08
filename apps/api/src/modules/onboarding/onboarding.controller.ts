@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   HttpCode,
   Param,
@@ -221,6 +222,19 @@ export class OnboardingController {
   @HttpCode(200)
   historyRefresh(@CurrentUser() user: JwtPayload) {
     return this.history.refresh(user.tenantId);
+  }
+
+  /**
+   * «Почати з нуля» (an agency store, a superadmin only: in their own session with the store picked, or viewing it as
+   * its owner): what the read of the Direct kept is deleted, so the next read starts from scratch.
+   */
+  @Post('history/reset')
+  @HttpCode(200)
+  historyReset(@CurrentUser() user: JwtPayload) {
+    if (user.role !== 'superadmin' && !user.imp) {
+      throw new ForbiddenException({ message: 'Only a superadmin starts the read over', details: { reason: 'superadmin_only' } });
+    }
+    return this.history.reset(user.tenantId);
   }
 
   @Post('history/apply')

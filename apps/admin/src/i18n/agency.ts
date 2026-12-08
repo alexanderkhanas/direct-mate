@@ -236,6 +236,11 @@ const uk = {
     sort_newest: 'Спершу нові',
     sort_oldest: 'Спершу старі',
     found: 'Знайдено: {n}',
+    reset: 'Почати з нуля',
+    reset_confirm:
+      'Видалити все, що дало читання Direct: підсумки всіх розмов (і забуті), чернетку налаштувань і лічильники? Розмови, ліди, налаштування й дозвіл читати лишаються. Потім «Прочитати Direct» прочитає все заново.',
+    reset_yes: 'Видалити й почати з нуля',
+    reset_failed: 'Не вдалося. Якщо Direct саме читається, дочекайтеся кінця й спробуйте ще раз.',
     forget: 'Забути',
     forget_confirm: 'Забути цей підсумок? AI-агент більше не знатиме, що було в цій розмові, і не прочитає її знову.',
     forget_yes: 'Забути',
@@ -626,6 +631,11 @@ const en: typeof uk = {
     sort_newest: 'Newest first',
     sort_oldest: 'Oldest first',
     found: 'Found: {n}',
+    reset: 'Start over',
+    reset_confirm:
+      'Delete everything the read of the Direct produced: the summaries of every conversation (forgotten ones too), the settings draft and the counts? Conversations, leads, settings and the read permission stay. Then «Read the Direct» reads it all again.',
+    reset_yes: 'Delete and start over',
+    reset_failed: "Couldn't do it. If the Direct is being read right now, wait until it finishes and try again.",
     forget: 'Forget',
     forget_confirm: "Forget this summary? The AI agent won't know what happened in this conversation, and won't read it again.",
     forget_yes: 'Forget',

@@ -142,6 +142,18 @@ function setup(opts: SetupOpts = {}) {
       return [{ limits: opts.limits, profile: opts.profile ?? null, name: 'Пробний кадр', timezone: 'Europe/Kyiv', services: [{ title: 'TikTok', aliases: ['тікток'] }] }];
     }
     if (sql.includes('SELECT agent_profile AS profile FROM store_configs')) return [{ profile: opts.profile ?? null }];
+    if (sql.includes("SELECT sc.agent_profile AS profile, o.history_import->>'status' AS status")) {
+      return [{ profile: opts.profile ?? null, status: row.status ?? null }];
+    }
+    if (sql.includes("jsonb_build_object('status', 'idle')")) {
+      writes.push({ sql, params });
+      if (row.status === 'running') return [[], 0];
+      for (const key of ['backgrounds', 'agency', 'runId', 'retryAfter', 'startedAt', 'queuedAt', 'attempts', 'toppedUp', 'error']) {
+        delete (row as unknown as Record<string, unknown>)[key];
+      }
+      row.status = 'idle';
+      return [[{ tenant_id: params[0] }], 1];
+    }
     if (sql.includes('FROM tenants t')) return [{ history_import: row, instagram: opts.connected !== false }];
     if (sql.includes("jsonb_build_object('startedAt', now())")) {
       const holds = row.runId === params[1] && row.status === 'running' && row.consent;
@@ -532,6 +544,33 @@ describe('HistoryImportService', () => {
   });
 
   describe('an agency store: what happened before the agent joined (stage 5a)', () => {
+    it('«Почати з нуля»: the backgrounds, the draft and the counts go, the permission stays; refused mid-read and for a shop', async () => {
+      const t = setup({
+        profile: 'agency',
+        state: {
+          status: 'done',
+          backgrounds: { conversations: 79 } as never,
+          agency: { draftedAt: '2026-12-06T00:00:00.000Z' } as never,
+          tone: 'Тон з 2 грудня',
+          queuedAt: '2026-12-06T15:00:00Z',
+        },
+      });
+      await t.service.reset('t1');
+      expect(t.backgrounds.clearAll).toHaveBeenCalledWith('t1');
+      expect(t.row).toMatchObject({ consent: true, status: 'idle', tone: 'Тон з 2 грудня' });
+      expect(t.row).not.toHaveProperty('backgrounds');
+      expect(t.row).not.toHaveProperty('agency');
+      expect(t.row).not.toHaveProperty('queuedAt');
+
+      const running = setup({ profile: 'agency', state: { status: 'running' } });
+      await expect(running.service.reset('t1')).rejects.toMatchObject({ response: { details: { reason: 'reading' } } });
+      expect(running.backgrounds.clearAll).not.toHaveBeenCalled();
+
+      const shop = setup({ profile: 'shop' });
+      await expect(shop.service.reset('t1')).rejects.toMatchObject({ response: { details: { reason: 'not_agency' } } });
+      expect(shop.backgrounds.clearAll).not.toHaveBeenCalled();
+    });
+
     it("reads every one-to-one conversation, those nobody answered too, and keeps each as the contact's background", async () => {
       const graph = fakeGraph(Array.from({ length: 6 }, (_, i) => thread(i, { reply: i % 2 === 0 })), { groups: [3] });
       const t = setup({ profile: 'agency' });

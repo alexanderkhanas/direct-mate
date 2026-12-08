@@ -7,7 +7,9 @@ import { cn } from '../../lib/cn';
 import { useT, type Lang } from '../../i18n';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
-import { historyPhase, useHistoryImport, useRefreshHistory } from '../onboarding/historyImport';
+import { historyPhase, useHistoryImport, useRefreshHistory, useResetHistory } from '../onboarding/historyImport';
+import { isImpersonating } from '../auth/TwoFactor';
+import { useTenantContext } from '../../contexts/TenantContext';
 
 /** Mirrors `BackgroundKind` in apps/api/src/modules/contact-backgrounds/background-kinds.ts. */
 type Kind = 'client' | 'client_in_work' | 'job_seeker' | 'vendor' | 'team' | 'personal' | 'spam' | 'unclear' | 'no_words';
@@ -106,6 +108,14 @@ export function BackgroundList() {
   }, [reading, qc]);
 
   const refresh = useRefreshHistory();
+  // «Почати з нуля» is ours, not the agency's: a superadmin's own session or one viewing the store as its owner.
+  const { isSuperadmin } = useTenantContext();
+  const canReset = isSuperadmin || isImpersonating();
+  const [confirmingReset, setConfirmingReset] = useState(false);
+  const reset = useResetHistory(() => {
+    setConfirmingReset(false);
+    void qc.invalidateQueries({ queryKey: BACKGROUNDS_KEY });
+  });
   const forget = useMutation<unknown, unknown, string>({
     mutationFn: (id) => api.delete(`/contact-backgrounds/${id}`),
     // Returned, so the button keeps spinning until the list is fresh.
@@ -322,11 +332,34 @@ export function BackgroundList() {
           )}
           <p className="mt-1 text-xs text-gray-400">{k('hint')}</p>
         </div>
-        {(canRead || reading) && (
-          <Button variant="secondary" size="sm" loading={refresh.isPending || reading} disabled={!canRead || refresh.isPending} onClick={() => refresh.mutate()}>
-            {!refresh.isPending && !reading && <RefreshCw className="mr-1.5 h-3.5 w-3.5" />}
-            {stats ? k('read_again') : k('read_now')}
-          </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {canReset && stats && !reading && !confirmingReset && (
+            <Button variant="ghost" size="sm" onClick={() => setConfirmingReset(true)}>
+              {k('reset')}
+            </Button>
+          )}
+          {(canRead || reading) && (
+            <Button variant="secondary" size="sm" loading={refresh.isPending || reading} disabled={!canRead || refresh.isPending} onClick={() => refresh.mutate()}>
+              {!refresh.isPending && !reading && <RefreshCw className="mr-1.5 h-3.5 w-3.5" />}
+              {stats ? k('read_again') : k('read_now')}
+            </Button>
+          )}
+        </div>
+        {confirmingReset && (
+          <div className="flex w-full flex-wrap items-center gap-2 rounded-md bg-gray-50 px-3 py-2">
+            <p className="flex-1 text-xs text-gray-600">{k('reset_confirm')}</p>
+            <Button variant="danger" size="sm" loading={reset.isPending} onClick={() => reset.mutate()}>
+              {k('reset_yes')}
+            </Button>
+            <Button variant="secondary" size="sm" disabled={reset.isPending} onClick={() => setConfirmingReset(false)}>
+              {k('forget_no')}
+            </Button>
+          </div>
+        )}
+        {reset.isError && (
+          <p role="alert" className="w-full text-xs text-red-500">
+            {k('reset_failed')}
+          </p>
         )}
       </div>
 

@@ -325,6 +325,43 @@ export class HistoryImportService {
   }
 
   /**
+   * «Почати з нуля» for an agency store (`POST /onboarding/history/reset`, a superadmin only): what the read
+   * of its Direct kept goes, as if it had never run: every background (forgotten ones too), the settings draft and the
+   * read's counts, and each contact's «checked» mark, so a first message reads again. The read permission, the settings
+   * and notes, conversations and leads stay. Refused while a read runs (it would keep writing); a read that only waits
+   * is called off. «Прочитати Direct» then reads from scratch.
+   */
+  async reset(tenantId: string): Promise<HistoryImportView> {
+    const [store]: Array<{ profile: string | null; status: string | null }> = await this.dataSource.query(
+      `SELECT sc.agent_profile AS profile, o.history_import->>'status' AS status
+         FROM store_configs sc LEFT JOIN tenant_onboarding o ON o.tenant_id = sc.tenant_id
+        WHERE sc.tenant_id = $1`,
+      [tenantId],
+    );
+    if (!profileRunner(store?.profile)?.contactBackgrounds || !this.backgrounds) {
+      throw new BadRequestException({ message: 'Only an agency store has a read of its Direct to reset', details: { reason: 'not_agency' } });
+    }
+    const reading = () => new BadRequestException({ message: 'The Direct is being read: wait until it finishes', details: { reason: 'reading' } });
+    if (store.status === 'running') throw reading();
+    const reset = returnedRows<{ tenant_id: string }>(
+      await this.dataSource.query(
+        `UPDATE tenant_onboarding
+            SET history_import = (history_import - 'backgrounds' - 'agency' - 'runId' - 'retryAfter' - 'startedAt' - 'queuedAt'
+                                  - 'attempts' - 'toppedUp' - 'error') || jsonb_build_object('status', 'idle'),
+                updated_at = now()
+          WHERE tenant_id = $1 AND history_import IS NOT NULL AND coalesce(history_import->>'status', 'idle') <> 'running'
+          RETURNING tenant_id`,
+        [tenantId],
+      ),
+    );
+    // Claimed by the queue in between: leave it be.
+    if (reset.length === 0 && store.status) throw reading();
+    await this.backgrounds.clearAll(tenantId);
+    this.logger.log(`History import ${tenantId}: the read of the Direct was reset`);
+    return this.get(tenantId);
+  }
+
+  /**
    * The owner approved the tone and examples (possibly edited): the tone
    * becomes the store's, the examples replace any earlier ones from history,
    * and the tone step counts as done. The agent reads the 8 newest examples,

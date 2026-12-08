@@ -154,3 +154,15 @@ export function useRefreshHistory() {
     onSuccess: (view) => qc.setQueryData(HISTORY_KEY, view),
   });
 }
+
+/** «Почати з нуля» (a superadmin only): what the read of the Direct kept is deleted; `onDone` refreshes the list. */
+export function useResetHistory(onDone?: () => void) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<HistoryImportView>('/onboarding/history/reset').then((r) => r.data),
+    onSuccess: (view) => {
+      qc.setQueryData(HISTORY_KEY, view);
+      onDone?.();
+    },
+  });
+}
