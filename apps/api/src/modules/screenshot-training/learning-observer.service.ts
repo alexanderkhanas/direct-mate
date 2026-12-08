@@ -76,6 +76,7 @@ export class LearningObserverService {
       this.fragmentRepo.create({
         fileId: null,
         tenantId,
+        conversationId,
         transcriptJson: transcript,
         scenarioSuggestion: analysis?.templateScenario ?? null,
         confidenceScore: analysis?.classification

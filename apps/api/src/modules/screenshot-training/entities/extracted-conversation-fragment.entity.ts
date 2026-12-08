@@ -22,6 +22,10 @@ export class ExtractedConversationFragment {
   @Column({ type: 'uuid' })
   tenantId!: string;
 
+  /** The conversation a live observation came from: the personal-data scrub cleans the pair with it. */
+  @Column({ type: 'uuid', nullable: true })
+  conversationId!: string | null;
+
   @Column({ type: 'jsonb' })
   transcriptJson!: Array<{ speaker: string; text: string }>;
 

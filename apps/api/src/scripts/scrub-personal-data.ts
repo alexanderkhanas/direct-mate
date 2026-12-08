@@ -40,7 +40,7 @@ async function main(): Promise<void> {
         `${dryRun ? 'Would scrub' : 'Scrubbed'} ${r.slug} (quiet ${r.days}+ days): ${r.conversations} conversations, ` +
           `${r.messages} messages, ${r.files} files, ${r.checkouts} checkouts, ${r.traces} traces, ${r.briefs} lead briefs, ` +
           `${r.teamQuestions} team questions, ${r.teamNotices} team notices, ${r.teamFacts} lead facts, ${r.customers} customers, ` +
-          `${r.backgrounds} background usernames`,
+          `${r.backgrounds} background usernames, ${r.learningPairs} learning pairs`,
       );
       if (r.conversations === limit) console.log(`  ${limit} is the batch limit: run again for the rest`);
     }

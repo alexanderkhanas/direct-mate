@@ -23,7 +23,7 @@ interface Row {
  * A store `t1` with one quiet conversation; the runner answers each query by
  * what it starts with and records the writes.
  */
-function setup(messages: Row[]) {
+function setup(messages: Row[], pairs: Array<{ id: string; transcript_json: unknown; bot_reply: string | null }> = []) {
   const writes: Array<{ sql: string; params: unknown[] }> = [];
   const runner = {
     isTransactionActive: false,
@@ -45,6 +45,7 @@ function setup(messages: Row[]) {
       if (s.startsWith('SELECT i.full_name')) return [{ full_name: 'Іваненко Олена', phone: '+380671234567' }];
       if (s.startsWith('SELECT contact_telegram')) return [{ username: '@olena_cafe', full_name: null, phone: '0501112233' }];
       if (s.startsWith('SELECT id, text, attachments')) return messages;
+      if (s.startsWith('SELECT id, transcript_json, bot_reply')) return pairs;
       writes.push({ sql: s, params });
       if (s.startsWith('UPDATE checkout_customer_info')) return [[{ id: 'i1' }], 1];
       if (s.startsWith('UPDATE conversation_traces')) return [[{ id: 'tr1' }, { id: 'tr2' }], 2];
@@ -85,7 +86,7 @@ describe('PersonalDataScrubber', () => {
     expect(result).toEqual({
       tenantId: 't1', slug: 'taptap', days: 3,
       conversations: 1, messages: 2, files: 1, checkouts: 1, traces: 2, briefs: 1, teamQuestions: 1, teamNotices: 3, teamFacts: 2,
-      customers: 1, backgrounds: 2,
+      customers: 1, backgrounds: 2, learningPairs: 0,
     });
     // m2 has nothing to take out and isn't written.
     const messageWrites = writes.filter((w) => w.sql.startsWith('UPDATE messages'));
@@ -156,6 +157,30 @@ describe('PersonalDataScrubber', () => {
     for (const field of ['text = NULL', 'contact_words = NULL']) expect(CLEAR_TEAM_NOTICES).toContain(field);
     expect(CLEAR_TEAM_NOTICES).toContain('WHERE conversation_id = $1 AND tenant_id = $2');
     expect(CLEAR_TEAM_NOTICES).not.toMatch(/\b(mode|created_at|telegram_messages)\s*=/);
+  });
+
+  it("cleans learning mode's pairs from the conversation like its messages, keeping the pair for «Навчання»", async () => {
+    const { scrubber, writes } = setup(MESSAGES, [
+      {
+        id: 'p1',
+        transcript_json: [
+          { speaker: 'customer', text: 'Я Іваненко Олена, 067 123 45 67, скільки коштує?' },
+          { speaker: 'manager', text: 'Вітаю, Олено! Від 18 000 грн' },
+        ],
+        bot_reply: 'Олена, від 18 000 грн на місяць',
+      },
+      { id: 'p2', transcript_json: [{ speaker: 'customer', text: 'Скільки коштує?' }, { speaker: 'manager', text: 'Від 18 000' }], bot_reply: null },
+    ]);
+    const [result] = await scrubber.run();
+    expect(result.learningPairs).toBe(1);
+    const pairWrites = writes.filter((w) => w.sql.startsWith('UPDATE extracted_conversation_fragments'));
+    // p2 has nothing to take out and isn't written.
+    expect(pairWrites.map((w) => w.params[0])).toEqual(['p1']);
+    expect(JSON.parse(pairWrites[0].params[1] as string)).toEqual([
+      { speaker: 'customer', text: "Я [ім'я], [телефон], скільки коштує?" },
+      { speaker: 'manager', text: 'Вітаю! Від 18 000 грн' },
+    ]);
+    expect(pairWrites[0].params[2]).not.toContain('Олена');
   });
 
   it("clears the username of an agency's backgrounds once the read is the store's days old, keeping the summary (5a)", async () => {

@@ -30,6 +30,8 @@ export interface ScrubCounts {
   customers: number;
   /** The agency's backgrounds of earlier conversations (stage 5a) whose username was cleared. */
   backgrounds: number;
+  /** Learning mode's pairs of a customer's message and the manager's reply («Навчання») whose text changed. */
+  learningPairs: number;
 }
 
 export interface StoreScrubResult extends ScrubCounts {
@@ -222,6 +224,7 @@ export class PersonalDataScrubber {
       teamFacts: 0,
       customers: 0,
       backgrounds: 0,
+      learningPairs: 0,
     };
     const prefix = `/uploads/customer-media/${store.id}/`;
     const files = new Set<string>();
@@ -260,6 +263,7 @@ export class PersonalDataScrubber {
         counts.briefs += returnedRows(await runner.query(CLEAR_BRIEFS, [conversation.id, store.id])).length;
         counts.teamQuestions += returnedRows(await runner.query(CLEAR_TEAM_QUESTIONS, [conversation.id, store.id])).length;
         counts.teamNotices += returnedRows(await runner.query(CLEAR_TEAM_NOTICES, [conversation.id, store.id])).length;
+        counts.learningPairs += await this.scrubLearningPairs(runner, store.id, conversation.id, about);
         await runner.query(`UPDATE conversations SET personal_data_scrubbed_at = now() WHERE id = $1`, [conversation.id]);
         counts.conversations += 1;
       }
@@ -292,6 +296,32 @@ export class PersonalDataScrubber {
   }
 
   /** The customer's names and phones from their record, every checkout they filled in, and their lead briefs. */
+  /**
+   * Learning mode's pairs from this conversation (`extracted_conversation_fragments`, a customer's message and the
+   * manager's reply, with the agent's draft beside them) for the owner to review on «Навчання»: their text goes through
+   * `scrubText` like the messages it copies. The pair stays, so a review or an applied example still works.
+   */
+  private async scrubLearningPairs(runner: QueryRunner, tenantId: string, conversationId: string, about: KnownPersonalData): Promise<number> {
+    const pairs: Array<{ id: string; transcript_json: unknown; bot_reply: string | null }> = await runner.query(
+      `SELECT id, transcript_json, bot_reply FROM extracted_conversation_fragments WHERE conversation_id = $1 AND tenant_id = $2`,
+      [conversationId, tenantId],
+    );
+    let changed = 0;
+    for (const pair of pairs) {
+      const turns = Array.isArray(pair.transcript_json) ? (pair.transcript_json as Array<{ speaker?: unknown; text?: unknown }>) : [];
+      const transcript = turns.map((t) => (typeof t?.text === 'string' ? { ...t, text: scrubText(t.text, about) } : t));
+      const reply = pair.bot_reply ? scrubText(pair.bot_reply, about) : pair.bot_reply;
+      if (JSON.stringify(transcript) === JSON.stringify(turns) && reply === pair.bot_reply) continue;
+      await runner.query(`UPDATE extracted_conversation_fragments SET transcript_json = $2::jsonb, bot_reply = $3 WHERE id = $1`, [
+        pair.id,
+        JSON.stringify(transcript),
+        reply,
+      ]);
+      changed += 1;
+    }
+    return changed;
+  }
+
   private async knownAbout(runner: QueryRunner, tenantId: string, customerId: string): Promise<KnownPersonalData> {
     const rows: Array<{ username?: string | null; full_name: string | null; phone: string | null }> = [
       ...(await runner.query(`SELECT username, full_name, phone FROM customers WHERE id = $1 AND tenant_id = $2`, [customerId, tenantId])),

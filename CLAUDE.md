@@ -397,6 +397,9 @@ once (`conversations.personal_data_scrubbed_at`; new messages make one due again
   questions to its team (question, quote, answer) and its messages to the team (note, quote) cleared; trace contents cleared, keeping model, usage, timing,
   decision and each step's tool names (the analytics funnel reads them);
 - our copies of the customer's photos and voice messages deleted (`removedAt` on the attachment);
+- learning mode's pairs of a customer's message and the manager's reply (`extracted_conversation_fragments`, reviewed on
+  «Навчання», linked to their conversation since `1782400000000`) cleaned like the messages, the agent's draft beside
+  them too; a pair applied as a reply example is cleaned on the way in (`ScreenshotApprovalService.applyFragment`);
 - then customers quiet in every conversation lose username, name, phone (the Instagram id stays; the username returns
   with their next message), and the team's facts about them lose their text (store-wide facts stay); an agency's
   backgrounds lose the username once the read is that many days old (the summary stays). The agency's standing columns (`agent_standing`, its reason and dates) and the traces'
