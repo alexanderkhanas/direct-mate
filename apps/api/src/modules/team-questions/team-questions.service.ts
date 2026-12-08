@@ -11,12 +11,14 @@ import type { TeamFactScope } from './entities/team-fact.entity';
 import type { TeamQuestionAbout, TeamQuestionMessage, TeamQuestionStatus } from './entities/team-question.entity';
 import { leadingNumber, namesContact, scopeFor, type ContactIdentity } from './team-answer-rules';
 import { TeamMessageReader, type ReaderQuestion, type TeamReading } from './team-message-reader';
+import { appendFact, parseFactLines, removeFact, replaceFact } from './notes-facts';
 import {
   answerLines,
   contactLabel,
   CORRECT_HINT,
   earlyReminderText,
   expiredText,
+  forgotLine,
   keptLine,
   listText,
   noticeText,
@@ -47,8 +49,7 @@ export const WINDOW_HOURS = 24;
 export const REMIND_AFTER_HOURS = 20;
 /** The check is silent (stage 3f): the contact has had nothing, so the team is reminded once an hour after the question. */
 export const EARLY_REMIND_AFTER_MINUTES = 60;
-/** Store facts in the agent's prompt, and a lead's facts in its turn context: the newest. */
-const STORE_FACTS_IN_PROMPT = 60;
+/** A lead's facts in its turn context: the newest. (Store-wide answers are lines in the notes, read with them.) */
 const CONTACT_FACTS_IN_CONTEXT = 20;
 /** Facts the reader is shown, to forget or move them by number. */
 const FACTS_FOR_READER = 150;
@@ -71,8 +72,6 @@ export interface TeamTurnState {
   open: { number: number; about: TeamQuestionAbout; question: string } | null;
   /** Answered and not yet passed on to the contact. */
   answers: Array<{ id: string; number: number; question: string; answer: string }>;
-  /** Store-wide facts, oldest first (the prompt's section grows at its end). */
-  storeFacts: string[];
   /**
    * This contact's facts, from any of their conversations, with when each was kept: «монтаж буде готовий завтра» is
    * read against that day, not today.
@@ -302,11 +301,13 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
 
   // ─── The agent and the runner ──────────────────────────────────
 
-  /** The conversation's open question and unrelayed answers, the store's facts and this contact's. */
+  /**
+   * The conversation's open question and unrelayed answers, and this contact's facts. The store-wide answers are lines
+   * in the agency's notes, which the prompt carries.
+   */
   async forTurn(scope: TeamScope): Promise<TeamTurnState> {
-    const [questions, store, contact]: [
+    const [questions, contact]: [
       Array<{ id: string; number: number; about: TeamQuestionAbout; question: string | null; answer: string | null; status: TeamQuestionStatus }>,
-      Array<{ text: string }>,
       Array<{ text: string; kept_at: Date | string }>,
     ] = await Promise.all([
       this.dataSource.query(
@@ -314,13 +315,6 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
           WHERE tenant_id = $1 AND conversation_id = $2 AND (status = 'open' OR (status = 'answered' AND relayed_at IS NULL))
           ORDER BY asked_at`,
         [scope.tenantId, scope.conversationId],
-      ),
-      this.dataSource.query(
-        `SELECT text FROM (SELECT number, text FROM team_facts
-                             WHERE tenant_id = $1 AND scope = 'store' AND removed_at IS NULL AND text IS NOT NULL
-                             ORDER BY kept_at DESC LIMIT $2) f
-          ORDER BY number`,
-        [scope.tenantId, STORE_FACTS_IN_PROMPT],
       ),
       this.dataSource.query(
         `SELECT text, kept_at FROM (SELECT number, text, kept_at FROM team_facts
@@ -337,7 +331,6 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
       answers: questions
         .filter((q) => q.status === 'answered' && q.answer?.trim())
         .map((q) => ({ id: q.id, number: q.number, question: q.question ?? '', answer: q.answer! })),
-      storeFacts: store.map((f) => f.text),
       contactFacts: contact.map((f) => ({ text: f.text, keptAt: new Date(f.kept_at) })),
     };
   }
@@ -532,7 +525,7 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
     const none = { question: null, relayConversationId: null, kept: [] };
     const [allOpen, facts, agencyName] = await Promise.all([
       this.openQuestions(input.tenantId, input.mode),
-      this.activeFacts(input.tenantId),
+      this.factsForReader(input.tenantId),
       this.agencyName(input.tenantId),
     ]);
     // A caller that knows the conversation (the simulator) looks only at its question, never another chat's.
@@ -672,8 +665,14 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
         text: keep.text.trim().slice(0, FACT_CHARS),
         questionId: source?.id ?? null,
         conversationId: source?.conversation_id ?? input.conversationId ?? null,
-        replaces: replaces?.id ?? null,
+        replaces: replaces?.id || null,
       });
+      if (decided.scope === 'store') {
+        // A store-wide answer is a line in the agency's notes; a corrected one takes its old line's place.
+        await this.editNotes(input.tenantId, (doc) =>
+          replaces ? replaceFact(doc, replaces.number, fact.number, fact.text) : appendFact(doc, fact.number, fact.text),
+        );
+      }
       kept.push({ id: fact.id, number: fact.number, scope: decided.scope, text: fact.text });
       lines.push(
         keptLine({
@@ -696,11 +695,14 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
         lines.push(`Факту №${number} не знайшов.`);
         continue;
       }
-      await this.dataSource.query(
-        `UPDATE team_facts SET removed_at = now(), updated_at = now() WHERE id = $1 AND tenant_id = $2 AND removed_at IS NULL`,
-        [fact.id, input.tenantId],
-      );
-      lines.push(`🗑 Забув факт №${number}: «${cut(fact.text, 200)}»`);
+      if (fact.scope === 'store') await this.editNotes(input.tenantId, (doc) => removeFact(doc, number).doc);
+      if (fact.id) {
+        await this.dataSource.query(
+          `UPDATE team_facts SET removed_at = now(), updated_at = now() WHERE id = $1 AND tenant_id = $2 AND removed_at IS NULL`,
+          [fact.id, input.tenantId],
+        );
+      }
+      lines.push(forgotLine({ number, scope: fact.scope, text: cut(fact.text, 200) }));
     }
 
     for (const move of reading.rescope) {
@@ -724,14 +726,21 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
           continue;
         }
         await this.moveFact(input.tenantId, fact.id, 'store', null, text);
+        await this.editNotes(input.tenantId, (doc) => appendFact(doc, fact.number, text));
         kept.push({ id: fact.id, number: fact.number, scope: 'store', text, moved: true });
-        lines.push(`🔁 Факт №${fact.number} тепер для всіх клієнтів: «${text}»`);
+        lines.push(`🔁 №${fact.number} тепер у нотатках агенції, для всіх клієнтів: «${text}»`);
       } else {
         const target: Lead | null = lead ?? (fact.question_customer_id ? await this.leadById(input.tenantId, fact.question_customer_id) : null);
         if (!target) {
           lines.push(`Для кого факт №${fact.number}? Напишіть @username клієнта: /answer зроби №${fact.number} тільки для @username`);
           continue;
         }
+        if (!fact.id) {
+          // A numbered line the owner wrote in the notes themselves: nothing to move.
+          lines.push(`№${fact.number} є лише в нотатках агенції: змініть його там, у налаштуваннях.`);
+          continue;
+        }
+        await this.editNotes(input.tenantId, (doc) => removeFact(doc, fact.number).doc);
         await this.moveFact(input.tenantId, fact.id, 'contact', target.id, text);
         kept.push({ id: fact.id, number: fact.number, scope: 'contact', text, moved: true });
         lines.push(`🔁 Факт №${fact.number} тепер тільки для цього клієнта (${target.label}): «${text}»`);
@@ -920,7 +929,7 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
 
   // ─── The admin (endpoints for the Settings redesign) ───────────
 
-  /** The store's kept facts: store-wide first, then leads', newest first within each. */
+  /** The leads' kept facts, newest first. The store-wide answers are lines in the agency's notes, edited there. */
   async facts(tenantId: string): Promise<TeamFactListItem[]> {
     const rows: Array<{
       id: string;
@@ -937,8 +946,8 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
          FROM team_facts f
          LEFT JOIN customers cu ON cu.id = f.customer_id
          LEFT JOIN team_questions q ON q.id = f.question_id
-        WHERE f.tenant_id = $1 AND f.removed_at IS NULL AND f.text IS NOT NULL
-        ORDER BY (f.scope = 'store') DESC, f.number DESC
+        WHERE f.tenant_id = $1 AND f.scope = 'contact' AND f.removed_at IS NULL AND f.text IS NOT NULL
+        ORDER BY f.number DESC
         LIMIT 500`,
       [tenantId],
     );
@@ -953,17 +962,33 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
     }));
   }
 
-  /** The admin removes a fact: the agent stops seeing it. False for an unknown one, or another store's. */
+  /** The admin removes a lead's fact: the agent stops seeing it. False for an unknown one, a store-wide one, or another store's. */
   async removeFact(tenantId: string, id: string): Promise<boolean> {
     const rows = returnedRows<{ id: string }>(
       await this.dataSource.query(
         `UPDATE team_facts SET removed_at = now(), updated_at = now()
-          WHERE id = $1 AND tenant_id = $2 AND removed_at IS NULL
+          WHERE id = $1 AND tenant_id = $2 AND scope = 'contact' AND removed_at IS NULL
           RETURNING id`,
         [id, tenantId],
       ),
     );
     return rows.length > 0;
+  }
+
+  /**
+   * Facts kept by a test (the owner's test chat, the simulator) taken away again: the rows deleted and a store-wide
+   * one's line taken out of the agency's notes, so a test answer never stays in what the agent knows.
+   */
+  async dropFacts(tenantId: string, ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    const dropped = returnedRows<{ number: number; scope: TeamFactScope }>(
+      await this.dataSource.query(`DELETE FROM team_facts WHERE tenant_id = $1 AND id = ANY($2::uuid[]) RETURNING number, scope`, [
+        tenantId,
+        ids,
+      ]),
+    );
+    const numbers = dropped.filter((f) => f.scope === 'store').map((f) => f.number);
+    if (numbers.length > 0) await this.editNotes(tenantId, (doc) => numbers.reduce((d, n) => removeFact(d, n).doc, doc));
   }
 
   // ─── internals ─────────────────────────────────────────────────
@@ -1051,18 +1076,74 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
     return row ?? null;
   }
 
-  private async activeFacts(tenantId: string): Promise<FactRow[]> {
-    return this.dataSource.query(
-      `SELECT f.id, f.number, f.scope, f.customer_id, f.text, q.number AS question_number,
-              q.customer_id AS question_customer_id, cu.username, cu.full_name
-         FROM team_facts f
-         LEFT JOIN team_questions q ON q.id = f.question_id
-         LEFT JOIN customers cu ON cu.id = f.customer_id
-        WHERE f.tenant_id = $1 AND f.removed_at IS NULL AND f.text IS NOT NULL
-        ORDER BY f.kept_at DESC
-        LIMIT $2`,
-      [tenantId, FACTS_FOR_READER * 2],
+  /**
+   * The facts the reader may forget, move or replace by number: the store-wide answers as the agency's notes hold them
+   * now (the owner may have edited a line; one whose number they removed is just notes), then the leads' facts, newest
+   * first. A numbered line the owner wrote themselves has no row (`id` empty).
+   */
+  private async factsForReader(tenantId: string): Promise<FactRow[]> {
+    const lines = parseFactLines(await this.notesOf(tenantId));
+    const [rows, leads]: [Array<{ id: string; number: number; question_number: number | null; question_customer_id: string | null }>, FactRow[]] =
+      await Promise.all([
+        lines.length > 0
+          ? this.dataSource.query(
+              `SELECT f.id, f.number, q.number AS question_number, q.customer_id AS question_customer_id
+                 FROM team_facts f LEFT JOIN team_questions q ON q.id = f.question_id
+                WHERE f.tenant_id = $1 AND f.number = ANY($2::int[])`,
+              [tenantId, lines.map((l) => l.number)],
+            )
+          : Promise.resolve([]),
+        this.dataSource.query(
+          `SELECT f.id, f.number, f.scope, f.customer_id, f.text, q.number AS question_number,
+                  q.customer_id AS question_customer_id, cu.username, cu.full_name
+             FROM team_facts f
+             LEFT JOIN team_questions q ON q.id = f.question_id
+             LEFT JOIN customers cu ON cu.id = f.customer_id
+            WHERE f.tenant_id = $1 AND f.scope = 'contact' AND f.removed_at IS NULL AND f.text IS NOT NULL
+            ORDER BY f.kept_at DESC
+            LIMIT $2`,
+          [tenantId, FACTS_FOR_READER],
+        ),
+      ]);
+    const byNumber = new Map(rows.map((r) => [r.number, r]));
+    const store: FactRow[] = lines.map((l) => {
+      const row = byNumber.get(l.number);
+      return {
+        id: row?.id ?? '',
+        number: l.number,
+        scope: 'store',
+        customer_id: null,
+        text: l.text,
+        question_number: row?.question_number ?? null,
+        question_customer_id: row?.question_customer_id ?? null,
+        username: null,
+        full_name: null,
+      };
+    });
+    return [...store, ...leads].slice(0, FACTS_FOR_READER);
+  }
+
+  private async notesOf(tenantId: string): Promise<string> {
+    const [row]: Array<{ knowledge_doc: string | null }> = await this.dataSource.query(
+      `SELECT knowledge_doc FROM store_configs WHERE tenant_id = $1`,
+      [tenantId],
     );
+    return row?.knowledge_doc ?? '';
+  }
+
+  /** The agency's notes changed under a lock on the store's row: the owner's Save merges around it (`mergeNotes`). */
+  private async editNotes(tenantId: string, edit: (doc: string) => string): Promise<void> {
+    await this.dataSource.transaction(async (m) => {
+      const [row]: Array<{ knowledge_doc: string | null }> = await m.query(
+        `SELECT knowledge_doc FROM store_configs WHERE tenant_id = $1 FOR UPDATE`,
+        [tenantId],
+      );
+      if (!row) return;
+      const before = row.knowledge_doc ?? '';
+      const after = edit(before);
+      if (after === before) return;
+      await m.query(`UPDATE store_configs SET knowledge_doc = $2, updated_at = now() WHERE tenant_id = $1`, [tenantId, after.trim() ? after : null]);
+    });
   }
 
   /** What identifies a lead in a line: their record's username, name and phone, and what their briefs hold. */

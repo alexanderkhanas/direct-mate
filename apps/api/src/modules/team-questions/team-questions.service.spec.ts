@@ -8,6 +8,7 @@ import {
 } from './team-questions.service';
 import type { ReaderInput, TeamReading } from './team-message-reader';
 import { noticeText, questionText, READ_FAILED_TEXT, SEVERAL_STORES_TEXT, USAGE_TEXT } from './team-questions-text';
+import { factLine, TEAM_HEADING } from './notes-facts';
 
 const T = 't1';
 const CONV = 'c1';
@@ -103,7 +104,8 @@ interface Options {
   identity?: { username?: string | null; full_name?: string | null; phone?: string | null };
   askRow?: { open_number: number | null; conversation_today: number; store_today: number };
   turnQuestions?: unknown[];
-  storeFacts?: string[];
+  /** The agency's notes; by default the store-wide `facts` as the team's lines in them. */
+  notes?: string | null;
   contactFacts?: string[];
   reminders?: unknown[];
   earlyReminders?: unknown[];
@@ -121,6 +123,15 @@ interface Options {
 function setup(opts: Options = {}) {
   const queries: Array<{ sql: string; params: unknown[] }> = [];
   let factNumber = 20;
+  const storeFactRows = (opts.facts ?? []).filter((f) => f.scope === 'store');
+  const notes = {
+    doc:
+      opts.notes !== undefined
+        ? opts.notes
+        : storeFactRows.length > 0
+          ? [TEAM_HEADING, ...storeFactRows.map((f) => factLine(f.number, f.text))].join('\n')
+          : null,
+  };
   const query = jest.fn(async (sql: string, params: unknown[] = []) => {
     const s = sql.replace(/\s+/g, ' ').trim();
     queries.push({ sql: s, params });
@@ -134,8 +145,23 @@ function setup(opts: Options = {}) {
       return [opts.askRow ?? { open_number: null, conversation_today: 0, store_today: 0 }];
     }
     if (s.startsWith('SELECT id, number, about, question, answer, status FROM team_questions')) return opts.turnQuestions ?? [];
-    if (s.includes("scope = 'store' AND removed_at IS NULL AND text IS NOT NULL ORDER BY kept_at DESC LIMIT")) {
-      return (opts.storeFacts ?? []).map((text) => ({ text }));
+    if (s.startsWith('SELECT knowledge_doc FROM store_configs')) return [{ knowledge_doc: notes.doc }];
+    if (s.startsWith('UPDATE store_configs SET knowledge_doc')) {
+      notes.doc = params[1] as string | null;
+      return [[], 1];
+    }
+    if (s.startsWith('SELECT f.id, f.number, q.number AS question_number')) {
+      return (opts.facts ?? []).filter((f) => (params[1] as number[]).includes(f.number)).map((f) => ({
+        id: f.id,
+        number: f.number,
+        question_number: f.question_number,
+        question_customer_id: f.question_customer_id,
+      }));
+    }
+    if (s.startsWith('DELETE FROM team_facts')) {
+      const ids = params[1] as string[];
+      const gone = (opts.facts ?? []).filter((f) => ids.includes(f.id)).map((f) => ({ number: f.number, scope: f.scope }));
+      return [gone, gone.length];
     }
     if (s.includes("scope = 'contact' AND customer_id = $2")) {
       return (opts.contactFacts ?? []).map((text) => ({ text, kept_at: '2026-12-03T09:00:00.000Z' }));
@@ -147,7 +173,7 @@ function setup(opts: Options = {}) {
     if (s.includes('WHERE q.id = $1 AND q.tenant_id = $2')) return opts.byId ? [opts.byId] : [];
     if (s.includes('WHERE q.tenant_id = $1 AND q.number = $2')) return opts.byNumber ? [opts.byNumber] : [];
     if (s.includes("q.telegram_messages = '[]'::jsonb")) return opts.undelivered ?? [];
-    if (s.startsWith('SELECT f.id, f.number, f.scope, f.customer_id')) return opts.facts ?? [];
+    if (s.startsWith('SELECT f.id, f.number, f.scope, f.customer_id')) return (opts.facts ?? []).filter((f) => f.scope === 'contact');
     if (s.startsWith('SELECT f.id, f.number, f.scope, f.text, f.kept_at')) return opts.listed ?? [];
     if (s.startsWith('SELECT name FROM tenants')) return [{ name: 'Пробний кадр (demo)' }];
     if (s.startsWith('SELECT max(created_at) >')) return [{ open: opts.windowOpen ?? true }];
@@ -163,7 +189,7 @@ function setup(opts: Options = {}) {
     if (s.startsWith('UPDATE team_questions q SET early_reminded_at')) return [opts.earlyReminders ?? [], (opts.earlyReminders ?? []).length];
     if (s.startsWith("UPDATE team_questions q SET status = 'expired'")) return [opts.expiries ?? [], (opts.expiries ?? []).length];
     if (s.startsWith('UPDATE conversations c SET reply_due_at')) return opts.rearmed === false ? [[], 0] : [[{ id: CONV }], 1];
-    if (s.startsWith('UPDATE team_facts SET removed_at = now(), updated_at = now() WHERE id = $1 AND tenant_id = $2 AND removed_at IS NULL RETURNING')) {
+    if (s.startsWith("UPDATE team_facts SET removed_at = now(), updated_at = now() WHERE id = $1 AND tenant_id = $2 AND scope = 'contact' AND removed_at IS NULL RETURNING")) {
       return opts.removed === false ? [[], 0] : [[{ id: 'f7' }], 1];
     }
     return [[], 1];
@@ -183,7 +209,7 @@ function setup(opts: Options = {}) {
   const config = { get: (key: string) => values[key] };
   const service = new TeamQuestionsService(dataSource as never, telegram as never, reader as never, config as never);
   const find = (prefix: string) => queries.filter((q) => q.sql.startsWith(prefix));
-  return { service, queries, telegram, reader, find, dataSource };
+  return { service, queries, telegram, reader, find, dataSource, notes };
 }
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -262,26 +288,24 @@ describe('TeamQuestionsService: asking', () => {
     });
   });
 
-  it("gives the agent this conversation's open question and unrelayed answers, the store's facts and this contact's", async () => {
+  it("gives the agent this conversation's open question and unrelayed answers and this contact's facts (the store's are in the notes)", async () => {
     const t = setup({
       turnQuestions: [
         { id: 'q3', number: 3, about: 'agency', question: 'Чи ведемо LinkedIn?', answer: 'Так, від 14 000.', status: 'answered' },
         { id: 'q4', number: 4, about: 'contact', question: 'Чи обіцяли?', answer: null, status: 'open' },
       ],
-      storeFacts: ['Ведення LinkedIn — від 14 000 грн на місяць.'],
       contactFacts: ['Зйомка в четвер о 10:00.'],
     });
     expect(await t.service.forTurn({ tenantId: T, conversationId: CONV, customerId: CUST })).toEqual({
       open: { number: 4, about: 'contact', question: 'Чи обіцяли?' },
       answers: [{ id: 'q3', number: 3, question: 'Чи ведемо LinkedIn?', answer: 'Так, від 14 000.' }],
-      storeFacts: ['Ведення LinkedIn — від 14 000 грн на місяць.'],
       // With the day each was kept: «завтра» in a fact counts from then.
       contactFacts: [{ text: 'Зйомка в четвер о 10:00.', keptAt: new Date('2026-12-03T09:00:00.000Z') }],
     });
     expect(t.queries.find((q) => q.sql.includes("scope = 'contact' AND customer_id = $2"))?.sql).toMatch(/^SELECT text, kept_at FROM/);
-    // A lead's facts by the contact, in any of their conversations; store facts the newest, in number order.
+    // A lead's facts by the contact, in any of their conversations; no query for the store's (they're in the notes).
     expect(t.queries.find((q) => q.sql.includes("scope = 'contact' AND customer_id = $2"))?.params).toEqual([T, CUST, 20]);
-    expect(t.queries.find((q) => q.sql.includes("scope = 'store'"))?.sql).toContain('ORDER BY kept_at DESC LIMIT $2) f ORDER BY number');
+    expect(t.queries.some((q) => q.sql.includes("scope = 'store'"))).toBe(false);
   });
 
   it('marks answers relayed, and lets a manager writing in the chat take its open question', async () => {
@@ -463,10 +487,13 @@ describe("TeamQuestionsService: what the team's message does", () => {
       [
         '✅ №12 · Олена @olena.cafe: передаю відповідь.',
         '💬 «Так, LinkedIn ведемо: від 14 000 грн на місяць.»',
-        '💾 Для всіх клієнтів, факт №21: «Ведення LinkedIn — від 14 000 грн на місяць.»',
+        '💾 Додав у нотатки агенції, №21: «Ведення LinkedIn — від 14 000 грн на місяць.»',
         "Виправити: /answer забудь №… · Показати все: /answer покажи, що пам'ятаєш",
       ].join('\n'),
     );
+    // The store-wide answer is a line in the agency's notes, written under a lock on the store's row.
+    expect(t.notes.doc).toBe(`${TEAM_HEADING}\n- №21 · Ведення LinkedIn — від 14 000 грн на місяць.`);
+    expect(t.find('SELECT knowledge_doc FROM store_configs WHERE tenant_id = $1 FOR UPDATE')).toHaveLength(1);
     expect(t.find("UPDATE team_questions SET status = 'answered'")[0].params).toEqual(['q12', 'Так, LinkedIn ведемо: від 14 000 грн на місяць.']);
     const [rearm] = t.find('UPDATE conversations c SET reply_due_at');
     expect(rearm.params).toEqual([CONV, T, 'active', 'user', 24]);
@@ -542,7 +569,9 @@ describe("TeamQuestionsService: what the team's message does", () => {
     const [replaced] = t.find('UPDATE team_facts SET removed_at = now(), replaced_by');
     expect(replaced.params).toEqual(['f7', T, 'f21']);
     expect(outcome.reply).toContain('Зрозумів так: Нова ціна LinkedIn.');
-    expect(outcome.reply).toContain('💾 Для всіх клієнтів, факт №21 (замість №7): «Ведення LinkedIn — від 16 000 грн на місяць.»');
+    expect(outcome.reply).toContain('💾 Додав у нотатки агенції, №21 (замість №7): «Ведення LinkedIn — від 16 000 грн на місяць.»');
+    // In place of the old line.
+    expect(t.notes.doc).toBe(`${TEAM_HEADING}\n- №21 · Ведення LinkedIn — від 16 000 грн на місяць.`);
   });
 
   it("doesn't replace a fact of another scope: both stay", async () => {
@@ -579,7 +608,25 @@ describe("TeamQuestionsService: what the team's message does", () => {
     const t = setup({ facts: [fact()], reading: reading({ kind: 'facts', question: null, reply: null, keep: [], forget: [7, 9] }) });
     const outcome = await t.service.answerFromTeam({ tenantId: T, text: 'забудь №7 і №9', mode: 'live' });
     expect(t.find('UPDATE team_facts SET removed_at = now(), updated_at = now()')[0].params).toEqual(['f7', T]);
-    expect(outcome.reply).toContain('🗑 Забув факт №7: «Ведення LinkedIn — від 14 000 грн на місяць.»');
+    expect(outcome.reply).toContain('🗑 Прибрав із нотаток агенції №7: «Ведення LinkedIn — від 14 000 грн на місяць.»');
+    expect(outcome.reply).toContain('Факту №9 не знайшов.');
+    // Its line, and the empty heading with it, left the notes.
+    expect(t.notes.doc).toBeNull();
+  });
+
+  it("works on the notes as the owner left them: an edited line's new text, a numbered line they wrote, one they unnumbered", async () => {
+    const notes = `${TEAM_HEADING}\n- №7 · LinkedIn — від 15 000 грн (змінила власниця)\n- №30 · Власний рядок\nКолишній №9 без номера`;
+    const t = setup({ facts: [fact()], notes, reading: reading({ kind: 'facts', question: null, reply: null, keep: [], forget: [30, 9] }) });
+    const outcome = await t.service.answerFromTeam({ tenantId: T, text: 'забудь №30 і №9', mode: 'live' });
+    // The reader saw the lines as they read now; №9 is ordinary text, not a fact.
+    expect(t.reader.read.mock.calls[0][0].facts).toEqual([
+      expect.objectContaining({ number: 7, scope: 'store', text: 'LinkedIn — від 15 000 грн (змінила власниця)' }),
+      expect.objectContaining({ number: 30, scope: 'store', text: 'Власний рядок' }),
+    ]);
+    // №30 has no row: its line goes, nothing else to update.
+    expect(t.notes.doc).toBe(`${TEAM_HEADING}\n- №7 · LinkedIn — від 15 000 грн (змінила власниця)\nКолишній №9 без номера`);
+    expect(t.find('UPDATE team_facts SET removed_at = now(), updated_at = now()')).toHaveLength(0);
+    expect(outcome.reply).toContain('🗑 Прибрав із нотаток агенції №30: «Власний рядок»');
     expect(outcome.reply).toContain('Факту №9 не знайшов.');
   });
 
@@ -589,7 +636,8 @@ describe("TeamQuestionsService: what the team's message does", () => {
     const outcome = await t.service.answerFromTeam({ tenantId: T, text: 'зроби №8 для всіх', mode: 'live' });
     expect(t.find('UPDATE team_facts SET scope = $3')[0].params).toEqual(['f8', T, 'store', null, 'LinkedIn — 12 000 грн на місяць.']);
     expect(outcome.kept).toEqual([{ id: 'f8', number: 8, scope: 'store', text: 'LinkedIn — 12 000 грн на місяць.', moved: true }]);
-    expect(outcome.reply).toContain('🔁 Факт №8 тепер для всіх клієнтів');
+    expect(outcome.reply).toContain('🔁 №8 тепер у нотатках агенції, для всіх клієнтів');
+    expect(t.notes.doc).toBe(`${TEAM_HEADING}\n- №8 · LinkedIn — 12 000 грн на місяць.`);
 
     const naming = setup({
       facts: [{ ...lead, text: 'Олені — 12 000 грн.' }],
@@ -609,6 +657,8 @@ describe("TeamQuestionsService: what the team's message does", () => {
     const outcome = await t.service.answerFromTeam({ tenantId: T, text: '№7 тільки для неї', mode: 'live' });
     expect(t.find('UPDATE team_facts SET scope = $3')[0].params).toEqual(['f7', T, 'contact', CUST, 'Ведення LinkedIn — від 14 000 грн на місяць.']);
     expect(outcome.reply).toContain('🔁 Факт №7 тепер тільки для цього клієнта (Олена @olena.cafe)');
+    // It left the notes: it's the lead's now.
+    expect(t.notes.doc).toBeNull();
   });
 
   it("«я сам відповім»: the question is the team's and the chat goes to a manager, with nothing to pass on", async () => {
@@ -630,13 +680,14 @@ describe("TeamQuestionsService: what the team's message does", () => {
     expect(outcome.action).toBe('listed');
     expect(outcome.reply).toBe(
       [
-        "📋 Пам'ятаю для всіх клієнтів:",
+        '📋 Відповіді команди в нотатках агенції:',
         '№3 «З Дніпром не працюємо.»',
         '№7 «Ведення LinkedIn — від 14 000 грн на місяць.»',
         '',
         'Ще для окремих клієнтів: 1.',
         '',
-        "Забути: /answer забудь №… · Змінити: /answer запам'ятай для всіх: …",
+        "Прибрати: /answer забудь №… · Додати: /answer запам'ятай для всіх: …",
+        'Нотатки цілком: Налаштування → Знання й тон.',
       ].join('\n'),
     );
   });
@@ -774,21 +825,30 @@ describe('TeamQuestionsService: no answer', () => {
 });
 
 describe('TeamQuestionsService: the admin', () => {
-  it("lists the store's facts with whom they are for, and removes one only inside the store", async () => {
+  it("lists the leads' facts with whom they are for, and removes one only inside the store (store-wide ones are notes lines)", async () => {
     const keptAt = new Date('2026-12-05T10:00:00Z');
     const t = setup({
       listed: [
-        { id: 'f7', number: 7, scope: 'store', text: 'З Дніпром не працюємо.', kept_at: keptAt, customer_id: null, username: null, full_name: null, question_number: null },
         { id: 'f8', number: 8, scope: 'contact', text: 'Зйомка в четвер.', kept_at: keptAt, customer_id: CUST, username: 'olena.cafe', full_name: 'Олена', question_number: 12 },
       ],
     });
     expect(await t.service.facts(T)).toEqual([
-      { id: 'f7', number: 7, scope: 'store', text: 'З Дніпром не працюємо.', keptAt, contact: null, question: null },
       { id: 'f8', number: 8, scope: 'contact', text: 'Зйомка в четвер.', keptAt, contact: { id: CUST, username: 'olena.cafe', fullName: 'Олена' }, question: 12 },
     ]);
     expect(t.queries[0].params).toEqual([T]);
-    expect(await t.service.removeFact(T, 'f7')).toBe(true);
-    expect(t.queries.at(-1)?.params).toEqual(['f7', T]);
-    expect(await setup({ removed: false }).service.removeFact('t2', 'f7')).toBe(false);
+    expect(t.queries[0].sql).toContain("f.scope = 'contact'");
+    expect(await t.service.removeFact(T, 'f8')).toBe(true);
+    expect(t.queries.at(-1)?.params).toEqual(['f8', T]);
+    expect(t.queries.at(-1)?.sql).toContain("scope = 'contact'");
+    expect(await setup({ removed: false }).service.removeFact('t2', 'f8')).toBe(false);
+  });
+
+  it("drops a test's facts: the rows, and a store-wide one's line in the notes", async () => {
+    const t = setup({ facts: [fact(), fact({ id: 'f8', number: 8, scope: 'contact', customer_id: CUST })], notes: `# Як працюємо\n- За договором\n\n${TEAM_HEADING}\n- №7 · Сім` });
+    await t.service.dropFacts(T, ['f7', 'f8']);
+    expect(t.find('DELETE FROM team_facts')[0].params).toEqual([T, ['f7', 'f8']]);
+    expect(t.notes.doc).toBe('# Як працюємо\n- За договором');
+    await t.service.dropFacts(T, []);
+    expect(t.find('DELETE FROM team_facts')).toHaveLength(1);
   });
 });

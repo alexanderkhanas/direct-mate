@@ -11,6 +11,7 @@ import { StoreConfig } from './entities/store-config.entity';
 import { OPERATING_MODES, StoreConfigService } from './store-config.service';
 import { parseAgencyConfig } from '../agent/profiles/agency/agency-config';
 import { withGeneratedKeys } from '../agent/profiles/agency/agency-keys';
+import { mergeNotes } from '../team-questions/notes-facts';
 
 /**
  * A `flowConfig` patch that carries `agency` replaces the stored agency config whole, so it is checked whole first:
@@ -64,10 +65,15 @@ export class StoreConfigController {
     return { ...config, agencyIssues: parsed.ok ? [] : parsed.issues };
   }
 
+  /**
+   * `knowledgeDocBase`: the notes as the owner's edit began. When the notes changed since (the agency team's answers in
+   * Telegram add, replace and remove numbered lines), the Save is merged line by line (`mergeNotes`) instead of
+   * overwriting them.
+   */
   @Patch('config')
   async updateConfig(
     @CurrentUser() user: JwtPayload,
-    @Body() body: Partial<StoreConfig>,
+    @Body() body: Partial<StoreConfig> & { knowledgeDocBase?: string | null },
   ) {
     let config = await this.configRepo.findOne({
       where: { tenantId: user.tenantId },
@@ -115,7 +121,12 @@ export class StoreConfigController {
     if (body.fallbackConfig !== undefined)
       config.fallbackConfig = mergeJsonb(config.fallbackConfig, body.fallbackConfig) as any;
     if (body.knowledgeDoc !== undefined) {
-      config.knowledgeDoc = typeof body.knowledgeDoc === 'string' && body.knowledgeDoc.trim() ? body.knowledgeDoc : null;
+      let notes = typeof body.knowledgeDoc === 'string' ? body.knowledgeDoc : '';
+      if (body.knowledgeDocBase !== undefined) {
+        const base = typeof body.knowledgeDocBase === 'string' ? body.knowledgeDocBase : '';
+        notes = mergeNotes(base, config.knowledgeDoc ?? '', notes);
+      }
+      config.knowledgeDoc = notes.trim() ? notes : null;
     }
     let change: { wentLive: boolean } | null = null;
     if (body.operatingMode !== undefined) {

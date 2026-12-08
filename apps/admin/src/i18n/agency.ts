@@ -355,7 +355,9 @@ const uk = {
   knowledge_desc: 'AI-агент відповідає з послуг агенції й цих нотаток.',
   store_notes: 'Нотатки агенції',
   store_notes_placeholder: '# Як працюємо\n- За договором, оплата 50/50\n- Мінімальний термін ведення — 3 місяці',
-  store_notes_desc: 'Умови, оплата, як проходить робота. Послуги й ціни — у розділі «Послуги».',
+  store_notes_desc:
+    'Умови, оплата, як проходить робота. Послуги й ціни — у розділі «Послуги». Загальні відповіді команди в Telegram AI-агент додає сюди з номером (№): їх можна правити, як і решту.',
+  store_notes_changed: 'Поки ви редагували, команда змінила нотатки в Telegram: збережемо це разом з вашими змінами.',
 
   // The Leads page
   leads: {
@@ -738,7 +740,9 @@ const en: typeof uk = {
   knowledge_desc: "The AI agent answers from the agency's services and these notes.",
   store_notes: 'Agency notes',
   store_notes_placeholder: '# How we work\n- Under a contract, 50/50 payment\n- Account management for at least 3 months',
-  store_notes_desc: 'Terms, payment, how the work goes. Services and prices go in «Services».',
+  store_notes_desc:
+    "Terms, payment, how the work goes. Services and prices go in «Services». The AI agent adds the team's general answers from Telegram here with a number (№): edit them like the rest.",
+  store_notes_changed: 'While you were editing, the team changed the notes in Telegram: that will be saved along with your changes.',
 
   leads: {
     title: 'Leads',

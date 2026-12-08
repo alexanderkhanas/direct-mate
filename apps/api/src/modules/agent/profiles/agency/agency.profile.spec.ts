@@ -39,7 +39,7 @@ const EARLIER: LeadBriefView = {
   submittedAt: new Date('2026-12-01T10:00:00Z'),
 };
 
-const NO_TEAM: TeamTurnState = { open: null, answers: [], storeFacts: [], contactFacts: [] };
+const NO_TEAM: TeamTurnState = { open: null, answers: [], contactFacts: [] };
 
 function buildAgent(
   model: MockLanguageModelV4,
@@ -240,22 +240,22 @@ describe('AgencyProfile through AgentService', () => {
       expect(String((model.doGenerateCalls[0].prompt as Array<{ content: unknown }>).at(-1)?.content)).toContain("You can't ask the team now");
     });
 
-    it("puts the store's facts after the notes, this contact's facts and the open question in the turn context", async () => {
+    it("reads the team's store-wide answers in the notes, this contact's facts and the open question in the turn context", async () => {
       const model = new MockLanguageModelV4({ doGenerate: [text('LinkedIn ведемо: від 14 000 грн на місяць. Яка у вас ніша?')] });
       const { agent } = buildAgent(model, {
+        settings: { ...AGENCY, knowledgeDoc: `${AGENCY.knowledgeDoc}\n\n# Відповіді команди\n- №7 · Ведення LinkedIn — від 14 000 грн на місяць.` },
         team: {
-          storeFacts: ['Ведення LinkedIn — від 14 000 грн на місяць.'],
           contactFacts: [{ text: 'Монтаж для цього клієнта буде готовий завтра до 18:00.', keptAt: new Date('2026-12-03T12:00:00Z') }],
           open: { number: 4, about: 'contact', question: 'Чи обіцяли їй безкоштовні відео?' },
         },
       });
       const result = await run(agent, LINKEDIN, { canAskTeam: true });
-      // The store fact backs the price.
+      // The team's line in the notes backs the price.
       expect(result.attempts.map((a) => a.grounding)).toEqual([[]]);
       const prompt = model.doGenerateCalls[0].prompt as Array<{ role: string; content: unknown }>;
       const system = String(prompt[0].content);
-      expect(system.indexOf('## What the team told you')).toBeGreaterThan(system.indexOf('## Store notes'));
-      expect(system).toContain('- Ведення LinkedIn — від 14 000 грн на місяць.');
+      expect(system).not.toContain('## What the team told you');
+      expect(system).toContain('- №7 · Ведення LinkedIn — від 14 000 грн на місяць.');
       const context = String(prompt.at(-1)?.content);
       // The day the team said it: «завтра» counts from then, not from today.
       expect(context).toContain(

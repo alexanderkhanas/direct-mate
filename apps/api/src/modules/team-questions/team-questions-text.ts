@@ -170,23 +170,33 @@ export const answerLines = {
 };
 
 /**
- * «💾 Для всіх клієнтів, факт №7: «…»»: the exact line kept, its number, and how to widen a lead's fact. Names aren't
+ * «💾 Додав у нотатки агенції, №7: «…»» for a store-wide answer (a line in the agency's notes), «💾 Тільки для цього
+ * клієнта (…), факт №7: «…»» for a lead's: the exact line kept, its number, and how to widen a lead's fact. Names aren't
  * declined, so the lead is named in brackets.
  */
 export function keptLine(fact: KeptCopy): string {
-  const whom = fact.scope === 'store' ? 'Для всіх клієнтів' : `Тільки для цього клієнта${fact.contact ? ` (${fact.contact})` : ''}`;
   const replaced = fact.replaced != null ? ` (замість №${fact.replaced})` : '';
-  const widen = fact.scope === 'contact' && fact.widenHint ? `\nЩоб для всіх: /answer зроби №${fact.number} для всіх` : '';
+  if (fact.scope === 'store') return `💾 Додав у нотатки агенції, №${fact.number}${replaced}: «${fact.text}»`;
+  const whom = `Тільки для цього клієнта${fact.contact ? ` (${fact.contact})` : ''}`;
+  const widen = fact.widenHint ? `\nЩоб для всіх: /answer зроби №${fact.number} для всіх` : '';
   return `💾 ${whom}, факт №${fact.number}${replaced}: «${fact.text}»${widen}`;
 }
 
-/** «📋 Пам'ятаю для всіх клієнтів: …»: the store's facts with their numbers. */
+/** «🗑 Прибрав із нотаток агенції №7: «…»» / «🗑 Забув факт №7: «…»». */
+export function forgotLine(fact: { number: number; scope: 'store' | 'contact'; text: string }): string {
+  return fact.scope === 'store'
+    ? `🗑 Прибрав із нотаток агенції №${fact.number}: «${fact.text}»`
+    : `🗑 Забув факт №${fact.number}: «${fact.text}»`;
+}
+
+/** «📋 У нотатках агенції: …»: the team's numbered lines in the notes, and how many leads have facts of their own. */
 export function listText(store: Array<{ number: number; text: string }>, contactCount: number): string {
   const lines = store.length > 0
-    ? ["📋 Пам'ятаю для всіх клієнтів:", ...store.map((f) => `№${f.number} «${cut(f.text, 300)}»`)]
-    : ["📋 Для всіх клієнтів поки нічого не пам'ятаю."];
+    ? ['📋 Відповіді команди в нотатках агенції:', ...store.map((f) => `№${f.number} «${cut(f.text, 300)}»`)]
+    : ['📋 У нотатках агенції поки немає відповідей команди.'];
   if (contactCount > 0) lines.push('', `Ще для окремих клієнтів: ${contactCount}.`);
-  if (store.length > 0) lines.push('', "Забути: /answer забудь №… · Змінити: /answer запам'ятай для всіх: …");
+  if (store.length > 0) lines.push('', "Прибрати: /answer забудь №… · Додати: /answer запам'ятай для всіх: …");
+  lines.push('Нотатки цілком: Налаштування → Знання й тон.');
   return cutMessage(lines.join('\n'));
 }
 

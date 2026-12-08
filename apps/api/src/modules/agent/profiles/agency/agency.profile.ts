@@ -60,7 +60,7 @@ export class AgencyProfile implements AgentProfile {
     const agencyTexts = [settings.knowledgeDoc ?? '', ...configTexts(config)].join('\n');
 
     return {
-      instructions: buildAgencyPrompt(settings, config, team.storeFacts),
+      instructions: buildAgencyPrompt(settings, config),
       tools: buildAgencyTools({ briefs: this.briefs, team: this.team }, { scope, config, contactWords, canAskTeam }),
       turnContext: buildAgencyTurnContext({
         now: input.now ?? new Date(),
@@ -85,7 +85,7 @@ export class AgencyProfile implements AgentProfile {
           contactWords,
           trailingWords,
           submittedBefore,
-          teamTexts: [...team.answers.map((a) => a.answer), ...team.storeFacts, ...team.contactFacts.map((f) => f.text)],
+          teamTexts: [...team.answers.map((a) => a.answer), ...team.contactFacts.map((f) => f.text)],
           teamAsked: !!team.open || team.answers.length > 0,
         }),
         style: [

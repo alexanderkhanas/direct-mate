@@ -117,6 +117,7 @@ describe('TestChatService', () => {
           { id: 'f0', number: 0, scope: 'contact', text: 'Старий факт.', moved: true },
         ],
       })),
+      dropFacts: jest.fn(async () => undefined),
     };
     const svc = new TestChatService(
       { query } as never,
@@ -153,9 +154,8 @@ describe('TestChatService', () => {
     );
     expect(result).toEqual(expect.objectContaining({ messages: [{ role: 'bot', text: 'Так, ведемо LinkedIn — від 14 000 грн.' }], teamAction: 'answered' }));
     expect(result.teamReply).toBeUndefined();
-    // The new fact goes; a fact the answer only moved was the team's already.
-    const deleted = t.query.mock.calls.find((c) => String((c as unknown[])[0]).startsWith('DELETE FROM team_facts')) as unknown[] | undefined;
-    expect(deleted?.[1]).toEqual(['t1', ['f1']]);
+    // The new fact goes, with its line in the notes; a fact the answer only moved was the team's already.
+    expect(t.team.dropFacts).toHaveBeenCalledWith('t1', ['f1']);
   });
 
   it('answers as the team: nothing passed on (the chat taken) shows the bot\'s reply; no question to answer is refused', async () => {

@@ -178,9 +178,8 @@ export class ScenarioRunner {
         opts.onTurn?.(log);
       }
     } finally {
-      if (keptFacts.length > 0) {
-        await this.dataSource.query(`DELETE FROM team_facts WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, [tenantId, keptFacts]);
-      }
+      // The rows, and a store-wide answer's line in the demo store's notes.
+      await this.teamQuestions.dropFacts(tenantId, keptFacts);
     }
     return logs;
   }
@@ -400,14 +399,15 @@ export class ScenarioRunner {
     await this.dataSource.query(`DELETE FROM lead_briefs WHERE conversation_id IN (${conversations})`, params);
     // The team's facts from these conversations or about this contact (a run killed before its own cleanup), then the
     // questions: a store fact a scenario kept would reach every chat of the store.
-    await this.dataSource.query(
-      `DELETE FROM team_facts
+    const facts: Array<{ id: string }> = await this.dataSource.query(
+      `SELECT id FROM team_facts
         WHERE tenant_id = $2
           AND (conversation_id IN (${conversations})
                OR customer_id IN (SELECT id FROM customers WHERE external_user_id = $1 AND tenant_id = $2)
                OR question_id IN (SELECT id FROM team_questions WHERE conversation_id IN (${conversations})))`,
       params,
     );
+    await this.teamQuestions.dropFacts(tenantId, facts.map((f) => f.id));
     await this.dataSource.query(`DELETE FROM team_questions WHERE conversation_id IN (${conversations})`, params);
     await this.dataSource.query(`DELETE FROM team_notices WHERE conversation_id IN (${conversations})`, params);
     // A background a scenario seeded for this contact (stage 5a).

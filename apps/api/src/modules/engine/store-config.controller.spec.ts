@@ -174,6 +174,21 @@ describe('StoreConfigController and the agency settings', () => {
     expect((saved.flowConfig as Record<string, unknown>).agency).toEqual({ services: [] });
   });
 
+  it("merges a notes Save with what the team's answers changed since the owner began editing, line by line", async () => {
+    // The owner began from «Notes»; meanwhile the team's answer №7 was added.
+    const { controller, repo } = agencyStore('agency');
+    const stored = (await repo.findOne()) as { knowledgeDoc: string };
+    stored.knowledgeDoc = 'Notes\n\n# Відповіді команди\n- №7 · Сім';
+    const saved = await controller.updateConfig(OWNER, { knowledgeDoc: 'Notes, edited', knowledgeDocBase: 'Notes' } as never);
+    expect(saved.knowledgeDoc).toBe('Notes, edited\n\n# Відповіді команди\n- №7 · Сім');
+
+    // Nothing changed meanwhile, or no base sent (another client): the text as sent; empty clears.
+    const plain = agencyStore('agency').controller;
+    expect((await plain.updateConfig(OWNER, { knowledgeDoc: 'Mine', knowledgeDocBase: 'Notes' } as never)).knowledgeDoc).toBe('Mine');
+    expect((await plain.updateConfig(OWNER, { knowledgeDoc: 'Only mine' } as never)).knowledgeDoc).toBe('Only mine');
+    expect((await plain.updateConfig(OWNER, { knowledgeDoc: '  ' } as never)).knowledgeDoc).toBeNull();
+  });
+
   it("marks a broken stored config for an agency store's admin, and adds nothing for a shop", async () => {
     const broken = await agencyStore('agency', { services: [] }).controller.getConfig(OWNER);
     expect(broken).toHaveProperty('agencyIssues');

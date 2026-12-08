@@ -105,7 +105,8 @@ export class TestChatService {
    * The owner answers as the team (stage 3f). The agency agent checks with its team silently, so after a question the
    * test chat would go quiet: here the answer is read like a real «/answer» in Telegram (`answerFromTeam`, demo mode,
    * pinned to the test conversation) and the agent's follow-up turn runs as it would on Instagram. Facts the answer
-   * kept are removed once that turn is done: a test answer never reaches the store's real conversations.
+   * kept (a store-wide one is a line in the notes) are removed once that turn is done: a test answer never stays in what
+   * the agent knows.
    * `teamReply` is the bot's own reply when nothing went on to the agent (the chat taken, an answer it couldn't place).
    */
   async teamAnswer(
@@ -135,10 +136,11 @@ export class TestChatService {
       }
       return { ...replyOf(result), teamAction: team.action };
     } finally {
-      const fresh = team.kept.filter((k) => !k.moved).map((k) => k.id);
-      if (fresh.length > 0) {
-        await this.dataSource.query(`DELETE FROM team_facts WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, [tenantId, fresh]);
-      }
+      // The rows, and a store-wide answer's line in the agency's notes.
+      await this.teamQuestions.dropFacts(
+        tenantId,
+        team.kept.filter((k) => !k.moved).map((k) => k.id),
+      );
     }
   }
 

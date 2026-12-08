@@ -7,8 +7,9 @@ import { TeamQuestionsService } from './team-questions.service';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * What the agency agent keeps from its team's answers (stage 3c), for the Settings redesign: the list and a delete.
- * Always the signed-in user's store: another store's fact is a 404.
+ * What the agency agent keeps from its team's answers about one lead (stage 3c): the list and a delete. The store-wide
+ * answers are numbered lines in the agency's notes, edited there. Always the signed-in user's store: another store's
+ * fact is a 404.
  */
 @ApiTags('team-facts')
 @UseGuards(JwtAuthGuard)
@@ -17,13 +18,13 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export class TeamQuestionsController {
   constructor(private readonly team: TeamQuestionsService) {}
 
-  /** The kept facts: for every client first, then for one lead, newest first; at most 500. */
+  /** The leads' kept facts, newest first; at most 500. */
   @Get()
   list(@CurrentUser() user: JwtPayload) {
     return this.team.facts(user.tenantId);
   }
 
-  /** The agent stops using the fact (it stays in the history of numbers, so «№7» never means another one). */
+  /** The agent stops using a lead's fact (it stays in the history of numbers, so «№7» never means another one). */
   @Delete(':id')
   @HttpCode(204)
   async remove(@CurrentUser() user: JwtPayload, @Param('id') id: string): Promise<void> {

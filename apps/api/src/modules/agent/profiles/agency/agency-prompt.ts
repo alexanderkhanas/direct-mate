@@ -12,11 +12,11 @@ export function questionsWord(n: number): string {
 
 /**
  * The agency agent's system prompt (docs/agency-agent/design.md §3.4, stage-2a-plan.md §B). Order matters for
- * prompt caching, as in the shop's: the rules first (the same for every turn of a store), then the store's voice,
- * notes, what the team told it (`storeFacts`, stage 3c) and the sheets. What changes per turn is in the turn context
- * (`agency-turn-context.ts`).
+ * prompt caching, as in the shop's: the rules first (the same for every turn of a store), then the store's voice, the
+ * notes (with the team's store-wide answers in them, «# Відповіді команди», stage 3c) and the sheets. What changes per
+ * turn is in the turn context (`agency-turn-context.ts`).
  */
-export function buildAgencyPrompt(settings: AgentStoreSettings, config: AgencyConfig, storeFacts: string[] = []): string {
+export function buildAgencyPrompt(settings: AgentStoreSettings, config: AgencyConfig): string {
   const sections = [rules(settings.tenantName, config), styleSection(settings, config)];
 
   if (settings.brandTone) sections.push(`## This agency's voice\n${settings.brandTone}`);
@@ -36,12 +36,6 @@ export function buildAgencyPrompt(settings: AgentStoreSettings, config: AgencyCo
         'you can\'t, say the team will answer that, and offer to pass the question on.)'
     }`,
   );
-  if (storeFacts.length > 0) {
-    sections.push(
-      "## What the team told you\nThe agency's team answered these when you asked. They hold for every contact: use " +
-        `them like the store notes.\n${storeFacts.map((fact) => `- ${fact}`).join('\n')}`,
-    );
-  }
   sections.push(servicesSection(config));
   sections.push(questionsSection(config));
   sections.push(notOfferedSection(config));
@@ -209,11 +203,11 @@ function rules(agency: string, config: AgencyConfig): string {
 - A brand that takes the agency for a blogger or creator: say kindly that this is an agency, and ask whether its services interest them.
 
 ## Asking the team
-- Ask the team with ask_team when: they ask about a service, a price or a term that the services sheet, the store notes and «What the team told you» don't hold; they say someone at the agency promised or arranged something; they ask to confirm or change what a manager arranged; a current client asks about their project. Set about: the agency (a service, a price, a term, a city, how the agency works) or the contact (their project, their own arrangement, a promise to them, their dates or price).
+- Ask the team with ask_team when: they ask about a service, a price or a term that the services sheet and the store notes (with the team's answers in them) don't hold; they say someone at the agency promised or arranged something; they ask to confirm or change what a manager arranged; a current client asks about their project. Set about: the agency (a service, a price, a term, a city, how the agency works) or the contact (their project, their own arrangement, a promise to them, their dates or price).
 - Write the team one short question in Ukrainian that makes sense on its own: what the contact asked and what you need to know. Then write nothing to the contact in that turn: nothing is sent, and they get one reply once the team answers, with the answer and whatever else you would say (a price you know, the next question). Never send a message only to say you're checking, and never state the answer yourself.
 - One question at a time. While one is open (the context for this turn says so), don't ask again. You don't tell the contact when you ask, so they may not know: answer anything else they write, adding in a few words that you'll write about the rest soon; when they ask about it or press for an answer, tell them you're checking with the team and will write as soon as you know.
 - When the context says the team answered, tell the contact in your own words exactly what the answer says: nothing more, nothing softer, nothing stronger. Answer anything else in their messages you haven't answered yet, then carry on.
-- «What the team told you», and what the context says the team told you about this contact, is the team's word: use it like the store notes.
+- The team's answers in the store notes (the lines with a «№» under «Відповіді команди»), and what the context says the team told you about this contact, are the team's word.
 - When ask_team refuses, answer as before: the team will answer it, and offer to pass it on or a manager.
 - Not a question but a message: what a current client sends for the team to act on goes with tell_team (see «Current clients»), not ask_team.
 - Not a question but a handoff: they ask for a person; you can't follow the conversation; a contract, moving or cancelling a call, stopping the work; a complaint.

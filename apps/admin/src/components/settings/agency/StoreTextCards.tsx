@@ -17,8 +17,10 @@ interface StoreText {
 /**
  * One text of the store config with its own Save, as «Що знає AI-агент» saved it for a shop: the notes, the welcome
  * line, the handoff line. Each sends only its own key (the API merges `brandConfig` and `handoffConfig`, so the other
- * keys stay), and follows the saved value only when that value changes: saving the agency settings refreshes the
- * whole config and must not wipe what is being typed here.
+ * keys stay). It follows the saved value only while nothing is being typed: saving the agency settings refreshes the
+ * whole config, and the agency team's answers add lines to the notes, and neither may wipe what is being typed here.
+ * `patch` gets the text the edit began from too (`base`): the notes send it, and the API merges the Save with what
+ * changed meanwhile; `changedNotice` says so while it applies.
  */
 function StoreTextCard({
   title,
@@ -28,6 +30,7 @@ function StoreTextCard({
   rows,
   pick,
   patch,
+  changedNotice,
 }: {
   title: string;
   description: string;
@@ -36,7 +39,8 @@ function StoreTextCard({
   /** A textarea of this many rows; a one-line input without it. */
   rows?: number;
   pick: (config: StoreText) => string;
-  patch: (value: string) => Record<string, unknown>;
+  patch: (value: string, base: string) => Record<string, unknown>;
+  changedNotice?: string;
 }) {
   const { t } = useT();
   const qc = useQueryClient();
@@ -46,11 +50,25 @@ function StoreTextCard({
   });
   const stored = config ? pick(config) : '';
   const [value, setValue] = useState(stored);
-  useEffect(() => setValue(stored), [stored]);
+  /** The saved text this edit began from. */
+  const [base, setBase] = useState(stored);
+  const editing = value !== base;
+  useEffect(() => {
+    if (editing) return;
+    setValue(stored);
+    setBase(stored);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stored]);
 
   const save = useMutation({
-    mutationFn: () => api.patch('/engine/config', patch(value)),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['store-config'] }),
+    mutationFn: () => api.patch<StoreText>('/engine/config', patch(value, base)),
+    onSuccess: (res) => {
+      // What was saved, merged or not, is the new starting point.
+      const saved = pick(res.data);
+      setValue(saved);
+      setBase(saved);
+      return qc.invalidateQueries({ queryKey: ['store-config'] });
+    },
   });
 
   return (
@@ -63,11 +81,12 @@ function StoreTextCard({
         <Input aria-label={title} value={value} onChange={(e) => setValue(e.target.value)} placeholder={placeholder} />
       )}
       {hint && <p className="text-xs text-gray-400 mt-1">{hint}</p>}
+      {changedNotice && editing && stored !== base && <p className="text-xs text-amber-700 mt-2">{changedNotice}</p>}
       <div className="flex items-center gap-3 mt-4">
         <Button onClick={() => save.mutate()} loading={save.isPending} size="sm">
           {t('common.save')}
         </Button>
-        {save.isSuccess && <span className="text-xs text-emerald-600">{t('settings.saved')}</span>}
+        {save.isSuccess && !editing && <span className="text-xs text-emerald-600">{t('settings.saved')}</span>}
       </div>
     </Card>
   );
@@ -84,7 +103,8 @@ export function AgencyNotesCard() {
       placeholder={t('agency.store_notes_placeholder')}
       rows={12}
       pick={(c) => c.knowledgeDoc ?? ''}
-      patch={(notes) => ({ knowledgeDoc: notes })}
+      patch={(notes, base) => ({ knowledgeDoc: notes, knowledgeDocBase: base })}
+      changedNotice={t('agency.store_notes_changed')}
     />
   );
 }
