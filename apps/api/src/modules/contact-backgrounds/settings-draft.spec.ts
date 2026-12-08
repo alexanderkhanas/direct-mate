@@ -1,6 +1,6 @@
 import type { AgencyNotes } from './background-kinds';
 import type { DraftNotes } from './contact-backgrounds.service';
-import { cleanDraft, DRAFT_INPUT_MAX_CHARS, DRAFT_INSTRUCTIONS, notesText, type draftSchema } from './settings-draft';
+import { cleanDraft, DRAFT_INPUT_MAX_CHARS, DRAFT_INSTRUCTIONS, hasDraftItem, notesText, type draftSchema } from './settings-draft';
 import type { z } from 'zod';
 
 const NOTES: AgencyNotes = {
@@ -59,12 +59,21 @@ describe('notesText', () => {
 describe('cleanDraft', () => {
   const out = (over: Partial<z.infer<typeof draftSchema>> = {}): z.infer<typeof draftSchema> => ({
     services: [
-      { name: 'Ведення TikTok', aliases: ['тікток', 'тікток', 'тт'], prices: ['від 15 000 грн на місяць'], count: 14.6 },
-      { name: 'Зйомка за день', aliases: [], prices: ['від 9 000 грн'], count: 40 },
-      { name: '  ', aliases: [], prices: [], count: 1 },
+      {
+        name: 'Ведення TikTok',
+        aliases: ['тікток', 'тікток', 'тт'],
+        prices: ['від 15 000 грн на місяць'],
+        summary: 'Ведемо TikTok під ключ: сценарії, зйомка, монтаж.',
+        count: 14.6,
+      },
+      { name: 'Зйомка за день', aliases: [], prices: ['від 9 000 грн'], summary: ' ', count: 40 },
+      { name: '  ', aliases: [], prices: [], summary: '', count: 1 },
     ],
     includes: [{ service: 'Ведення TikTok', text: '12 відео на місяць / сценарії / монтаж', count: 6 }],
-    questions: [{ text: 'Чим займається ваш бізнес?', count: 9 }, { text: '', count: 1 }],
+    questions: [
+      { text: 'Чим займається ваш бізнес?', label: 'Ніша', count: 9 },
+      { text: '', label: 'Порожнє', count: 1 },
+    ],
     declined: [{ what: 'Сайти', reply: 'Не робимо, але маємо партнерів', count: 3 }],
     call: { text: 'Дзвінок у Zoom на 20 хвилин з керівником', count: 5 },
     jobSeekerReply: { text: '', count: 0 },
@@ -84,11 +93,17 @@ describe('cleanDraft', () => {
     expect(draft.conversations).toBe(20);
     // Counts are whole and never more than the conversations read; the most shown service first.
     expect(draft.services).toEqual([
-      { name: 'Зйомка за день', aliases: [], prices: ['від 9 000 грн'], count: 20 },
-      { name: 'Ведення TikTok', aliases: ['тікток', 'тт'], prices: ['від 15 000 грн на місяць'], count: 15 },
+      { name: 'Зйомка за день', aliases: [], prices: ['від 9 000 грн'], summary: '', count: 20 },
+      {
+        name: 'Ведення TikTok',
+        aliases: ['тікток', 'тт'],
+        prices: ['від 15 000 грн на місяць'],
+        summary: 'Ведемо TikTok під ключ: сценарії, зйомка, монтаж.',
+        count: 15,
+      },
     ]);
     expect(draft.includes).toEqual([{ service: 'Ведення TikTok', text: '12 відео на місяць\nсценарії\nмонтаж', count: 6 }]);
-    expect(draft.questions).toEqual([{ text: 'Чим займається ваш бізнес?', count: 9 }]);
+    expect(draft.questions).toEqual([{ text: 'Чим займається ваш бізнес?', label: 'Ніша', count: 9 }]);
     expect(draft.call).toEqual({ text: 'Дзвінок у Zoom на 20 хвилин з керівником', count: 5 });
     expect(draft.jobSeekerReply).toBeNull();
     expect(draft.vendorReply).toEqual({ text: 'Надішліть портфоліо на [акаунт]', count: 2 });
@@ -104,5 +119,60 @@ describe('cleanDraft', () => {
 
   it('an empty tone is none', () => {
     expect(cleanDraft(out({ tone: ' ' }), 3, new Date()).tone).toBeNull();
+  });
+
+  it('caps each text at the length of the setting it fills', () => {
+    const long = (n: number) => 'а'.repeat(n);
+    const draft = cleanDraft(
+      out({
+        questions: [{ text: long(250), label: long(60), count: 1 }],
+        declined: [{ what: long(120), reply: long(450), count: 1 }],
+        jobSeekerReply: { text: long(600), count: 1 },
+        services: [{ name: 'Зйомка', aliases: [], prices: [], summary: long(500), count: 1 }],
+      }),
+      3,
+      new Date(),
+    );
+    expect(draft.questions[0].text).toHaveLength(200);
+    expect(draft.questions[0].label).toHaveLength(40);
+    expect(draft.declined[0].what).toHaveLength(80);
+    expect(draft.declined[0].reply).toHaveLength(400);
+    expect(draft.jobSeekerReply!.text).toHaveLength(500);
+    expect(draft.services[0].summary).toHaveLength(400);
+  });
+});
+
+describe('hasDraftItem', () => {
+  const draft = cleanDraft(
+    {
+      services: [{ name: 'Зйомка', aliases: [], prices: [], summary: '', count: 1 }],
+      includes: [],
+      questions: [{ text: 'Яка ніша?', label: 'Ніша', count: 1 }],
+      declined: [],
+      call: { text: '', count: 0 },
+      jobSeekerReply: { text: '', count: 0 },
+      vendorReply: { text: 'Надішліть прайс', count: 1 },
+      notes: [],
+      tone: 'Коротко',
+      examples: [],
+    },
+    1,
+    new Date(),
+  );
+
+  it('names a list item by its place and a single block by its name', () => {
+    expect(hasDraftItem(draft, 'services:0')).toBe(true);
+    expect(hasDraftItem(draft, 'questions:0')).toBe(true);
+    expect(hasDraftItem(draft, 'vendorReply')).toBe(true);
+    expect(hasDraftItem(draft, 'tone')).toBe(true);
+  });
+
+  it('an item the draft lacks, or a name it never uses, is no item', () => {
+    expect(hasDraftItem(draft, 'services:1')).toBe(false);
+    expect(hasDraftItem(draft, 'includes:0')).toBe(false);
+    expect(hasDraftItem(draft, 'call')).toBe(false);
+    expect(hasDraftItem(draft, 'jobSeekerReply')).toBe(false);
+    expect(hasDraftItem(draft, 'cities:0')).toBe(false);
+    expect(hasDraftItem(draft, 'services:0;drop')).toBe(false);
   });
 });

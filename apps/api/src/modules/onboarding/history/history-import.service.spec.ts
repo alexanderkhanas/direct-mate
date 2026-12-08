@@ -3,6 +3,7 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { GraphHistoryClient, GraphRequestError, RateLimitedError, parseAppUsage, type GraphMessage } from './graph-history.client';
 import { BUDGET_KEY, CLAIM_LOCK, HISTORY_EXAMPLE_TAG, HistoryImportService, cleanAnalysis, humanExchanges } from './history-import.service';
 import type { HistoryImport } from './history-import.types';
+import type { AgencySettingsDraft } from '../../contact-backgrounds/settings-draft';
 import { historyLimits } from './history-limits';
 
 const SHOP = 'shop-ig';
@@ -152,6 +153,15 @@ function setup(opts: SetupOpts = {}) {
         delete (row as unknown as Record<string, unknown>)[key];
       }
       row.status = 'idle';
+      return [[{ tenant_id: params[0] }], 1];
+    }
+    if (sql.includes("SELECT history_import->'agency' AS agency FROM tenant_onboarding")) return [{ agency: row.agency ?? null }];
+    if (sql.includes("'{agency,rejected}'")) {
+      writes.push({ sql, params });
+      const agency = row.agency as (AgencySettingsDraft & { rejected?: string[] }) | null | undefined;
+      if (!agency || agency.draftedAt !== params[1]) return [[], 0];
+      const kept = (agency.rejected ?? []).filter((item) => item !== params[2]);
+      agency.rejected = (params[3] ? [...kept, params[2] as string] : kept).sort();
       return [[{ tenant_id: params[0] }], 1];
     }
     if (sql.includes('FROM tenants t')) return [{ history_import: row, instagram: opts.connected !== false }];
@@ -571,6 +581,48 @@ describe('HistoryImportService', () => {
       expect(shop.backgrounds.clearAll).not.toHaveBeenCalled();
     });
 
+    it('«Відхилити» / «Повернути» on a draft item: kept in the draft, refused for another draft or an item it lacks', async () => {
+      const draftedAt = '2026-12-08T10:00:00.000Z';
+      const agency = {
+        draftedAt,
+        conversations: 3,
+        services: [{ name: 'Зйомка', aliases: [], prices: [], summary: '', count: 1 }],
+        includes: [],
+        questions: [],
+        declined: [],
+        call: null,
+        jobSeekerReply: null,
+        vendorReply: null,
+        notes: [],
+        tone: 'Коротко',
+        examples: [],
+      } satisfies AgencySettingsDraft;
+      const t = setup({ profile: 'agency', state: { status: 'done', agency } });
+
+      await t.service.rejectDraftItem('t1', { draftedAt, item: 'tone', rejected: true });
+      await t.service.rejectDraftItem('t1', { draftedAt, item: 'services:0', rejected: true });
+      expect(t.row.agency?.rejected).toEqual(['services:0', 'tone']);
+      await t.service.rejectDraftItem('t1', { draftedAt, item: 'tone', rejected: false });
+      expect(t.row.agency?.rejected).toEqual(['services:0']);
+
+      // A read wrote a new draft meanwhile: a place would name another item there.
+      await expect(t.service.rejectDraftItem('t1', { draftedAt: '2026-12-01T00:00:00.000Z', item: 'tone', rejected: true })).rejects.toMatchObject({
+        response: { details: { reason: 'draft_changed' } },
+      });
+      await expect(t.service.rejectDraftItem('t1', { draftedAt, item: 'services:4', rejected: true })).rejects.toMatchObject({
+        response: { details: { reason: 'unknown_item' } },
+      });
+      await expect(t.service.rejectDraftItem('t1', { draftedAt, item: 'call', rejected: true })).rejects.toMatchObject({
+        response: { details: { reason: 'unknown_item' } },
+      });
+      expect(t.row.agency?.rejected).toEqual(['services:0']);
+
+      const none = setup({ profile: 'agency', state: { status: 'done' } });
+      await expect(none.service.rejectDraftItem('t1', { draftedAt, item: 'tone', rejected: true })).rejects.toMatchObject({
+        response: { details: { reason: 'draft_changed' } },
+      });
+    });
+
     it("reads every one-to-one conversation, those nobody answered too, and keeps each as the contact's background", async () => {
       const graph = fakeGraph(Array.from({ length: 6 }, (_, i) => thread(i, { reply: i % 2 === 0 })), { groups: [3] });
       const t = setup({ profile: 'agency' });
@@ -684,9 +736,11 @@ describe('HistoryImportService', () => {
     it("drafts the agency's settings from every conversation's notes once the read is done (step 2)", async () => {
       fakeGraph(Array.from({ length: 2 }, (_, i) => thread(i)));
       const draft = {
-        services: [{ name: 'Ведення TikTok', aliases: ['тікток'], prices: ['від 15 000 грн на місяць'], count: 2 }],
+        services: [
+          { name: 'Ведення TikTok', aliases: ['тікток'], prices: ['від 15 000 грн на місяць'], summary: 'Ведемо TikTok під ключ.', count: 2 },
+        ],
         includes: [],
-        questions: [{ text: 'Чим займається ваш бізнес?', count: 2 }],
+        questions: [{ text: 'Чим займається ваш бізнес?', label: 'Ніша', count: 2 }],
         declined: [],
         call: { text: '', count: 0 },
         jobSeekerReply: { text: '', count: 0 },
@@ -724,8 +778,10 @@ describe('HistoryImportService', () => {
       expect(t.row.status).toBe('done');
       expect(t.row.agency).toMatchObject({
         conversations: 1,
-        services: [{ name: 'Ведення TikTok', aliases: ['тікток'], prices: ['від 15 000 грн на місяць'], count: 1 }],
-        questions: [{ text: 'Чим займається ваш бізнес?', count: 1 }],
+        services: [
+          { name: 'Ведення TikTok', aliases: ['тікток'], prices: ['від 15 000 грн на місяць'], summary: 'Ведемо TikTok під ключ.', count: 1 },
+        ],
+        questions: [{ text: 'Чим займається ваш бізнес?', label: 'Ніша', count: 1 }],
         call: null,
         notes: [{ text: 'Працюємо за договором', count: 1 }],
         tone: 'Пишемо на «ви».',

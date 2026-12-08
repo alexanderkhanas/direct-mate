@@ -303,8 +303,14 @@ in (XXL ≡ 2XL), so one table may hold two size systems (trousers 42–58 and j
   Each reading also keeps the agency's notes (`contact_backgrounds.agency_notes`: services and the prices it quoted,
   «що входить», its questions, declines, the call, its replies to job seekers and vendors, its general terms, an example
   exchange, from its own messages only), and a finished batch groups every conversation's notes into a draft of the
-  agency's settings with lines for «Нотатки агенції», a tone and examples (`settings-draft.ts`, `history_import.agency`), read-only on the «Історія Direct» page's
-  second tab («Що ми дізналися з вашого Direct», «Копіювати»); nothing is applied by itself.
+  agency's settings with lines for «Нотатки агенції», a tone and examples (`settings-draft.ts`, `history_import.agency`), on the «Історія Direct» page's
+  second tab («Що ми дізналися з вашого Direct», «Копіювати», each item marked when the saved settings have it). Settings
+  offers it item by item: «З вашого Direct» at the top of Послуги, Розмова, Знання й тон and Контакти
+  (`DirectSuggestions.tsx`, `directDraft.ts`): «Додати» / «Замінити» puts an item into its field unsaved, as if typed
+  (a service gets its name, other names not used elsewhere, the summary and an empty price: prices are never filled in);
+  only a reply example saves at once; «Відхилити» keeps the item's id in `history_import.agency.rejected`
+  (`POST /onboarding/history/draft/reject`, refused for a draft a read replaced: `draft_changed`). The call has no
+  field: shown only. Nothing is applied by itself.
 - Only replies a person wrote become examples: before the store connected, every shop reply; after, only those whose
   mid matches a saved `manager` message (an echo). Before the analysis call, `redact.ts` removes phones (UA and
   international), emails, cards, IBAN, Nova Poshta numbers, street addresses, participant usernames and names after a

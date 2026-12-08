@@ -36,9 +36,11 @@ export interface HistoryBackgroundStats {
 export interface AgencySettingsDraft {
   draftedAt: string;
   conversations: number;
-  services: Array<{ name: string; aliases: string[]; prices: string[]; count: number }>;
+  /** `summary` is missing on drafts made before it was collected. */
+  services: Array<{ name: string; aliases: string[]; prices: string[]; summary?: string; count: number }>;
   includes: Array<{ service: string; text: string; count: number }>;
-  questions: Array<{ text: string; count: number }>;
+  /** `label`, the question's short name, is missing on drafts made before it was collected. */
+  questions: Array<{ text: string; label?: string; count: number }>;
   declined: Array<{ what: string; reply: string; count: number }>;
   call: { text: string; count: number } | null;
   jobSeekerReply: { text: string; count: number } | null;
@@ -47,6 +49,8 @@ export interface AgencySettingsDraft {
   notes?: Array<{ text: string; count: number }>;
   tone: string | null;
   examples: Array<{ contact: string; agency: string }>;
+  /** The items the owner rejected in Settings («Відхилити»), by id (`services:0`, `tone`). */
+  rejected?: string[];
 }
 
 export interface HistoryImport {
@@ -164,5 +168,19 @@ export function useResetHistory(onDone?: () => void) {
       qc.setQueryData(HISTORY_KEY, view);
       onDone?.();
     },
+  });
+}
+
+/**
+ * «Відхилити» / «Повернути» on an item of the agency's settings draft (Settings, «З вашого Direct»). A draft a read
+ * replaced meanwhile is refused (`draft_changed`): the page then shows the new one.
+ */
+export function useRejectDraftItem() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { draftedAt: string; item: string; rejected: boolean }) =>
+      api.post<HistoryImportView>('/onboarding/history/draft/reject', input).then((r) => r.data),
+    onSuccess: (view) => qc.setQueryData(HISTORY_KEY, view),
+    onError: () => void qc.invalidateQueries({ queryKey: HISTORY_KEY }),
   });
 }

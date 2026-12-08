@@ -12,7 +12,7 @@ import { AgentModelFactory } from '../../agent/model.factory';
 import { profileRunner } from '../../agent/profiles/agent-profile';
 import { LABEL_ONLY } from '../../contact-backgrounds/background-kinds';
 import { ContactBackgroundsService } from '../../contact-backgrounds/contact-backgrounds.service';
-import { cleanDraft, DRAFT_INSTRUCTIONS, draftSchema, notesText, type AgencySettingsDraft } from '../../contact-backgrounds/settings-draft';
+import { cleanDraft, DRAFT_INSTRUCTIONS, draftSchema, hasDraftItem, notesText, type AgencySettingsDraft } from '../../contact-backgrounds/settings-draft';
 import {
   GraphHistoryClient,
   GraphRequestError,
@@ -358,6 +358,40 @@ export class HistoryImportService {
     if (reset.length === 0 && store.status) throw reading();
     await this.backgrounds.clearAll(tenantId);
     this.logger.log(`History import ${tenantId}: the read of the Direct was reset`);
+    return this.get(tenantId);
+  }
+
+  /**
+   * «Відхилити» on an item of the agency's settings draft in Settings («З вашого Direct»), or «Повернути» to bring it
+   * back: its id (`DRAFT_ITEM`) joins or leaves `history_import.agency.rejected`. `draftedAt` names the draft the owner
+   * looked at: a read that wrote a new one meanwhile is refused (`draft_changed`), since a place would name another
+   * item there. Nothing else in the draft changes.
+   */
+  async rejectDraftItem(tenantId: string, input: { draftedAt: string; item: string; rejected: boolean }): Promise<HistoryImportView> {
+    const [row]: Array<{ agency: AgencySettingsDraft | null }> = await this.dataSource.query(
+      `SELECT history_import->'agency' AS agency FROM tenant_onboarding WHERE tenant_id = $1`,
+      [tenantId],
+    );
+    const changed = () => new BadRequestException({ message: 'The draft changed: reload the page', details: { reason: 'draft_changed' } });
+    if (!row?.agency || row.agency.draftedAt !== input.draftedAt) throw changed();
+    if (!hasDraftItem(row.agency, input.item)) {
+      throw new BadRequestException({ message: 'The draft has no such item', details: { reason: 'unknown_item' } });
+    }
+    const updated = returnedRows<{ tenant_id: string }>(
+      await this.dataSource.query(
+        `UPDATE tenant_onboarding
+            SET history_import = jsonb_set(history_import, '{agency,rejected}', coalesce((
+                  SELECT jsonb_agg(DISTINCT item ORDER BY item)
+                    FROM (SELECT item FROM jsonb_array_elements_text(coalesce(history_import->'agency'->'rejected', '[]'::jsonb)) AS item
+                           WHERE item <> $3
+                          UNION SELECT $3 WHERE $4::boolean) AS kept(item)), '[]'::jsonb)),
+                updated_at = now()
+          WHERE tenant_id = $1 AND history_import->'agency'->>'draftedAt' = $2
+          RETURNING tenant_id`,
+        [tenantId, input.draftedAt, input.item, input.rejected],
+      ),
+    );
+    if (updated.length === 0) throw changed();
     return this.get(tenantId);
   }
 

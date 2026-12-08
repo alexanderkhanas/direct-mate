@@ -6,6 +6,7 @@ import { Button } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { Input } from '../../ui/Input';
 import { Textarea } from '../../ui/Textarea';
+import { useDirectTarget } from './DirectSuggestions';
 
 /** The store config fields these cards edit, as `GET /engine/config` returns them. */
 interface StoreText {
@@ -20,7 +21,8 @@ interface StoreText {
  * keys stay). It follows the saved value only while nothing is being typed: saving the agency settings refreshes the
  * whole config, and the agency team's answers add lines to the notes, and neither may wipe what is being typed here.
  * `patch` gets the text the edit began from too (`base`): the notes send it, and the API merges the Save with what
- * changed meanwhile; `changedNotice` says so while it applies.
+ * changed meanwhile; `changedNotice` says so while it applies. `target`: the draft from the Direct may add lines to
+ * this text, unsaved («З вашого Direct»).
  */
 function StoreTextCard({
   title,
@@ -31,6 +33,7 @@ function StoreTextCard({
   pick,
   patch,
   changedNotice,
+  target,
 }: {
   title: string;
   description: string;
@@ -41,6 +44,7 @@ function StoreTextCard({
   pick: (config: StoreText) => string;
   patch: (value: string, base: string) => Record<string, unknown>;
   changedNotice?: string;
+  target?: 'notes';
 }) {
   const { t } = useT();
   const qc = useQueryClient();
@@ -53,6 +57,7 @@ function StoreTextCard({
   /** The saved text this edit began from. */
   const [base, setBase] = useState(stored);
   const editing = value !== base;
+  useDirectTarget(target ?? null, value, setValue);
   useEffect(() => {
     if (editing) return;
     setValue(stored);
@@ -105,6 +110,7 @@ export function AgencyNotesCard() {
       pick={(c) => c.knowledgeDoc ?? ''}
       patch={(notes, base) => ({ knowledgeDoc: notes, knowledgeDocBase: base })}
       changedNotice={t('agency.store_notes_changed')}
+      target="notes"
     />
   );
 }

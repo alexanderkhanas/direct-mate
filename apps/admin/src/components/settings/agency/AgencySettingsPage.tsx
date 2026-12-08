@@ -17,6 +17,7 @@ import { CallsCard, LinksCard, QuestionsCard } from './ConversationCards';
 import { AnnounceAiCard, ManagerPauseCard, ReplyDelayCard, StyleCard } from './ReplyCards';
 import { HiringCard, QuietCard } from './ContactCards';
 import { AgencyNotesCard, HandoffLineCard, WelcomeLineCard } from './StoreTextCards';
+import { DirectSuggestions, DirectTargetsProvider } from './DirectSuggestions';
 import { SECTION_IDS, SECTION_PATHS, resolveSection, sectionOf, type SectionId } from './sections';
 
 /**
@@ -29,7 +30,9 @@ export function AgencySettingsPage({ settings }: { settings: TenantSettings }) {
   const { selectedTenantId } = useTenantContext();
   return (
     <AgencyDraftProvider key={selectedTenantId ?? 'own'}>
-      <SectionsPage settings={settings} />
+      <DirectTargetsProvider>
+        <SectionsPage settings={settings} />
+      </DirectTargetsProvider>
     </AgencyDraftProvider>
   );
 }
@@ -238,7 +241,10 @@ function TabLink({ item, active }: { item: MenuItem; active: boolean }) {
   );
 }
 
-/** The cards of a section. The agency settings' cards share one draft; the others save on their own or at once. */
+/**
+ * The cards of a section. The agency settings' cards share one draft; the others save on their own or at once.
+ * «З вашого Direct» (the draft from the read of the Direct) opens the sections whose fields it fills.
+ */
 function SectionCards({ id, settings }: { id: SectionId; settings: TenantSettings }) {
   const { card } = useAgencyDraft();
   switch (id) {
@@ -252,6 +258,7 @@ function SectionCards({ id, settings }: { id: SectionId; settings: TenantSetting
     case 'services':
       return (
         <>
+          <DirectSuggestions section="services" />
           <ServicesCard {...card} />
           <CampaignsCard {...card} />
           <NotOfferedCard {...card} />
@@ -261,6 +268,7 @@ function SectionCards({ id, settings }: { id: SectionId; settings: TenantSetting
     case 'conversation':
       return (
         <>
+          <DirectSuggestions section="conversation" />
           <QuestionsCard {...card} />
           <CallsCard {...card} />
           <LinksCard {...card} />
@@ -270,6 +278,7 @@ function SectionCards({ id, settings }: { id: SectionId; settings: TenantSetting
     case 'knowledge':
       return (
         <>
+          <DirectSuggestions section="knowledge" />
           <AgencyNotesCard />
           <BrandToneSection settings={settings} />
           <StyleCard {...card} />
@@ -281,6 +290,7 @@ function SectionCards({ id, settings }: { id: SectionId; settings: TenantSetting
     case 'contacts':
       return (
         <>
+          <DirectSuggestions section="contacts" />
           <QuietCard {...card} />
           <HiringCard {...card} />
         </>

@@ -9,6 +9,7 @@ import { Textarea } from '../ui/Textarea';
 import { Input } from '../ui/Input';
 import { LoadingState } from '../ui/Spinner';
 import { useT } from '../../i18n';
+import { useDirectTarget } from './agency/DirectSuggestions';
 
 /*
  * Store settings forms of the Settings page. Each loads its own data and saves
@@ -19,6 +20,8 @@ export function BrandToneSection({ settings }: { settings: TenantSettings }) {
   const { t } = useT();
   const qc = useQueryClient();
   const [brandTone, setBrandTone] = useState(settings.brandTonePrompt ?? '');
+  // An agency store's Settings may fill it from the draft of its Direct («З вашого Direct»), unsaved.
+  useDirectTarget('tone', brandTone, setBrandTone);
 
   useEffect(() => {
     setBrandTone(settings.brandTonePrompt ?? '');

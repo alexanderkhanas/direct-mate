@@ -1,11 +1,13 @@
 import { ForbiddenException } from '@nestjs/common';
-import { OnboardingController } from './onboarding.controller';
+import { plainToInstance } from 'class-transformer';
+import { validateSync } from 'class-validator';
+import { DraftItemDto, OnboardingController } from './onboarding.controller';
 import type { JwtPayload } from '../../common/decorators/current-user.decorator';
 
 const OWNER: JwtPayload = { sub: 'u1', email: 'owner@agency.test', role: 'owner', tenantId: 't1' };
 
 function setup() {
-  const history = { reset: jest.fn(async () => ({ import: null })) };
+  const history = { reset: jest.fn(async () => ({ import: null })), rejectDraftItem: jest.fn(async () => ({ import: null })) };
   const controller = new OnboardingController({} as never, {} as never, {} as never, history as never, {} as never);
   return { controller, history };
 }
@@ -25,5 +27,25 @@ describe('OnboardingController: «Почати з нуля»', () => {
     const { controller, history } = setup();
     expect(() => controller.historyReset(OWNER)).toThrow(ForbiddenException);
     expect(history.reset).not.toHaveBeenCalled();
+  });
+});
+
+describe('OnboardingController: «Відхилити» on a draft item', () => {
+  const errors = (body: Record<string, unknown>) => validateSync(plainToInstance(DraftItemDto, body)).map((e) => e.property);
+  const draftedAt = '2026-12-08T10:00:00.000Z';
+
+  it("passes the store's own owner through, for their store", async () => {
+    const { controller, history } = setup();
+    await controller.historyDraftReject(OWNER, { draftedAt, item: 'questions:2', rejected: true });
+    expect(history.rejectDraftItem).toHaveBeenCalledWith('t1', { draftedAt, item: 'questions:2', rejected: true });
+  });
+
+  it('takes only an item id the draft uses', () => {
+    expect(errors({ draftedAt, item: 'questions:2', rejected: true })).toEqual([]);
+    expect(errors({ draftedAt, item: 'tone', rejected: false })).toEqual([]);
+    expect(errors({ draftedAt, item: 'cities:0', rejected: true })).toEqual(['item']);
+    expect(errors({ draftedAt, item: 'tone ', rejected: true })).toEqual(['item']);
+    expect(errors({ draftedAt, item: 'services:100', rejected: true })).toEqual(['item']);
+    expect(errors({ draftedAt, item: 'tone', rejected: 'yes' })).toEqual(['rejected']);
   });
 });
