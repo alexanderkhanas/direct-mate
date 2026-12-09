@@ -190,8 +190,16 @@ describe('buildAgencyPrompt', () => {
   });
 
   it('writes the services sheet with the prices as the agency states them', () => {
-    expect(prompt).toContain('tiktok · Ведення TikTok · тікток, тік-ток, тт, tiktok, ведення тіктоку · від 18 000 грн на місяць');
-    expect(prompt).toContain('  Package «Ріст»: 26 000 грн на місяць. 20 відео на місяць');
+    expect(prompt).toContain(
+      [
+        'tiktok · Ведення TikTok · тікток, тік-ток, тт, tiktok, ведення тіктоку',
+        '  Сценарії, дві зйомки на місяць, монтаж, публікації за графіком і щомісячний звіт.',
+        '  Prices: від 18 000 грн на місяць',
+        '    Пакет «Старт»: 18 000 грн на місяць. 12 відео на місяць',
+        '    Пакет «Ріст»: 26 000 грн на місяць. 20 відео на місяць',
+      ].join('\n'),
+    );
+    expect(prompt).toContain('  Prices: 2 500 грн за 60 хв');
     expect(prompt).toContain('brand_video · Рекламний ролик під ключ');
     expect(prompt).toContain('від $800');
     // «Що входить» goes out through the tool, never pasted into the prompt.

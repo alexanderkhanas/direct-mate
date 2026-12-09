@@ -120,7 +120,7 @@ function editedDemo() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const agency: any = structuredClone(DEMO_AGENCY_CONFIG);
   agency.services[0].title = '  Ведення TikTok під ключ  ';
-  agency.services.push({ title: 'Ведення Threads', prices: [{ amount: 9000, currency: 'UAH', from: true }], summary: 'Пости й відповіді.' });
+  agency.services.push({ title: 'Ведення Threads', prices: 'від 9 000 грн на місяць', summary: 'Пости й відповіді.' });
   return agency;
 }
 
@@ -128,12 +128,12 @@ describe('StoreConfigController and the agency settings', () => {
   it('refuses an invalid agency config with each field error, and saves nothing', async () => {
     const { controller, repo } = agencyStore('agency');
     const agency = editedDemo();
-    agency.services[1].prices[0].currency = 'EUR';
+    agency.services[1].prices = '';
     agency.hiring.formUrl = 'http://example.com/form';
     const err = await controller.updateConfig(OWNER, { flowConfig: { agency } }).catch((e) => e);
     expect(err).toBeInstanceOf(BadRequestException);
     const paths = (err.getResponse() as { details: { agency: Array<{ path: string }> } }).details.agency.map((i) => i.path);
-    expect(paths).toEqual(expect.arrayContaining(['services.1.prices.0.currency', 'hiring.formUrl']));
+    expect(paths).toEqual(expect.arrayContaining(['services.1.prices', 'hiring.formUrl']));
     expect(repo.save).not.toHaveBeenCalled();
   });
 

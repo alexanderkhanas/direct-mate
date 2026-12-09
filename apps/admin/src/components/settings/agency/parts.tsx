@@ -3,10 +3,9 @@ import { ChevronDown, ChevronUp, Plus, Trash2, X } from '../../icons';
 import { Card } from '../../ui/Card';
 import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
-import { Select } from '../../ui/Select';
 import { cn } from '../../../lib/cn';
 import { useT } from '../../../i18n';
-import { CURRENCIES, LEN, emptyPrice, fieldId, priceText, type AgencyDraft, type PriceDraft } from './draft';
+import { LEN, fieldId, type AgencyDraft } from './draft';
 
 /** What every agency card gets from the group: the shared draft, its updater and the errors by path. */
 export interface CardProps {
@@ -347,84 +346,3 @@ export function TagInput({
   );
 }
 
-/** Price anchors: amount, currency, what it's per, «від», and how the agent will say it. */
-export function PriceRows({
-  path,
-  prices,
-  max,
-  onChange,
-  err,
-}: {
-  path: string;
-  prices: PriceDraft[];
-  max: number;
-  onChange: (prices: PriceDraft[]) => void;
-  err: (path: string) => string | undefined;
-}) {
-  const { t } = useT();
-  const set = (i: number, patch: Partial<PriceDraft>) => onChange(prices.map((p, j) => (j === i ? { ...p, ...patch } : p)));
-  return (
-    <div className="space-y-2">
-      {prices.map((price, i) => {
-        const at = `${path}.${i}`;
-        const preview = priceText(price);
-        const known = (CURRENCIES as readonly string[]).includes(price.currency);
-        return (
-          <div key={price._cid}>
-            <div className="flex flex-wrap items-start gap-2">
-              <div className="w-32">
-                <Input
-                  id={fieldId(`${at}.amount`)}
-                  aria-label={t('agency.price_amount')}
-                  placeholder={t('agency.price_amount')}
-                  type="number"
-                  inputMode="numeric"
-                  min={1}
-                  step={1}
-                  value={price.amount}
-                  aria-invalid={!!err(`${at}.amount`)}
-                  error={err(`${at}.amount`)}
-                  onChange={(e) => set(i, { amount: e.target.value === '' ? '' : Number(e.target.value) })}
-                />
-              </div>
-              <div className="w-24">
-                <Select
-                  id={fieldId(`${at}.currency`)}
-                  aria-label={t('agency.price_currency')}
-                  value={price.currency}
-                  aria-invalid={!!err(`${at}.currency`)}
-                  error={err(`${at}.currency`)}
-                  onChange={(e) => set(i, { currency: e.target.value })}
-                >
-                  <option value="UAH">грн</option>
-                  <option value="USD">$</option>
-                  {!known && <option value={price.currency}>{price.currency}</option>}
-                </Select>
-              </div>
-              <div className="min-w-[8rem] flex-1">
-                <Input
-                  id={fieldId(`${at}.unit`)}
-                  aria-label={t('agency.price_unit')}
-                  placeholder={t('agency.price_unit_ph')}
-                  maxLength={LEN.unit}
-                  value={price.unit ?? ''}
-                  error={err(`${at}.unit`)}
-                  onChange={(e) => set(i, { unit: e.target.value })}
-                />
-              </div>
-              <div className="flex h-[38px] items-center gap-1">
-                <Check checked={!!price.from} onChange={(from) => set(i, { from })} label={t('agency.price_from')} title={t('agency.price_from_hint')} />
-                <IconBtn label={t('agency.remove')} onClick={() => onChange(prices.filter((_, j) => j !== i))} danger>
-                  <Trash2 className="h-4 w-4" />
-                </IconBtn>
-              </div>
-            </div>
-            {preview && <p className="mt-1 text-xs text-gray-500">{t('agency.price_preview', { price: preview })}</p>}
-          </div>
-        );
-      })}
-      {err(path) && <ErrorText>{err(path)}</ErrorText>}
-      <AddButton label={t('agency.price_add')} hidden={prices.length >= max} onClick={() => onChange([...prices, emptyPrice()])} />
-    </div>
-  );
-}

@@ -40,6 +40,16 @@ describe('checkAgencyGrounding: prices', () => {
     expect(check('Під 20 тис. грн підійде зйомка за день.', { trailingWords: 'маємо 20к' })).toEqual([]);
     expect(check('За акцією консультація коштує 1 500 грн.')).toEqual([]);
   });
+
+  it("reads a service's prices as the agency wrote them, thousands grouped by a comma or a dot too", () => {
+    const priced = (prices: string) => ({ ...CONFIG, services: CONFIG.services.map((s, i) => (i === 0 ? { ...s, prices } : s)) });
+    const config = priced('20 відео — $2,600, 30 відео — $3.700, оплата за курсом НБУ');
+    expect(check('20 відео — $2 600, 30 відео — $3 700.', { config })).toEqual([]);
+    expect(check('20 відео коштують $2,600.', { config })).toEqual([]);
+    expect(check('Ведення TikTok — 15 000 грн на місяць.', { config })).toEqual([{ kind: 'price', value: '15 000 грн' }]);
+    // A service priced «after the brief» gives the agent no amount to quote.
+    expect(check('Ведення TikTok — від 18 000 грн.', { config: priced('Рахуємо після брифу') })).toEqual([{ kind: 'price', value: '18 000 грн' }]);
+  });
 });
 
 describe('checkAgencyGrounding: links, handles, phones and emails', () => {

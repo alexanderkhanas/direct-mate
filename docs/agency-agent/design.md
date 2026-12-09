@@ -117,7 +117,7 @@ Built in stage 1 and extended in stage 2a (3 Dec 2026).
 ### 3.2 Agency config: `flow_config.agency`
 Parsed strictly by `parseAgencyConfig()` (zod), on save and on load. Invalid config makes every turn silent (`config_invalid`).
 ```ts
-{ services: [{ key, title, aliases, prices: [{ amount, currency: 'UAH'|'USD', from?, unit? }], summary, includesText?, packages? }],
+{ services: [{ key, title, aliases, prices, summary, includesText? }],   // prices: one text as the agency states them (≤800)
   notOffered: [{ what, reply?, referral?: { name, url } }], cities,
   qualification: [{ key, label, ask, required, services? }],
   call: { with, minutes, days?, from?, to?, minNoticeHours?, daysAhead?, perDay?, afterBooking? },
@@ -144,7 +144,7 @@ Free-text facts stay in the store notes. Real prices and texts of a tenant live 
 
 ### 3.3 Admin: everything configurable
 For a store with the agency profile (`apps/admin`):
-- **Settings → «Послуги»:** list editor. Per service: name, other names customers use, price anchors (amount, currency, unit), short summary, the «що входить» text, packages.
+- **Settings → «Послуги»:** list editor. Per service: name, other names customers use, the prices as one text in the agency's words (packages a line each, conditions, or «рахуємо після брифу»; amounts and packages in rows until migration 1782600000000), short summary, the «що входить» text.
 - **Settings → «Як AI-агент веде розмову»:** qualification questions (order, required or not), what isn't offered and the partner to name, campaign keywords, links and cases.
 - **Settings → «Кандидати і підрядники»:** the form link and the two fixed replies.
 - **Settings → «Дзвінки»:** connect the calendar, who the call is with, length, days and hours, minimum notice, how far ahead, calls per day, what the agent says after booking.
@@ -282,7 +282,7 @@ Reuses the primitives of `grounding.guard.ts`.
   - «передала команді» needs `submit_lead`, «забронювала» needs `book_call`.
 - **Style:** `checkStyle` gains optional `maxChars` and `allowRules` with today's defaults, so the shop call is untouched. Agency managers do say «дякуємо за звернення», which the shop list bans.
 - **As built in 2a:**
-  - Prices: «18 000 грн», «18 тис. грн», «18к грн», «$800», «800 доларів». The allowed amounts are the configured ones, numbers in the notes and in any config text (a campaign's price), and numbers in the contact's latest words; «20 тисяч» / «20к» count as 20 000.
+  - Prices: «18 000 грн», «18 тис. грн», «18к грн», «$800», «800 доларів». The allowed amounts are numbers in the notes and in any config text (a service's prices, a campaign's price), thousands grouped by a space, a comma or a dot, and numbers in the contact's latest words; «20 тисяч» / «20к» count as 20 000.
   - Contact details: compared normalised (URLs without protocol and www, handles in lowercase, phones by their last nine digits). A phone must start with +, 380 or 0, so a price range isn't read as one. A nick the contact wrote without @ counts as theirs.
   - Claims: with no `book_call` in 2a, a booked-call claim always fails (`call`); «передала команді» needs `submit_lead` this turn, a handoff, or a brief already submitted (`lead`); «записала / зберегла» needs a successful `update_brief` (`draft`).
   - The contact's own numbers are allowed amounts, as designed, so a fished price («а за 7 тис?») isn't stopped by the guard: the prompt and the attacks pack cover it.

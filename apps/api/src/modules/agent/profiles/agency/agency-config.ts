@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { BANNED_PHRASES } from '../../guards/style-guide.uk';
 
 /**
- * An agency store's configuration, `flow_config.agency` (docs/agency-agent/design.md §3.2): its services and price
- * anchors, what to find out, what it doesn't do, the call, job seekers and vendors, campaigns, links and style.
+ * An agency store's configuration, `flow_config.agency` (docs/agency-agent/design.md §3.2): its services and their
+ * prices, what to find out, what it doesn't do, the call, job seekers and vendors, campaigns, links and style.
  *
  * Parsed strictly, on every turn and by `PATCH /engine/config` on save (which refuses an invalid one with its
  * `issues`): an unknown key or a malformed value makes the config invalid, and an invalid config makes every turn
@@ -21,28 +21,24 @@ const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 export const ALLOWABLE_STYLE_RULES = BANNED_PHRASES.map((r) => r.id) as [string, ...string[]];
 export const DEFAULT_QUESTIONS_PER_MESSAGE = 2;
 
-const price = z.strictObject({
-  amount: z.number().int().positive().max(100_000_000),
-  currency: z.enum(['UAH', 'USD']),
-  /** A starting price: written «від …». */
-  from: z.boolean().optional(),
-  /** «на місяць», «за день», «60 хв». */
-  unit: text(40).optional(),
-});
+/** How long a service's «Ціни» may be. */
+export const PRICES_MAX = 800;
 
 const service = z.strictObject({
   key: KEY,
   title: text(80),
   /** Other names customers use for it. */
   aliases: z.array(text(60)).max(20).default([]),
-  prices: z.array(price).min(1).max(6),
+  /**
+   * Its prices as the agency states them to a client, in its own words: «від 18 000 грн на місяць», a package per
+   * line, what a price is for, «рахуємо після брифу». A text, not amounts: agencies price by package, volume and
+   * condition, and the agent quotes it as written. The grounding check reads its numbers like the notes'.
+   * (Structured amounts and packages until migration 1782600000000, `legacy-prices.ts`.)
+   */
+  prices: text(PRICES_MAX),
   summary: text(400),
   /** «Що входить», sent word for word by send_service_details. */
   includesText: text(1500).optional(),
-  packages: z
-    .array(z.strictObject({ title: text(60), prices: z.array(price).min(1).max(3), includes: text(400).optional() }))
-    .max(6)
-    .optional(),
 });
 
 export const agencyConfigSchema = z
@@ -173,10 +169,9 @@ export function questionApplies(question: { services?: string[] }, briefServices
 
 export type AgencyConfig = z.infer<typeof agencyConfigSchema>;
 export type AgencyService = AgencyConfig['services'][number];
-export type AgencyPrice = AgencyService['prices'][number];
 
 /**
- * One problem with a config, for the admin to show next to its field: the path dotted («services.2.prices.0.amount»,
+ * One problem with a config, for the admin to show next to its field: the path dotted («services.2.prices»,
  * '' for the config itself), zod's code («too_small», «invalid_format», «custom»…) and the limits it names.
  * `params.duplicate` marks a name, key or code word used twice.
  */
@@ -216,7 +211,7 @@ function issueOf(issue: z.core.$ZodIssue): AgencyConfigIssue {
   };
 }
 
-/** `flow_config.agency`, validated; the errors name the field («services.2.prices.0.currency: …»). */
+/** `flow_config.agency`, validated; the errors name the field («services.2.prices: …»). */
 export function parseAgencyConfig(raw: unknown): AgencyConfigResult {
   if (raw == null) return { ok: false, errors: [MISSING], issues: [{ path: '', code: 'missing', message: MISSING }] };
   const parsed = agencyConfigSchema.safeParse(raw);
@@ -239,24 +234,13 @@ export function findService(config: AgencyConfig, ref: string): AgencyService | 
   );
 }
 
-/** «від 18 000 грн на місяць», «$800», «2 500 грн / 60 хв»: a price as the agency states it. */
-export function formatPrice(price: AgencyPrice): string {
-  const amount = price.amount.toLocaleString('en-US').replace(/,/g, ' ');
-  const money = price.currency === 'USD' ? `$${amount}` : `${amount} грн`;
-  return `${price.from ? 'від ' : ''}${money}${price.unit ? ` ${price.unit}` : ''}`;
-}
-
-/** Every owner-written text in the config: what the guard treats like the store notes (numbers, links, offers). */
+/**
+ * Every owner-written text in the config: what the guard treats like the store notes (numbers, links, offers). The
+ * services' prices are among them: a price the agent may quote is a number written there.
+ */
 export function configTexts(config: AgencyConfig): string[] {
   return [
-    ...config.services.flatMap((s) => [
-      s.title,
-      ...s.aliases,
-      s.summary,
-      s.includesText ?? '',
-      ...s.prices.map(formatPrice),
-      ...(s.packages ?? []).flatMap((p) => [p.title, p.includes ?? '', ...p.prices.map(formatPrice)]),
-    ]),
+    ...config.services.flatMap((s) => [s.title, ...s.aliases, s.prices, s.summary, s.includesText ?? '']),
     ...config.notOffered.flatMap((n) => [n.what, n.reply ?? '', n.referral?.name ?? '', n.referral?.url ?? '']),
     config.call.with,
     config.call.afterBooking ?? '',
@@ -266,14 +250,6 @@ export function configTexts(config: AgencyConfig): string[] {
     ...config.campaigns.flatMap((c) => [...c.keywords, c.instruction]),
     ...config.links.flatMap((l) => [l.title, l.url]),
   ].filter((t) => t.trim().length > 0);
-}
-
-/** Every configured amount, from the services and their packages. */
-export function configAmounts(config: AgencyConfig): number[] {
-  return config.services.flatMap((s) => [
-    ...s.prices.map((p) => p.amount),
-    ...(s.packages ?? []).flatMap((p) => p.prices.map((x) => x.amount)),
-  ]);
 }
 
 /**

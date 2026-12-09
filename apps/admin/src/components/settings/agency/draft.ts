@@ -13,17 +13,15 @@
 
 type Extra = { [key: string]: unknown };
 
-export type PriceDraft = Extra & { _cid: string; amount: number | ''; currency: string; from?: boolean; unit?: string };
-export type PackageDraft = Extra & { _cid: string; title: string; prices: PriceDraft[]; includes?: string };
 export type ServiceDraft = Extra & {
   _cid: string;
   key?: string;
   title: string;
   aliases: string[];
-  prices: PriceDraft[];
+  /** As the agency states them to a client, one text (`service.prices` in agency-config.ts). */
+  prices: string;
   summary: string;
   includesText?: string;
-  packages?: PackageDraft[];
 };
 export type QuestionDraft = Extra & { _cid: string; key?: string; label: string; ask: string; required: boolean; services?: string[] };
 export type ReferralDraft = Extra & { name: string; url: string };
@@ -70,11 +68,9 @@ type Translate = (key: string, params?: Record<string, string | number>) => stri
 export const LEN = {
   serviceTitle: 80,
   alias: 60,
-  unit: 40,
+  prices: 800,
   summary: 400,
   includesText: 1500,
-  packageTitle: 60,
-  packageIncludes: 400,
   what: 80,
   reply: 400,
   partner: 80,
@@ -95,9 +91,6 @@ export const LEN = {
 export const MAX = {
   services: 12,
   aliases: 20,
-  prices: 6,
-  packages: 6,
-  packagePrices: 3,
   notOffered: 20,
   cities: 10,
   questions: 12,
@@ -110,7 +103,6 @@ export const MAX = {
 export const DEFAULT_QUESTIONS_PER_MESSAGE = 2;
 /** Banned phrases a store may allow (`ALLOWABLE_STYLE_RULES`, from `style-guide.uk.ts`). */
 export const ALLOWABLE_RULES = ['thanks_for_contacting', 'how_can_i_help'] as const;
-export const CURRENCIES = ['UAH', 'USD'] as const;
 
 let lastId = 0;
 export const cid = (): string => `c${++lastId}`;
@@ -121,31 +113,19 @@ const num = (v: unknown): number | '' => (typeof v === 'number' && Number.isFini
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 const records = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? v.map((x) => (isRecord(x) ? x : {})) : []);
 
-export const emptyPrice = (): PriceDraft => ({ _cid: cid(), amount: '', currency: 'UAH' });
-export const emptyService = (): ServiceDraft => ({ _cid: cid(), title: '', aliases: [], prices: [emptyPrice()], summary: '' });
-export const emptyPackage = (): PackageDraft => ({ _cid: cid(), title: '', prices: [emptyPrice()] });
+export const emptyService = (): ServiceDraft => ({ _cid: cid(), title: '', aliases: [], prices: '', summary: '' });
 export const emptyQuestion = (): QuestionDraft => ({ _cid: cid(), label: '', ask: '', required: false });
 export const emptyNotOffered = (): NotOfferedDraft => ({ _cid: cid(), what: '' });
 export const emptyCampaign = (): CampaignDraft => ({ _cid: cid(), keywords: [], instruction: '' });
 export const emptyLink = (): LinkDraft => ({ _cid: cid(), title: '', url: '' });
-
-const priceDraft = (p: Record<string, unknown>): PriceDraft => ({
-  ...p,
-  _cid: cid(),
-  amount: num(p.amount),
-  currency: typeof p.currency === 'string' ? p.currency : 'UAH',
-});
 
 const serviceDraft = (s: Record<string, unknown>): ServiceDraft => ({
   ...s,
   _cid: cid(),
   title: str(s.title),
   aliases: strings(s.aliases),
-  prices: records(s.prices).map(priceDraft),
+  prices: str(s.prices),
   summary: str(s.summary),
-  ...(Array.isArray(s.packages) && {
-    packages: records(s.packages).map((p) => ({ ...p, _cid: cid(), title: str(p.title), prices: records(p.prices).map(priceDraft) })),
-  }),
 });
 
 /**
@@ -219,8 +199,6 @@ function without(o: Extra, optional: string[]): Record<string, unknown> {
   return rest;
 }
 
-const priceOut = (p: PriceDraft) => without(p, ['unit']);
-
 /**
  * A never-answer entry as the server reads it (`usernameKey` in
  * apps/api/src/modules/conversations/engagement/engagement-rules.ts), in the owner's capitalisation: trimmed, a pasted
@@ -250,13 +228,7 @@ export function normalizeUsernames(lines: string[]): string[] {
 export function fromDraft(d: AgencyDraft): Record<string, unknown> {
   const out: Record<string, unknown> = {
     ...d,
-    services: d.services.map((s) => {
-      const service = without({ ...s, prices: s.prices.map(priceOut) }, ['key', 'includesText']);
-      if (s.packages?.length) {
-        service.packages = s.packages.map((p) => without({ ...p, prices: p.prices.map(priceOut) }, ['includes']));
-      } else delete service.packages;
-      return service;
-    }),
+    services: d.services.map((s) => without(s, ['key', 'includesText'])),
     notOffered: d.notOffered.map((n) => {
       const item = without(n, ['reply']);
       if (!n.referral) delete item.referral;
@@ -300,19 +272,6 @@ export function validateDraft(d: AgencyDraft): DraftError[] {
     } else if (!Number.isInteger(value)) add(path, 'number');
     else if (value < min || value > max) add(path, 'range', { min, max });
   };
-  const amount = (path: string, value: number | '') => {
-    if (value === '') add(path, 'required');
-    else if (!Number.isInteger(value)) add(path, 'number');
-    else if (value <= 0) add(path, 'positive');
-    else if (value > 100_000_000) add(path, 'list_max', { n: 100_000_000 });
-  };
-  const prices = (path: string, list: PriceDraft[]) => {
-    if (list.length === 0) add(path, 'list_min_one');
-    list.forEach((p, j) => {
-      amount(`${path}.${j}.amount`, p.amount);
-      if (!(CURRENCIES as readonly string[]).includes(p.currency)) add(`${path}.${j}.currency`, 'choose');
-    });
-  };
 
   // «Послуги»
   if (d.services.length === 0) add('services', 'list_min_one');
@@ -328,12 +287,9 @@ export function validateDraft(d: AgencyDraft): DraftError[] {
     required(`${p}.title`, s.title);
     once(`${p}.title`, s.title);
     s.aliases.forEach((alias, j) => once(`${p}.aliases.${j}`, alias));
-    prices(`${p}.prices`, s.prices);
+    required(`${p}.prices`, s.prices);
+    if (s.prices.trim().length > LEN.prices) add(`${p}.prices`, 'too_long', { n: LEN.prices });
     required(`${p}.summary`, s.summary);
-    (s.packages ?? []).forEach((pkg, k) => {
-      required(`${p}.packages.${k}.title`, pkg.title);
-      prices(`${p}.packages.${k}.prices`, pkg.prices);
-    });
   });
 
   // «Як AI-агент веде розмову»
@@ -435,19 +391,10 @@ export function fieldPaths(d: AgencyDraft): Set<string> {
     'engagement.managerPauseHours',
   ]);
   const add = (...list: string[]) => list.forEach((p) => paths.add(p));
-  const priceRows = (prefix: string, list: PriceDraft[]) => {
-    add(prefix);
-    list.forEach((_, j) => add(`${prefix}.${j}`, `${prefix}.${j}.amount`, `${prefix}.${j}.currency`, `${prefix}.${j}.unit`, `${prefix}.${j}.from`));
-  };
   d.services.forEach((s, i) => {
     const p = `services.${i}`;
-    add(p, `${p}.title`, `${p}.aliases`, `${p}.summary`, `${p}.includesText`, `${p}.packages`);
+    add(p, `${p}.title`, `${p}.aliases`, `${p}.prices`, `${p}.summary`, `${p}.includesText`);
     s.aliases.forEach((_, j) => add(`${p}.aliases.${j}`));
-    priceRows(`${p}.prices`, s.prices);
-    (s.packages ?? []).forEach((pkg, k) => {
-      add(`${p}.packages.${k}`, `${p}.packages.${k}.title`, `${p}.packages.${k}.includes`);
-      priceRows(`${p}.packages.${k}.prices`, pkg.prices);
-    });
   });
   d.qualification.forEach((q, i) => {
     add(`qualification.${i}`, `qualification.${i}.label`, `qualification.${i}.ask`, `qualification.${i}.required`, `qualification.${i}.services`);
@@ -466,13 +413,8 @@ export function fieldPaths(d: AgencyDraft): Set<string> {
   return paths;
 }
 
-/** «від 18 000 грн на місяць», as the agent will say it (`formatPrice` in agency-config.ts). */
-export function priceText(p: Pick<PriceDraft, 'amount' | 'currency' | 'from' | 'unit'>): string {
-  if (p.amount === '' || !Number.isFinite(p.amount)) return '';
-  const amount = p.amount.toLocaleString('en-US').replace(/,/g, ' ');
-  const money = p.currency === 'USD' ? `$${amount}` : `${amount} грн`;
-  return `${p.from ? 'від ' : ''}${money}${p.unit?.trim() ? ` ${p.unit.trim()}` : ''}`;
-}
+/** The first line of a text with something on it: a service's prices in its folded row. */
+export const firstLine = (text: string): string => text.split('\n').map((line) => line.trim()).find(Boolean) ?? '';
 
 /** The DOM id of a field, from its path: errors scroll to it. */
 export const fieldId = (path: string): string => `agency-${path.replace(/\./g, '-')}`;

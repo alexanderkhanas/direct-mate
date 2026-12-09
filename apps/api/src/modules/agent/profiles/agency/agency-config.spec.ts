@@ -2,9 +2,8 @@ import { DEMO_AGENCY_CONFIG } from '../../../../scripts/seed/knowledge/demo-agen
 import {
   announcesAi,
   campaignCodesIn,
-  configAmounts,
+  configTexts,
   findService,
-  formatPrice,
   managerPauseHoursOf,
   parseAgencyConfig,
   replyDelayOf,
@@ -37,10 +36,10 @@ describe('parseAgencyConfig', () => {
       issues: [{ path: '', code: 'missing', message: 'flow_config.agency is missing' }],
     });
     const config = copy();
-    config.services[1].prices[0].currency = 'EUR';
+    config.services[1].prices = '  ';
     config.links[0].url = 'http://example.com/plain';
     const errors = errorsOf(config);
-    expect(errors.some((e) => e.startsWith('services.1.prices.0.currency:'))).toBe(true);
+    expect(errors.some((e) => e.startsWith('services.1.prices:'))).toBe(true);
     expect(errors.some((e) => e.startsWith('links.0.url:'))).toBe(true);
   });
 
@@ -65,7 +64,7 @@ describe('parseAgencyConfig', () => {
   it('gives the admin each problem with its field path, code and limit', () => {
     const config = copy();
     config.services[0].title = '  ';
-    config.services[1].prices[0].currency = 'EUR';
+    config.services[1].prices = 'x'.repeat(801);
     config.links[0].url = 'http://example.com/plain';
     config.cities = [];
     config.servises = [];
@@ -73,7 +72,7 @@ describe('parseAgencyConfig', () => {
     if (result.ok) throw new Error('expected the config to be refused');
     const at = (path: string) => result.issues.find((i) => i.path === path);
     expect(at('services.0.title')).toMatchObject({ code: 'too_small', minimum: 1, origin: 'string' });
-    expect(at('services.1.prices.0.currency')).toMatchObject({ code: 'invalid_value' });
+    expect(at('services.1.prices')).toMatchObject({ code: 'too_big', maximum: 800, origin: 'string' });
     expect(at('links.0.url')).toMatchObject({ code: 'invalid_format', message: 'an https:// link' });
     expect(at('cities')).toMatchObject({ code: 'too_small', minimum: 1, origin: 'array' });
     expect(at('')).toMatchObject({ code: 'unrecognized_keys', keys: ['servises'] });
@@ -140,14 +139,21 @@ describe('agency config helpers', () => {
     expect(findService(config, 'сайт')).toBeNull();
   });
 
-  it('writes prices the way the agency states them', () => {
-    expect(formatPrice({ amount: 18000, currency: 'UAH', from: true, unit: 'на місяць' })).toBe('від 18 000 грн на місяць');
-    expect(formatPrice({ amount: 2500, currency: 'UAH', unit: 'за 60 хв' })).toBe('2 500 грн за 60 хв');
-    expect(formatPrice({ amount: 800, currency: 'USD', from: true })).toBe('від $800');
+  it("takes a service's prices as the agency writes them, a price with no amount too", () => {
+    const config = copy();
+    config.services[3].prices = 'Рахуємо після брифу';
+    expect(errorsOf(config)).toEqual([]);
+    config.services[3].prices = [{ amount: 2500, currency: 'UAH' }];
+    expect(errorsOf(config).some((e) => e.startsWith('services.3.prices:'))).toBe(true);
+    config.services[3].prices = 'від 2 500 грн';
+    config.services[3].packages = [];
+    expect(errorsOf(config).some((e) => e.includes('packages'))).toBe(true);
   });
 
-  it('lists every configured amount, packages included', () => {
-    expect(configAmounts(demo())).toEqual(expect.arrayContaining([18000, 26000, 16000, 9000, 2500, 12000, 800]));
+  it("counts the services' prices among the agency's own texts", () => {
+    const texts = configTexts(demo());
+    expect(texts).toContain('від 16 000 грн на місяць');
+    expect(texts.some((t) => t.includes('Пакет «Ріст»: 26 000 грн на місяць'))).toBe(true);
   });
 
   it('spots a campaign code word only as a whole word', () => {

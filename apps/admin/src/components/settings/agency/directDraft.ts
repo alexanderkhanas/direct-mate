@@ -1,5 +1,5 @@
 import type { AgencySettingsDraft } from '../../onboarding/historyImport';
-import { cid, emptyPrice, LEN, MAX, type AgencyDraft } from './draft';
+import { cid, LEN, MAX, type AgencyDraft } from './draft';
 import type { SectionId } from './sections';
 
 /**
@@ -203,7 +203,7 @@ export function applyToForm(draft: AgencySettingsDraft, id: string, form: Agency
         .filter(([key]) => key && key !== norm(title) && !taken.has(key))
         .map(([, alias]) => alias)
         .slice(0, MAX.aliases);
-      form.services.push({ _cid: cid(), title, aliases, prices: [emptyPrice()], summary: clip(s.summary ?? '', LEN.summary) });
+      form.services.push({ _cid: cid(), title, aliases, prices: '', summary: clip(s.summary ?? '', LEN.summary) });
       return;
     }
     case 'includes': {

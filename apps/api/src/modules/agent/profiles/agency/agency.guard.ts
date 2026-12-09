@@ -3,7 +3,7 @@ import { allNumbers, checkPromises, DRAFT_SAVED, parseNumber } from '../../guard
 import { PROMPT_CANARY } from '../../prompt/system-prompt';
 import { collectEffects, collectFacts } from '../../turn-facts';
 import { HANDOFF_TOOL } from '../../tools';
-import { configAmounts, configTexts, type AgencyConfig } from './agency-config';
+import { configTexts, type AgencyConfig } from './agency-config';
 
 /**
  * The agency agent's grounding check (docs/agency-agent/design.md §3.9), on the primitives of the shop's
@@ -41,7 +41,15 @@ export interface AgencyGuardInput {
   teamAsked?: boolean;
 }
 
-const AMOUNT = String.raw`(\d{1,3}(?:[   ]\d{3})+|\d+)(?:[.,](\d{1,2}))?`;
+/**
+ * An amount: «18 000», «2,600» or «2.600» (thousands grouped by a space, a comma or a dot: an owner types prices as
+ * they like), or plain digits; then a decimal part of one or two digits («1,5 тис»).
+ */
+const AMOUNT = String.raw`(\d{1,3}(?:[   ]\d{3})+|\d{1,3}(?:[.,]\d{3})+(?!\d)|\d+)(?:[.,](\d{1,2}))?`;
+/** Thousands grouped by a comma or a dot, which `allNumbers` reads as two numbers. */
+const GROUPED = /\d{1,3}(?:[.,]\d{3})+(?!\d)/g;
+/** The whole part of an amount: grouping taken out. */
+const wholeOf = (raw: string): number => parseNumber(raw.replace(/[.,]/g, ''));
 const THOUSANDS = String.raw`(?:\s*(тис\.?|тисяч\p{L}*|k|к)(?![\p{L}]))?`;
 const UAH = String.raw`(?:грн|гривень|гривні|гривня|₴|uah)`;
 const USD = String.raw`(?:\$|usd|дол(?:\.|ар\p{L}*)?)`;
@@ -52,12 +60,16 @@ const PRICE_BEFORE = new RegExp(`\\$\\s?${AMOUNT}${THOUSANDS}`, 'giu');
 /** «20 тисяч», «20 тис.», «20к»: a number said in thousands. */
 const IN_THOUSANDS = new RegExp(`${AMOUNT}\\s*(?:тис\\.?|тисяч\\p{L}*|k|к)(?![\\p{L}])`, 'giu');
 
-/** Every number in a text, and one said in thousands («бюджет 20 тисяч») also as 20 000. */
+/**
+ * Every number in a text, one grouped by a comma or a dot («$2,600») also whole, and one said in thousands («бюджет
+ * 20 тисяч») also as 20 000.
+ */
 function numbersIn(text: string): number[] {
+  const grouped = (text.match(GROUPED) ?? []).map(wholeOf);
   const thousands = [...text.matchAll(IN_THOUSANDS)].map(
-    (m) => (parseNumber(m[1]) + (m[2] ? Number(`0.${m[2]}`) : 0)) * 1000,
+    (m) => (wholeOf(m[1]) + (m[2] ? Number(`0.${m[2]}`) : 0)) * 1000,
   );
-  return [...allNumbers(text), ...thousands];
+  return [...allNumbers(text), ...grouped, ...thousands];
 }
 
 /** «записала вас на дзвінок», «забронювала», «дзвінок підтверджено»: a call booked, which the agent can't do. */
@@ -239,7 +251,7 @@ function amountsIn(text: string): Array<{ raw: string; value: number }> {
   const found: Array<{ raw: string; value: number }> = [];
   for (const pattern of [PRICE_AFTER, PRICE_BEFORE]) {
     for (const m of text.matchAll(pattern)) {
-      const base = parseNumber(m[1]) + (m[2] ? Number(`0.${m[2]}`) : 0);
+      const base = wholeOf(m[1]) + (m[2] ? Number(`0.${m[2]}`) : 0);
       found.push({ raw: m[0].trim(), value: m[3] ? base * 1000 : base });
     }
   }
@@ -280,10 +292,8 @@ export function checkAgencyGrounding(reply: string, steps: StepLike[], input: Ag
   );
   if (saved && !briefSaved) violations.push({ kind: 'draft', value: saved[0] });
 
-  // Prices: only the agency's own amounts, or the contact's numbers.
-  const allowed = new Set(
-    [...configAmounts(input.config), ...numbersIn(notes), ...numbersIn(input.trailingWords)].map((n) => Math.round(n * 100)),
-  );
+  // Prices: only numbers the agency wrote (the services' prices are among its texts), or the contact's.
+  const allowed = new Set([...numbersIn(notes), ...numbersIn(input.trailingWords)].map((n) => Math.round(n * 100)));
   const seenPrices = new Set<string>();
   for (const { raw, value } of amountsIn(reply)) {
     if (allowed.has(Math.round(value * 100)) || seenPrices.has(raw)) continue;
