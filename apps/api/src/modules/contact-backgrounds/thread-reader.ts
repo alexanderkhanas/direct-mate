@@ -40,7 +40,7 @@ Rules:
  * for a draft of its settings.
  */
 const NOTES_INSTRUCTIONS = `- agencyNotes: what the agency's own messages show about how it works, to set up its assistant. Only from the agency's messages, never the contact's, and in the agency's own wording; leave a part empty when the conversation doesn't show it.
-  - services: each service the agency named or answered about, with the prices it quoted as written («від 15 000 грн на місяць», «$500 за день»).
+  - services: each service the agency named or answered about, with the prices it quoted as written («від 15 000 грн на місяць», «$500 за день»), and about: what the service is as the agency described it, in one sentence of its own words (what it does, what the client gets: «знімаємо й монтуємо рілси, ведемо сторінку, раз на місяць звіт»); empty when the agency only named it. Nothing from this contact's own project.
   - includes: a list of what a service includes that the agency sent, word for word (a « / » is a new line), with the service it was for.
   - questions: the questions the agency asked to understand what the contact needs, in the order asked, as asked.
   - declined: what the agency said it doesn't do, with its reply as written.
@@ -70,7 +70,7 @@ const readingShape = {
 };
 const readingSchema = z.object(readingShape);
 const notesSchema = z.object({
-  services: z.array(z.object({ name: z.string(), prices: z.array(z.string()) })),
+  services: z.array(z.object({ name: z.string(), prices: z.array(z.string()), about: z.string() })),
   includes: z.array(z.object({ service: z.string(), text: z.string() })),
   questions: z.array(z.string()),
   declined: z.array(z.object({ what: z.string(), reply: z.string() })),

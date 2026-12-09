@@ -49,13 +49,15 @@ export const STAGE_WORDS: Record<BackgroundStage, string> = {
 
 /**
  * What the agency's own messages in one conversation showed about how it works (stage 5a, step 2), in its words: the
- * services it named with the prices it quoted, a «що входить» list it sent, the questions it asked, what it declined
- * and how, how it offered a call, its replies to a job seeker or a vendor, its general terms (contract, payment, minimum
- * term, how the work goes: for the agency's notes), and one exchange that shows its manner. Personal data cleaned out.
+ * services it named with the prices it quoted and how it described each (`about`: what the service is, one sentence,
+ * for the service's «Коротко»; missing on notes read before it was kept), a «що входить» list it sent, the questions
+ * it asked, what it declined and how, how it offered a call, its replies to a job seeker or a vendor, its general terms
+ * (contract, payment, minimum term, how the work goes: for the agency's notes), and one exchange that shows its manner.
+ * Personal data cleaned out.
  * The import groups every conversation's notes into a draft of the agency's settings.
  */
 export interface AgencyNotes {
-  services: Array<{ name: string; prices: string[] }>;
+  services: Array<{ name: string; prices: string[]; about?: string }>;
   includes: Array<{ service: string; text: string }>;
   questions: string[];
   declined: Array<{ what: string; reply: string }>;

@@ -118,7 +118,7 @@ describe('ContactBackgroundsService.summarise', () => {
       reading: {
         ...READING.reading!,
         agencyNotes: {
-          services: [{ name: 'Ведення TikTok', prices: ['від 18 000 грн на місяць'] }],
+          services: [{ name: 'Ведення TikTok', prices: ['від 18 000 грн на місяць'], about: 'Ведемо TikTok під ключ: сценарії, зйомка, монтаж' }],
           includes: [],
           questions: ['Чим займається ваш бізнес?'],
           declined: [],
@@ -135,7 +135,7 @@ describe('ContactBackgroundsService.summarise', () => {
     expect(reader.read).toHaveBeenCalledWith(expect.anything(), { timeoutMs: 60_000, notes: true });
     const notes = JSON.parse(queries.find((q) => q.sql.startsWith('INSERT'))!.params[16] as string);
     expect(notes).toEqual({
-      services: [{ name: 'Ведення TikTok', prices: ['від 18 000 грн на місяць'] }],
+      services: [{ name: 'Ведення TikTok', prices: ['від 18 000 грн на місяць'], about: 'Ведемо TikTok під ключ: сценарії, зйомка, монтаж' }],
       includes: [],
       questions: ['Чим займається ваш бізнес?'],
       declined: [],

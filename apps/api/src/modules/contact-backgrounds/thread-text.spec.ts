@@ -129,7 +129,15 @@ describe('cleanReading', () => {
 
 describe("the agency's notes (step 2)", () => {
   const raw = (over: Partial<RawAgencyNotes> = {}): RawAgencyNotes => ({
-    services: [{ name: 'Ведення TikTok', prices: ['від 15 000 грн на місяць', 'від 15 000 грн на місяць'] }, { name: ' ', prices: [] }],
+    services: [
+      {
+        name: 'Ведення TikTok',
+        prices: ['від 15 000 грн на місяць', 'від 15 000 грн на місяць'],
+        about: '  Знімаємо   й монтуємо відео, ведемо сторінку, пишіть @taptap.jobs  ',
+      },
+      { name: 'Зйомка за день', prices: [], about: ' ' },
+      { name: ' ', prices: [] },
+    ],
     includes: [{ service: 'Ведення TikTok', text: '12 відео на місяць\nсценарії\nмонтаж' }],
     questions: ['Чим займається ваш бізнес?', 'Чим займається ваш бізнес?', 'Чи є вже акаунт?'],
     declined: [{ what: 'Сайти', reply: 'Сайти не робимо, маємо партнерів' }],
@@ -143,7 +151,11 @@ describe("the agency's notes (step 2)", () => {
 
   it('keeps the agency\'s words, cleaned of handles and names, deduped, with line breaks in a list kept', () => {
     expect(cleanNotes(raw(), [])).toEqual({
-      services: [{ name: 'Ведення TikTok', prices: ['від 15 000 грн на місяць'] }],
+      // How the agency described a service, cleaned like the rest; none when it only named it.
+      services: [
+        { name: 'Ведення TikTok', prices: ['від 15 000 грн на місяць'], about: 'Знімаємо й монтуємо відео, ведемо сторінку, пишіть [акаунт]' },
+        { name: 'Зйомка за день', prices: [] },
+      ],
       includes: [{ service: 'Ведення TikTok', text: '12 відео на місяць\nсценарії\nмонтаж' }],
       questions: ['Чим займається ваш бізнес?', 'Чи є вже акаунт?'],
       declined: [{ what: 'Сайти', reply: 'Сайти не робимо, маємо партнерів' }],
@@ -193,7 +205,7 @@ describe("the agency's notes (step 2)", () => {
       open: [],
       agencyNotes: raw(),
     };
-    expect(cleanReading(reading, []).agencyNotes?.services).toHaveLength(1);
+    expect(cleanReading(reading, []).agencyNotes?.services).toHaveLength(2);
     expect(cleanReading({ ...reading, kind: 'team' }, []).agencyNotes).toBeNull();
     expect(cleanReading({ ...reading, agencyNotes: undefined }, []).agencyNotes).toBeNull();
   });

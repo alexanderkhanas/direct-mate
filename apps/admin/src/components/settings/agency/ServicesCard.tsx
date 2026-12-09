@@ -7,10 +7,11 @@ import { AddButton, AgencyCard, CollapsibleItem, ErrorText, Hint, ItemControls, 
 /** «Послуги»: one collapsible item per service, with its other names, prices (one text), summary and «що входить». */
 export function ServicesCard({ draft, update, err, errUnder, superadmin, suggested }: CardProps) {
   const { t } = useT();
-  // New and nameless services start open; a service with an error is open.
+  // New and nameless services start open; a service with an error is open, and so is one the Direct suggested whose
+  // «Коротко» the conversations didn't give: the owner writes that sentence.
   const items = useOpenItems(
     () => draft.services.filter((s) => !s.title.trim()).map((s) => s._cid),
-    draft.services.filter((_, i) => errUnder(`services.${i}`)).map((s) => s._cid),
+    draft.services.filter((s, i) => errUnder(`services.${i}`) || (suggested(s._cid) && !s.summary.trim())).map((s) => s._cid),
   );
   const set = (i: number, patch: Partial<ServiceDraft>) => update((d) => void Object.assign(d.services[i], patch));
 
@@ -101,6 +102,9 @@ export function ServicesCard({ draft, update, err, errUnder, superadmin, suggest
                   error={err(`${path}.summary`)}
                   onChange={(e) => set(i, { summary: e.target.value })}
                 />
+                {fromDirect && !service.summary.trim() && !err(`${path}.summary`) && (
+                  <SuggestedNote>{t('agency.suggest_no_summary')}</SuggestedNote>
+                )}
                 <Hint>{t('agency.service_summary_hint')}</Hint>
               </div>
               <div>

@@ -4,7 +4,10 @@ import { cleanDraft, DRAFT_INPUT_MAX_CHARS, DRAFT_INSTRUCTIONS, hasDraftItem, no
 import type { z } from 'zod';
 
 const NOTES: AgencyNotes = {
-  services: [{ name: 'Ведення TikTok', prices: ['від 15 000 грн на місяць'] }],
+  services: [
+    { name: 'Ведення TikTok', prices: ['від 15 000 грн на місяць'], about: 'Знімаємо й монтуємо відео, ведемо сторінку' },
+    { name: 'Консультація', prices: [] },
+  ],
   includes: [{ service: 'Ведення TikTok', text: '12 відео на місяць\nсценарії' }],
   questions: ['Чим займається ваш бізнес?', 'Чи є вже акаунт?'],
   declined: [{ what: 'Сайти', reply: 'Сайти не робимо' }],
@@ -28,7 +31,9 @@ describe('notesText', () => {
     expect(used).toBe(2);
     expect(text.split('\n\n')[0].split('\n')).toEqual([
       '### Conversation 1 (a prospective client; last message 12 листопада 2026 р.)',
-      'Services: Ведення TikTok — від 15 000 грн на місяць',
+      'Services: Ведення TikTok — від 15 000 грн на місяць; Консультація',
+      // How the agency described a service, for its «Коротко»; none for one it only named.
+      'About Ведення TikTok: Знімаємо й монтуємо відео, ведемо сторінку',
       'Includes (Ведення TikTok): 12 відео на місяць / сценарії',
       'Questions: Чим займається ваш бізнес? | Чи є вже акаунт?',
       'Declined: Сайти — «Сайти не робимо»',
@@ -53,6 +58,8 @@ describe('notesText', () => {
   it('the instructions keep the agency\'s wording and invent nothing', () => {
     expect(DRAFT_INSTRUCTIONS).toContain("in the agency's own wording");
     expect(DRAFT_INSTRUCTIONS).toContain('Never invent a service, a price, a term or a reply.');
+    // «Коротко» from how the agency described the service, never made up from its name.
+    expect(DRAFT_INSTRUCTIONS).toContain('never from the name alone');
   });
 });
 

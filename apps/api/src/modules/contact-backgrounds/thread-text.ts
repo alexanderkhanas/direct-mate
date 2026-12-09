@@ -125,7 +125,7 @@ export function threadText(input: {
 
 /** The agency's notes as the model writes them: every part present, empty when the conversation doesn't show it. */
 export interface RawAgencyNotes {
-  services: Array<{ name: string; prices: string[] }>;
+  services: Array<{ name: string; prices: string[]; about?: string }>;
   includes: Array<{ service: string; text: string }>;
   questions: string[];
   declined: Array<{ what: string; reply: string }>;
@@ -174,7 +174,14 @@ export function isCleanExample(contact: string, agency: string): boolean {
 export function cleanNotes(raw: RawAgencyNotes, names: readonly string[]): AgencyNotes | null {
   const clean = (text: string | undefined, max: number) => clip(cleanText((text ?? '').replace(/[ \t]+/g, ' ').trim(), names), max);
   const services = raw.services
-    .map((s) => ({ name: clean(s.name, 80), prices: [...new Set(s.prices.map((p) => clean(p, 80)).filter(Boolean))].slice(0, 6) }))
+    .map((s) => {
+      const about = clean(s.about, 300);
+      return {
+        name: clean(s.name, 80),
+        prices: [...new Set(s.prices.map((p) => clean(p, 80)).filter(Boolean))].slice(0, 6),
+        ...(about && { about }),
+      };
+    })
     .filter((s) => s.name)
     .slice(0, 12);
   const includes = raw.includes
