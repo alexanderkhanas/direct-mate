@@ -305,12 +305,17 @@ in (XXL ≡ 2XL), so one table may hold two size systems (trousers 42–58 and j
   exchange, from its own messages only), and a finished batch groups every conversation's notes into a draft of the
   agency's settings with lines for «Нотатки агенції», a tone and examples (`settings-draft.ts`, `history_import.agency`), on the «Історія Direct» page's
   second tab («Що ми дізналися з вашого Direct», «Копіювати», each item marked when the saved settings have it). Settings
-  offers it item by item: «З вашого Direct» at the top of Послуги, Розмова, Знання й тон and Контакти
-  (`DirectSuggestions.tsx`, `directDraft.ts`): «Додати» / «Замінити» puts an item into its field unsaved, as if typed
-  (a service gets its name, other names not used elsewhere, the summary and an empty price: prices are never filled in);
-  only a reply example saves at once; «Відхилити» keeps the item's id in `history_import.agency.rejected`
-  (`POST /onboarding/history/draft/reject`, refused for a draft a read replaced: `draft_changed`). The call has no
-  field: shown only. Nothing is applied by itself.
+  prefills its fields from it (`directDraft.ts`, `AgencyDraftProvider`): the first time Послуги, Розмова or Контакти is
+  shown, what the draft has and the settings lack goes in unsaved and marked «Запропоновано AI» (services with their
+  other names not used elsewhere, the summary and the draft's current price text, `services[].priceText`, its quotes
+  shown beside; «що входить» into an empty one; declines; questions with short names; the two replies into empty
+  fields); nothing is overwritten. The menu counts what waits per section, the section says so at its top with
+  «Прибрати всі», and the bar offers «Зберегти» (leaving without it doesn't ask). The notes get the missing lines at
+  their end and an empty tone the draft's, each kept by its own Save. A Save settles the sections it carried
+  (`history_import.agency.settled`, `POST /onboarding/history/draft/settle`, refused for a draft a read replaced:
+  `draft_changed`), so nothing from this draft is suggested there again, kept or removed. Reply examples are offered
+  one by one beside the examples («Додати» saves, «Відхилити» goes into `history_import.agency.rejected`,
+  `POST /onboarding/history/draft/reject`). The call has no field: shown in the calls card.
 - Only replies a person wrote become examples: before the store connected, every shop reply; after, only those whose
   mid matches a saved `manager` message (an echo). Before the analysis call, `redact.ts` removes phones (UA and
   international), emails, cards, IBAN, Nova Poshta numbers, street addresses, participant usernames and names after a

@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronUp, Plus, Trash2, X } from '../../icons';
+import { ChevronDown, ChevronUp, Plus, Sparkles, Trash2, X } from '../../icons';
 import { Card } from '../../ui/Card';
 import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { cn } from '../../../lib/cn';
 import { useT } from '../../../i18n';
 import { LEN, fieldId, type AgencyDraft } from './draft';
+import type { Suggestion } from './directDraft';
 
 /** What every agency card gets from the group: the shared draft, its updater and the errors by path. */
 export interface CardProps {
@@ -18,6 +19,33 @@ export interface CardProps {
   errUnder: (path: string) => string | undefined;
   /** Superadmins see the generated keys. */
   superadmin: boolean;
+  /**
+   * What the draft from the Direct put in under this key and the owner hasn't saved yet: a list item by its `_cid`, a
+   * field by its path (`hiring.reply`), a service's «Що входить» as `includes:<_cid>`.
+   */
+  suggested: (key: string) => Suggestion | undefined;
+}
+
+/** «Запропоновано AI»: beside an item the draft from the Direct put in, until it is saved. */
+export function SuggestedChip() {
+  const { t } = useT();
+  return (
+    <span className="inline-flex flex-none items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-xs font-medium text-violet-700">
+      <Sparkles className="h-3 w-3" />
+      {t('agency.suggested')}
+    </span>
+  );
+}
+
+/** Under a field the draft from the Direct filled, until it is saved. */
+export function SuggestedNote({ children }: { children?: ReactNode }) {
+  const { t } = useT();
+  return (
+    <p className="mt-1 flex items-start gap-1 text-xs text-violet-700">
+      <Sparkles className="mt-px h-3 w-3 flex-none" />
+      <span>{children ?? t('agency.suggested_field')}</span>
+    </p>
+  );
 }
 
 /**
@@ -93,6 +121,7 @@ export function CollapsibleItem({
   title,
   meta,
   badge,
+  suggested,
   controls,
   error,
   children,
@@ -106,18 +135,21 @@ export function CollapsibleItem({
   meta?: string;
   /** After the meta, inside the toggle (a superadmin's key). */
   badge?: ReactNode;
+  /** The draft from the Direct put it in and it isn't saved yet: «Запропоновано AI» beside the title. */
+  suggested?: boolean;
   controls: ReactNode;
   /** The item's own error, shown folded too. */
   error?: string;
   children: ReactNode;
 }) {
   return (
-    <div className={cn('rounded-lg border', broken ? 'border-red-200' : 'border-gray-200')}>
+    <div className={cn('rounded-lg border', broken ? 'border-red-200' : suggested ? 'border-violet-200' : 'border-gray-200')}>
       <div className="flex items-center gap-2 py-1.5 pl-3 pr-1.5">
         <button type="button" aria-expanded={expanded} onClick={onToggle} className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left">
           {expanded ? <ChevronUp className="h-4 w-4 flex-none text-gray-400" /> : <ChevronDown className="h-4 w-4 flex-none text-gray-400" />}
           {index !== undefined && <span className="flex-none text-sm text-gray-400">{index + 1}.</span>}
-          <span className="max-w-[70%] flex-none truncate text-sm font-medium text-gray-900">{title}</span>
+          <span className={cn('flex-none truncate text-sm font-medium text-gray-900', suggested ? 'max-w-[50%]' : 'max-w-[70%]')}>{title}</span>
+          {suggested && <SuggestedChip />}
           {meta && <span className="min-w-0 truncate text-xs text-gray-500">{meta}</span>}
           {badge}
         </button>

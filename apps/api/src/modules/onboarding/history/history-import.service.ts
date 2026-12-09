@@ -12,7 +12,15 @@ import { AgentModelFactory } from '../../agent/model.factory';
 import { profileRunner } from '../../agent/profiles/agent-profile';
 import { LABEL_ONLY } from '../../contact-backgrounds/background-kinds';
 import { ContactBackgroundsService } from '../../contact-backgrounds/contact-backgrounds.service';
-import { cleanDraft, DRAFT_INSTRUCTIONS, draftSchema, hasDraftItem, notesText, type AgencySettingsDraft } from '../../contact-backgrounds/settings-draft';
+import {
+  cleanDraft,
+  DRAFT_INSTRUCTIONS,
+  draftSchema,
+  hasDraftItem,
+  notesText,
+  type AgencySettingsDraft,
+  type DraftPart,
+} from '../../contact-backgrounds/settings-draft';
 import {
   GraphHistoryClient,
   GraphRequestError,
@@ -392,6 +400,32 @@ export class HistoryImportService {
       ),
     );
     if (updated.length === 0) throw changed();
+    return this.get(tenantId);
+  }
+
+  /**
+   * The owner saved a part of Settings (`DRAFT_PARTS`: a section of the agency settings, the notes, the tone) while
+   * the draft's suggestions were in it: the parts join `history_import.agency.settled`, and Settings suggests nothing
+   * from this draft there again, whatever the owner kept, edited or removed. `draftedAt` names the draft the
+   * suggestions came from; a newer one (a read meanwhile) is refused (`draft_changed`) and starts over.
+   */
+  async settleDraftParts(tenantId: string, input: { draftedAt: string; parts: DraftPart[] }): Promise<HistoryImportView> {
+    const updated = returnedRows<{ tenant_id: string }>(
+      await this.dataSource.query(
+        `UPDATE tenant_onboarding
+            SET history_import = jsonb_set(history_import, '{agency,settled}', (
+                  SELECT coalesce(jsonb_agg(DISTINCT part ORDER BY part), '[]'::jsonb)
+                    FROM (SELECT jsonb_array_elements_text(coalesce(history_import->'agency'->'settled', '[]'::jsonb))
+                          UNION SELECT unnest($3::text[])) AS kept(part))),
+                updated_at = now()
+          WHERE tenant_id = $1 AND history_import->'agency'->>'draftedAt' = $2
+          RETURNING tenant_id`,
+        [tenantId, input.draftedAt, input.parts],
+      ),
+    );
+    if (updated.length === 0) {
+      throw new BadRequestException({ message: 'The draft changed: reload the page', details: { reason: 'draft_changed' } });
+    }
     return this.get(tenantId);
   }
 

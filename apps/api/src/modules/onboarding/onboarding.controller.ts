@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, Matches, MaxLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, Matches, MaxLength, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { memoryStorage } from 'multer';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -23,7 +23,7 @@ import { TestChatService } from './test-chat.service';
 import { NotesDrafterService } from './notes-drafter.service';
 import { validDraft, type NotesDraft } from './store-notes';
 import { HistoryImportService } from './history/history-import.service';
-import { DRAFT_ITEM } from '../contact-backgrounds/settings-draft';
+import { DRAFT_ITEM, DRAFT_PARTS, type DraftPart } from '../contact-backgrounds/settings-draft';
 import { DIRECT_PERMISSIONS, DirectPermissionsService, type DirectPermission } from './direct-permissions.service';
 
 class HelpDto {
@@ -87,6 +87,18 @@ export class DraftItemDto {
 
   @IsBoolean()
   rejected!: boolean;
+}
+
+export class DraftSettleDto {
+  @IsString()
+  @MaxLength(40)
+  draftedAt!: string;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(DRAFT_PARTS.length)
+  @IsIn(DRAFT_PARTS, { each: true })
+  parts!: DraftPart[];
 }
 
 class HistoryExampleDto {
@@ -252,11 +264,18 @@ export class OnboardingController {
     return this.history.reset(user.tenantId);
   }
 
-  /** «Відхилити» / «Повернути» on an item of the agency's settings draft, offered in Settings («З вашого Direct»). */
+  /** «Відхилити» / «Повернути» on a reply example of the agency's settings draft, offered in Settings. */
   @Post('history/draft/reject')
   @HttpCode(200)
   historyDraftReject(@CurrentUser() user: JwtPayload, @Body() dto: DraftItemDto) {
     return this.history.rejectDraftItem(user.tenantId, dto);
+  }
+
+  /** The owner saved parts of Settings the draft prefilled: nothing from this draft is suggested there again. */
+  @Post('history/draft/settle')
+  @HttpCode(200)
+  historyDraftSettle(@CurrentUser() user: JwtPayload, @Body() dto: DraftSettleDto) {
+    return this.history.settleDraftParts(user.tenantId, dto);
   }
 
   @Post('history/apply')

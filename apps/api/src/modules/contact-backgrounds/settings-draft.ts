@@ -8,15 +8,20 @@ import { cleanText, dayLabel, isCleanExample } from './thread-text';
  * the agency's own messages showed) grouped by one model call into services with the prices it quoted, «що входить»
  * texts, its questions, what it declines, the call, its replies to job seekers and vendors, lines for its notes (its
  * general terms), a tone paragraph and example exchanges, each with how many conversations showed it. Shown on the
- * «Історія Direct» page to copy from, and offered item by item in Settings («З вашого Direct»: «Додати» puts an item
- * into its field unsaved, «Відхилити» hides it, kept in `rejected`); nothing is applied by itself.
+ * «Історія Direct» page to copy from. Settings prefills its fields with what they don't have yet, unsaved and marked
+ * as suggested, when a section opens; the owner's Save keeps them and settles the section (`settled`), so nothing from
+ * this draft is suggested there again. Reply examples are offered one by one («Додати» saves, «Відхилити» goes into
+ * `rejected`). Nothing is saved by itself.
  */
 export interface AgencySettingsDraft {
   draftedAt: string;
   /** Conversations whose notes went into it. */
   conversations: number;
-  /** `summary`: one sentence on what the service is, for the service's «Короткий опис». Missing on older drafts. */
-  services: Array<{ name: string; aliases: string[]; prices: string[]; summary?: string; count: number }>;
+  /**
+   * `summary`: one sentence on what the service is. `priceText`: what the agency charges now, one text for the
+   * service's «Ціни», the newest conversation winning. `prices`: every quote as written. Missing on older drafts.
+   */
+  services: Array<{ name: string; aliases: string[]; prices: string[]; priceText?: string; summary?: string; count: number }>;
   includes: Array<{ service: string; text: string; count: number }>;
   /** `label`: the question's short name on the team's card. Missing on older drafts. */
   questions: Array<{ text: string; label?: string; count: number }>;
@@ -30,7 +35,16 @@ export interface AgencySettingsDraft {
   examples: Array<{ contact: string; agency: string }>;
   /** The items the owner rejected in Settings (`DRAFT_ITEM` ids); a new draft starts without. */
   rejected?: string[];
+  /** The parts of Settings the owner saved with this draft's suggestions in them (`DRAFT_PARTS`): not suggested again. */
+  settled?: string[];
 }
+
+/**
+ * The parts of Settings the draft prefills, each settled on its own Save: the three sections of the agency settings'
+ * form, and the notes and the tone, which keep their own Save.
+ */
+export const DRAFT_PARTS = ['services', 'conversation', 'contacts', 'notes', 'tone'] as const;
+export type DraftPart = (typeof DRAFT_PARTS)[number];
 
 /** What the draft call reads: the newest conversations' notes up to this many characters. */
 export const DRAFT_INPUT_MAX_CHARS = 120_000;
@@ -38,7 +52,7 @@ export const DRAFT_INPUT_MAX_CHARS = 120_000;
 export const DRAFT_INSTRUCTIONS = `You draft the settings of a marketing agency's AI assistant (the agency runs social media and makes short videos for businesses) from notes taken from its past Instagram conversations, one block per conversation, newest first. Each block says what the agency's own messages in that conversation showed: services and the prices it quoted, what a service includes, the questions it asked, what it declined, how it offered a call, its replies to job seekers and vendors, its general terms, and one example exchange. Personal data was replaced with tokens such as [ім'я].
 
 Return, in Ukrainian and in the agency's own wording:
-- services: each distinct service, merged across conversations: its usual name, other names used for it (aliases), the prices quoted as written (newest first when they differ), a summary (one sentence on what the service is, from what the agency wrote about it, in its words; empty when the notes don't say), and count = how many conversations named it.
+- services: each distinct service, merged across conversations: its usual name, other names used for it (aliases), the prices quoted as written (newest first when they differ), priceText (the service's current prices as one text for its price list, in the agency's wording: a starting price, packages or volumes a line each, what a price is for and its conditions such as the exchange rate; when conversations quote different prices, the newest conversation's win and older ones are left out; empty when it never quoted one), a summary (one sentence on what the service is, from what the agency wrote about it, in its words; empty when the notes don't say), and count = how many conversations named it.
 - includes: per service, the fullest list of what it includes that the agency sent, word for word, each « / » written as a new line, with count.
 - questions: the questions the agency asks a prospective client to understand what they need, merged, in the agency's usual order, each with a label (its short name in two or three words, up to 40 characters, such as «Ніша» or «Бюджет на місяць») and count.
 - declined: what the agency doesn't do, with its usual reply, with count.
@@ -58,7 +72,14 @@ const counted = z.object({ text: z.string(), count: z.number() });
 
 export const draftSchema = z.object({
   services: z.array(
-    z.object({ name: z.string(), aliases: z.array(z.string()), prices: z.array(z.string()), summary: z.string(), count: z.number() }),
+    z.object({
+      name: z.string(),
+      aliases: z.array(z.string()),
+      prices: z.array(z.string()),
+      priceText: z.string(),
+      summary: z.string(),
+      count: z.number(),
+    }),
   ),
   includes: z.array(z.object({ service: z.string(), text: z.string(), count: z.number() })),
   questions: z.array(z.object({ text: z.string(), label: z.string(), count: z.number() })),
@@ -128,6 +149,8 @@ export function cleanDraft(out: z.infer<typeof draftSchema>, conversations: numb
         name: clean(s.name, 80),
         aliases: [...new Set(s.aliases.map((a) => clean(a, 60)).filter(Boolean))].slice(0, 10),
         prices: [...new Set(s.prices.map((p) => clean(p, 80)).filter(Boolean))].slice(0, 6),
+        // A line each (a package, a condition), without the blank lines between.
+        priceText: clean(s.priceText.split('\n').map((line) => line.trim()).filter(Boolean).join('\n'), 800, true),
         summary: clean(s.summary, 400),
         count: count(s.count),
       }))

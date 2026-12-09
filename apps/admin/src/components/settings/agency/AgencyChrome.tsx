@@ -65,12 +65,16 @@ function Banner({ tone, title, children }: { tone: 'amber' | 'red'; title: strin
 }
 
 /**
- * The bar that saves the agency settings, at the bottom of whichever section is open while there are unsaved changes,
- * just after a save, or after a failed one. `changed`: the titles of the sections with unsaved changes.
+ * The bar that saves the agency settings, at the bottom of whichever section is open while there are unsaved changes
+ * or suggestions from the Direct in the form, just after a save, or after a failed one. `changed`: the titles of the
+ * sections with unsaved changes.
  */
 export function AgencySaveBar({ changed }: { changed: string[] }) {
   const { t } = useT();
-  const { dirty, justSaved, failed, saving, errorCount, orphans, save, cancel, reveal, setChatOpen } = useAgencyDraft();
+  const { dirty: edited, justSaved, failed, saving, errorCount, orphans, save, cancel, reveal, setChatOpen, direct } = useAgencyDraft();
+  const suggested = Object.entries(direct.inForm).filter(([, n]) => (n ?? 0) > 0);
+  const suggestedCount = suggested.reduce((sum, [, n]) => sum + (n ?? 0), 0);
+  const dirty = edited || suggestedCount > 0;
   if (!dirty && !justSaved && !failed) return null;
   return (
     <div className="sticky bottom-0 z-10 rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-lg" role="status">
@@ -80,9 +84,14 @@ export function AgencySaveBar({ changed }: { changed: string[] }) {
             ? t('agency.saved')
             : errorCount > 0
               ? t('agency.has_errors', { n: errorCount })
-              : changed.length > 0
-                ? t('agency.unsaved_in', { sections: changed.join(', ') })
-                : t('agency.unsaved')}
+              : !edited
+                ? t('agency.suggest_bar', {
+                    n: suggestedCount,
+                    sections: suggested.map(([id]) => t(`agency.sections.${id}.title`)).join(', '),
+                  })
+                : changed.length > 0
+                  ? t('agency.unsaved_in', { sections: changed.join(', ') })
+                  : t('agency.unsaved')}
         </span>
         {dirty && errorCount > 0 && (
           <Button variant="ghost" size="sm" onClick={reveal}>
@@ -97,9 +106,11 @@ export function AgencySaveBar({ changed }: { changed: string[] }) {
         )}
         {dirty && (
           <>
-            <Button variant="ghost" size="sm" onClick={cancel} disabled={saving}>
-              {t('agency.cancel')}
-            </Button>
+            {edited && (
+              <Button variant="ghost" size="sm" onClick={cancel} disabled={saving}>
+                {t('agency.cancel')}
+              </Button>
+            )}
             <Button size="sm" onClick={save} loading={saving}>
               {t('agency.save')}
             </Button>

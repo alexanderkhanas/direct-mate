@@ -114,7 +114,9 @@ export function DirectDraftCard() {
       </span>
     );
   };
-  const services = draft.services.map((s) => `${s.name}${s.aliases.length ? ` (${s.aliases.join(', ')})` : ''}: ${s.prices.join('; ') || k('no_price')}`);
+  const services = draft.services.map(
+    (s) => `${s.name}${s.aliases.length ? ` (${s.aliases.join(', ')})` : ''}: ${s.priceText?.trim() || s.prices.join('; ') || k('no_price')}`,
+  );
 
   return (
     <AgencyCard title={k('title')} description={k('desc')}>
@@ -127,10 +129,19 @@ export function DirectDraftCard() {
               <li key={i} className="text-sm text-gray-800">
                 <span className="font-medium">{s.name}</span>
                 {s.aliases.length > 0 && <span className="text-gray-500"> ({s.aliases.join(', ')})</span>}
-                {': '}
-                {s.prices.join('; ') || <span className="text-gray-400">{k('no_price')}</span>} {count(s.count)}
+                {s.priceText?.trim() ? (
+                  ' '
+                ) : (
+                  <>
+                    {': '}
+                    {s.prices.join('; ') || <span className="text-gray-400">{k('no_price')}</span>}{' '}
+                  </>
+                )}
+                {count(s.count)}
                 {status(`services:${i}`)}
+                {s.priceText?.trim() && <p className="whitespace-pre-line text-sm text-gray-700">{s.priceText}</p>}
                 {s.summary && <p className="text-xs text-gray-500">{s.summary}</p>}
+                {s.priceText?.trim() && s.prices.length > 0 && <p className="text-xs text-gray-400">{k('quotes', { prices: s.prices.join('; ') })}</p>}
               </li>
             ))}
           </ul>

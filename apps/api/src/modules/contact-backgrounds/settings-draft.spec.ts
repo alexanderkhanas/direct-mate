@@ -63,11 +63,12 @@ describe('cleanDraft', () => {
         name: 'Ведення TikTok',
         aliases: ['тікток', 'тікток', 'тт'],
         prices: ['від 15 000 грн на місяць'],
+        priceText: 'від 15 000 грн на місяць\n  Пакет «Старт»: 12 відео   — 15 000 грн\n\n\n\nОплата за курсом НБУ',
         summary: 'Ведемо TikTok під ключ: сценарії, зйомка, монтаж.',
         count: 14.6,
       },
-      { name: 'Зйомка за день', aliases: [], prices: ['від 9 000 грн'], summary: ' ', count: 40 },
-      { name: '  ', aliases: [], prices: [], summary: '', count: 1 },
+      { name: 'Зйомка за день', aliases: [], prices: ['від 9 000 грн'], priceText: ' ', summary: ' ', count: 40 },
+      { name: '  ', aliases: [], prices: [], priceText: '', summary: '', count: 1 },
     ],
     includes: [{ service: 'Ведення TikTok', text: '12 відео на місяць / сценарії / монтаж', count: 6 }],
     questions: [
@@ -93,11 +94,12 @@ describe('cleanDraft', () => {
     expect(draft.conversations).toBe(20);
     // Counts are whole and never more than the conversations read; the most shown service first.
     expect(draft.services).toEqual([
-      { name: 'Зйомка за день', aliases: [], prices: ['від 9 000 грн'], summary: '', count: 20 },
+      { name: 'Зйомка за день', aliases: [], prices: ['від 9 000 грн'], priceText: '', summary: '', count: 20 },
       {
         name: 'Ведення TikTok',
         aliases: ['тікток', 'тт'],
         prices: ['від 15 000 грн на місяць'],
+        priceText: 'від 15 000 грн на місяць\nПакет «Старт»: 12 відео — 15 000 грн\nОплата за курсом НБУ',
         summary: 'Ведемо TikTok під ключ: сценарії, зйомка, монтаж.',
         count: 15,
       },
@@ -128,7 +130,7 @@ describe('cleanDraft', () => {
         questions: [{ text: long(250), label: long(60), count: 1 }],
         declined: [{ what: long(120), reply: long(450), count: 1 }],
         jobSeekerReply: { text: long(600), count: 1 },
-        services: [{ name: 'Зйомка', aliases: [], prices: [], summary: long(500), count: 1 }],
+        services: [{ name: 'Зйомка', aliases: [], prices: [], priceText: long(900), summary: long(500), count: 1 }],
       }),
       3,
       new Date(),
@@ -139,13 +141,14 @@ describe('cleanDraft', () => {
     expect(draft.declined[0].reply).toHaveLength(400);
     expect(draft.jobSeekerReply!.text).toHaveLength(500);
     expect(draft.services[0].summary).toHaveLength(400);
+    expect(draft.services[0].priceText).toHaveLength(800);
   });
 });
 
 describe('hasDraftItem', () => {
   const draft = cleanDraft(
     {
-      services: [{ name: 'Зйомка', aliases: [], prices: [], summary: '', count: 1 }],
+      services: [{ name: 'Зйомка', aliases: [], prices: [], priceText: '', summary: '', count: 1 }],
       includes: [],
       questions: [{ text: 'Яка ніша?', label: 'Ніша', count: 1 }],
       declined: [],

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../lib/api';
 import { useT } from '../../../i18n';
@@ -6,7 +6,9 @@ import { Button } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { Input } from '../../ui/Input';
 import { Textarea } from '../../ui/Textarea';
-import { useDirectTarget } from './DirectSuggestions';
+import { useDirectPart } from './DirectSuggestions';
+import { addNoteLine, noteLinesAdded, noteLinesToAdd } from './directDraft';
+import { SuggestedNote } from './parts';
 
 /** The store config fields these cards edit, as `GET /engine/config` returns them. */
 interface StoreText {
@@ -21,8 +23,8 @@ interface StoreText {
  * keys stay). It follows the saved value only while nothing is being typed: saving the agency settings refreshes the
  * whole config, and the agency team's answers add lines to the notes, and neither may wipe what is being typed here.
  * `patch` gets the text the edit began from too (`base`): the notes send it, and the API merges the Save with what
- * changed meanwhile; `changedNotice` says so while it applies. `target`: the draft from the Direct may add lines to
- * this text, unsaved («З вашого Direct»).
+ * changed meanwhile; `changedNotice` says so while it applies. `suggest: 'notes'`: once «Знання й тон» is shown, the
+ * draft from the Direct adds the lines the notes lack at their end, unsaved and said so; the Save settles them.
  */
 function StoreTextCard({
   title,
@@ -33,7 +35,7 @@ function StoreTextCard({
   pick,
   patch,
   changedNotice,
-  target,
+  suggest,
 }: {
   title: string;
   description: string;
@@ -44,7 +46,7 @@ function StoreTextCard({
   pick: (config: StoreText) => string;
   patch: (value: string, base: string) => Record<string, unknown>;
   changedNotice?: string;
-  target?: 'notes';
+  suggest?: 'notes';
 }) {
   const { t } = useT();
   const qc = useQueryClient();
@@ -57,13 +59,30 @@ function StoreTextCard({
   /** The saved text this edit began from. */
   const [base, setBase] = useState(stored);
   const editing = value !== base;
-  useDirectTarget(target ?? null, value, setValue);
   useEffect(() => {
     if (editing) return;
     setValue(stored);
     setBase(stored);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stored]);
+
+  // The draft's lines, added once per draft when the section is first shown and the saved text is loaded. Whether any
+  // went in is kept for the Save: it settles the notes even when the owner took them all out again.
+  const direct = useDirectPart(suggest ?? null);
+  const directDraft = direct?.draft ?? null;
+  const filledFor = useRef<string | null>(null);
+  const offered = useRef(false);
+  useEffect(() => {
+    if (!direct?.opened || !directDraft || !config || filledFor.current === directDraft.draftedAt) return;
+    filledFor.current = directDraft.draftedAt;
+    setValue((current) => {
+      const lines = noteLinesToAdd(directDraft, current);
+      if (lines.length > 0) offered.current = true;
+      return lines.reduce(addNoteLine, current);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [direct?.opened, directDraft?.draftedAt, !!config]);
+  const added = directDraft && filledFor.current ? noteLinesAdded(directDraft, base, value) : 0;
 
   const save = useMutation({
     mutationFn: () => api.patch<StoreText>('/engine/config', patch(value, base)),
@@ -72,6 +91,10 @@ function StoreTextCard({
       const saved = pick(res.data);
       setValue(saved);
       setBase(saved);
+      if (offered.current) {
+        offered.current = false;
+        direct?.settle();
+      }
       return qc.invalidateQueries({ queryKey: ['store-config'] });
     },
   });
@@ -85,6 +108,7 @@ function StoreTextCard({
       ) : (
         <Input aria-label={title} value={value} onChange={(e) => setValue(e.target.value)} placeholder={placeholder} />
       )}
+      {added > 0 && <SuggestedNote>{t('agency.suggest_notes', { n: added })}</SuggestedNote>}
       {hint && <p className="text-xs text-gray-400 mt-1">{hint}</p>}
       {changedNotice && editing && stored !== base && <p className="text-xs text-amber-700 mt-2">{changedNotice}</p>}
       <div className="flex items-center gap-3 mt-4">
@@ -110,7 +134,7 @@ export function AgencyNotesCard() {
       pick={(c) => c.knowledgeDoc ?? ''}
       patch={(notes, base) => ({ knowledgeDoc: notes, knowledgeDocBase: base })}
       changedNotice={t('agency.store_notes_changed')}
-      target="notes"
+      suggest="notes"
     />
   );
 }

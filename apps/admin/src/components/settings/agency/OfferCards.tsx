@@ -71,7 +71,7 @@ export function CampaignsCard({ draft, update, err, errUnder }: CardProps) {
 }
 
 /** «Чого агенція не робить»: one folded row per item, what to reply and the partner to name. */
-export function NotOfferedCard({ draft, update, err, errUnder }: CardProps) {
+export function NotOfferedCard({ draft, update, err, errUnder, suggested }: CardProps) {
   const { t } = useT();
   const items = useOpenItems(
     () => draft.notOffered.filter((n) => !n.what.trim()).map((n) => n._cid),
@@ -89,6 +89,7 @@ export function NotOfferedCard({ draft, update, err, errUnder }: CardProps) {
               expanded={items.isOpen(item._cid)}
               onToggle={() => items.toggle(item._cid)}
               broken={!!errUnder(at)}
+              suggested={!!suggested(item._cid)}
               title={item.what.trim() || t('agency.not_offered_new')}
               meta={partner ? t('agency.not_offered_refers', { name: partner }) : ''}
               error={err(at)}

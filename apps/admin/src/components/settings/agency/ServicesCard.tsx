@@ -2,10 +2,10 @@ import { Input } from '../../ui/Input';
 import { Textarea } from '../../ui/Textarea';
 import { useT } from '../../../i18n';
 import { LEN, MAX, emptyService, fieldId, firstLine, moved, type ServiceDraft } from './draft';
-import { AddButton, AgencyCard, CollapsibleItem, ErrorText, Hint, ItemControls, TagInput, useOpenItems, type CardProps } from './parts';
+import { AddButton, AgencyCard, CollapsibleItem, ErrorText, Hint, ItemControls, SuggestedNote, TagInput, useOpenItems, type CardProps } from './parts';
 
 /** «Послуги»: one collapsible item per service, with its other names, prices (one text), summary and «що входить». */
-export function ServicesCard({ draft, update, err, errUnder, superadmin }: CardProps) {
+export function ServicesCard({ draft, update, err, errUnder, superadmin, suggested }: CardProps) {
   const { t } = useT();
   // New and nameless services start open; a service with an error is open.
   const items = useOpenItems(
@@ -19,12 +19,14 @@ export function ServicesCard({ draft, update, err, errUnder, superadmin }: CardP
       <div id={fieldId('services')} className="space-y-2">
         {draft.services.map((service, i) => {
           const path = `services.${i}`;
+          const fromDirect = suggested(service._cid);
           return (
             <CollapsibleItem
               key={service._cid}
               expanded={items.isOpen(service._cid)}
               onToggle={() => items.toggle(service._cid)}
               broken={!!errUnder(path)}
+              suggested={!!fromDirect}
               title={service.title.trim() || t('agency.service_new')}
               meta={firstLine(service.prices)}
               badge={
@@ -81,6 +83,11 @@ export function ServicesCard({ draft, update, err, errUnder, superadmin }: CardP
                   error={err(`${path}.prices`)}
                   onChange={(e) => set(i, { prices: e.target.value })}
                 />
+                {fromDirect && (
+                  <SuggestedNote>
+                    {fromDirect.quotes?.length ? t('agency.suggest_quotes', { prices: fromDirect.quotes.join('; ') }) : t('agency.suggest_no_quotes')}
+                  </SuggestedNote>
+                )}
                 <Hint>{t('agency.service_prices_hint')}</Hint>
               </div>
               <div>
@@ -106,6 +113,7 @@ export function ServicesCard({ draft, update, err, errUnder, superadmin }: CardP
                   error={err(`${path}.includesText`)}
                   onChange={(e) => set(i, { includesText: e.target.value })}
                 />
+                {!fromDirect && suggested(`includes:${service._cid}`) && <SuggestedNote />}
                 <div className="flex items-start justify-between gap-3">
                   <Hint>{t('agency.service_includes_hint')}</Hint>
                   <span className="mt-1 flex-none text-xs text-gray-400">

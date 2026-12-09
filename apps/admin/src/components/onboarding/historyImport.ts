@@ -36,8 +36,11 @@ export interface HistoryBackgroundStats {
 export interface AgencySettingsDraft {
   draftedAt: string;
   conversations: number;
-  /** `summary` is missing on drafts made before it was collected. */
-  services: Array<{ name: string; aliases: string[]; prices: string[]; summary?: string; count: number }>;
+  /**
+   * `prices`: every quote as written. `priceText`: the current prices as one text for the service's «Ціни». It and
+   * `summary` are missing on drafts made before they were collected.
+   */
+  services: Array<{ name: string; aliases: string[]; prices: string[]; priceText?: string; summary?: string; count: number }>;
   includes: Array<{ service: string; text: string; count: number }>;
   /** `label`, the question's short name, is missing on drafts made before it was collected. */
   questions: Array<{ text: string; label?: string; count: number }>;
@@ -49,9 +52,14 @@ export interface AgencySettingsDraft {
   notes?: Array<{ text: string; count: number }>;
   tone: string | null;
   examples: Array<{ contact: string; agency: string }>;
-  /** The items the owner rejected in Settings («Відхилити»), by id (`services:0`, `tone`). */
+  /** The reply examples the owner rejected in Settings («Відхилити»), by id (`examples:3`). */
   rejected?: string[];
+  /** The parts of Settings saved with this draft's suggestions in them: nothing from it is suggested there again. */
+  settled?: DraftPart[];
 }
+
+/** The parts of Settings the draft prefills, each settled by its own Save (`DRAFT_PARTS` in settings-draft.ts). */
+export type DraftPart = 'services' | 'conversation' | 'contacts' | 'notes' | 'tone';
 
 export interface HistoryImport {
   consent: boolean;
@@ -180,6 +188,20 @@ export function useRejectDraftItem() {
   return useMutation({
     mutationFn: (input: { draftedAt: string; item: string; rejected: boolean }) =>
       api.post<HistoryImportView>('/onboarding/history/draft/reject', input).then((r) => r.data),
+    onSuccess: (view) => qc.setQueryData(HISTORY_KEY, view),
+    onError: () => void qc.invalidateQueries({ queryKey: HISTORY_KEY }),
+  });
+}
+
+/**
+ * After a Save that kept a part of Settings with the draft's suggestions in it: that part is settled for the draft
+ * and suggests nothing from it again. A draft a read replaced meanwhile is refused; the page then reloads the newer one.
+ */
+export function useSettleDraft() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { draftedAt: string; parts: DraftPart[] }) =>
+      api.post<HistoryImportView>('/onboarding/history/draft/settle', input).then((r) => r.data),
     onSuccess: (view) => qc.setQueryData(HISTORY_KEY, view),
     onError: () => void qc.invalidateQueries({ queryKey: HISTORY_KEY }),
   });

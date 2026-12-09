@@ -3,14 +3,15 @@ import { Input } from '../../ui/Input';
 import { cn } from '../../../lib/cn';
 import { useT } from '../../../i18n';
 import { DEFAULT_QUESTIONS_PER_MESSAGE, LEN, MAX, emptyLink, emptyQuestion, fieldId, moved } from './draft';
-import { AddButton, AgencyCard, Check, CollapsibleItem, ErrorText, Hint, ItemControls, useOpenItems, type CardProps } from './parts';
+import { AddButton, AgencyCard, Check, CollapsibleItem, ErrorText, Hint, ItemControls, SuggestedNote, useOpenItems, type CardProps } from './parts';
+import { useAgencyDraft } from './AgencyDraftProvider';
 import { QuestionServices, questionServicesSummary } from './QuestionServices';
 
 /**
  * «Що з’ясувати в клієнта»: the questions in order, one folded row each, and beside the title how many go in one
  * message (`style.questionsPerMessage`), the number the hint repeats.
  */
-export function QuestionsCard({ draft, update, err, errUnder, superadmin }: CardProps) {
+export function QuestionsCard({ draft, update, err, errUnder, superadmin, suggested }: CardProps) {
   const { t } = useT();
   const perMessage = draft.style.questionsPerMessage ?? DEFAULT_QUESTIONS_PER_MESSAGE;
   const perMessageError = err('style.questionsPerMessage');
@@ -60,6 +61,7 @@ export function QuestionsCard({ draft, update, err, errUnder, superadmin }: Card
               expanded={items.isOpen(q._cid)}
               onToggle={() => items.toggle(q._cid)}
               broken={!!errUnder(at)}
+              suggested={!!suggested(q._cid)}
               index={i}
               title={q.label.trim() || t('agency.question_new')}
               meta={meta}
@@ -138,6 +140,8 @@ function Note({ children }: { children: string }) {
 /** «Дзвінки»: who the call is with and how long. The calendar's slot rules come with stage 4 and aren't shown. */
 export function CallsCard({ draft, update, err }: CardProps) {
   const { t } = useT();
+  // How the team offered a call in the Direct: no field takes it, so it is shown to go by.
+  const fromDirect = useAgencyDraft().direct.draft?.call?.text;
   return (
     <AgencyCard title={t('agency.calls_title')} description={t('agency.calls_desc')}>
       <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
@@ -165,6 +169,7 @@ export function CallsCard({ draft, update, err }: CardProps) {
           onChange={(e) => update((d) => void (d.call.minutes = e.target.value === '' ? '' : Number(e.target.value)))}
         />
       </div>
+      {fromDirect && <SuggestedNote>{t('agency.suggest_call', { text: fromDirect })}</SuggestedNote>}
       <Note>{t('agency.calls_note')}</Note>
     </AgencyCard>
   );

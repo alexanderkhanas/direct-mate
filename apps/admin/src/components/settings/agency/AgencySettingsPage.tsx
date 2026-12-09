@@ -17,7 +17,9 @@ import { CallsCard, LinksCard, QuestionsCard } from './ConversationCards';
 import { AnnounceAiCard, ManagerPauseCard, ReplyDelayCard, StyleCard } from './ReplyCards';
 import { HiringCard, QuietCard } from './ContactCards';
 import { AgencyNotesCard, HandoffLineCard, WelcomeLineCard } from './StoreTextCards';
-import { DirectSuggestions, DirectTargetsProvider } from './DirectSuggestions';
+import { DirectExamples, SuggestionNotice } from './DirectSuggestions';
+import { isFormPart, noteLinesToAdd, toneToSuggest } from './directDraft';
+import { Sparkles } from '../../icons';
 import { SECTION_IDS, SECTION_PATHS, resolveSection, sectionOf, type SectionId } from './sections';
 
 /**
@@ -30,9 +32,7 @@ export function AgencySettingsPage({ settings }: { settings: TenantSettings }) {
   const { selectedTenantId } = useTenantContext();
   return (
     <AgencyDraftProvider key={selectedTenantId ?? 'own'}>
-      <DirectTargetsProvider>
-        <SectionsPage settings={settings} />
-      </DirectTargetsProvider>
+      <SectionsPage settings={settings} />
     </AgencyDraftProvider>
   );
 }
@@ -47,6 +47,8 @@ interface MenuItem {
   metaLabel?: string;
   error: boolean;
   changed: boolean;
+  /** Suggestions from the Direct waiting here: in the form unsaved, or what the section gets when opened. */
+  suggested: number;
 }
 
 function SectionsPage({ settings }: { settings: TenantSettings }) {
@@ -62,6 +64,15 @@ function SectionsPage({ settings }: { settings: TenantSettings }) {
     queryKey: ['engine-config'],
     queryFn: () => api.get('/engine/config').then((r) => r.data),
   });
+  // The saved notes, for what «Знання й тон» would get from the Direct.
+  const { data: storeText } = useQuery<{ knowledgeDoc?: string | null }>({
+    queryKey: ['store-config'],
+    queryFn: () => api.get('/engine/config').then((r) => r.data),
+  });
+
+  // The section on screen: the draft from the Direct fills it the first time.
+  const { openSection } = agency;
+  useEffect(() => openSection(section), [section]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const rootRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
@@ -112,8 +123,19 @@ function SectionsPage({ settings }: { settings: TenantSettings }) {
   }, [section]);
 
   const mode = engine?.operatingMode;
+  const directDraft = agency.direct.draft;
+  const knowledgeWaiting =
+    directDraft && storeText
+      ? noteLinesToAdd(directDraft, storeText.knowledgeDoc ?? '').length + (toneToSuggest(directDraft, settings.brandTonePrompt ?? '') ? 1 : 0)
+      : 0;
   const items: MenuItem[] = SECTION_IDS.map((id) => {
-    const item: MenuItem = { id, title: t(`agency.sections.${id}.title`), error: withErrors.has(id), changed: withChanges.includes(id) };
+    const item: MenuItem = {
+      id,
+      title: t(`agency.sections.${id}.title`),
+      error: withErrors.has(id),
+      changed: withChanges.includes(id),
+      suggested: isFormPart(id) ? (agency.direct.waiting[id] ?? 0) : id === 'knowledge' ? knowledgeWaiting : 0,
+    };
     if (id === 'launch' && mode) item.meta = t(`agency.sections.mode_${mode}`);
     if (id === 'services') {
       item.meta = String(draft.services.length);
@@ -215,6 +237,7 @@ function MenuLink({ item, active }: { item: MenuItem; active: boolean }) {
       )}
     >
       <span className="min-w-0 flex-1 truncate">{item.title}</span>
+      <SuggestedCount n={item.suggested} />
       {item.meta && (
         <span className="flex-none text-xs font-normal text-gray-400" title={item.metaLabel}>
           {item.meta}
@@ -222,6 +245,20 @@ function MenuLink({ item, active }: { item: MenuItem; active: boolean }) {
       )}
       <Marker item={item} className="h-2 w-2" />
     </Link>
+  );
+}
+
+/** Beside a section's title in the menu: how many suggestions from the Direct wait there. */
+function SuggestedCount({ n }: { n: number }) {
+  const { t } = useT();
+  if (n <= 0) return null;
+  const label = t('agency.suggest_menu', { n });
+  return (
+    <span title={label} className="inline-flex flex-none items-center gap-0.5 text-xs font-medium text-violet-700">
+      <Sparkles aria-hidden className="h-3 w-3" />
+      {n}
+      <span className="sr-only">, {label}</span>
+    </span>
   );
 }
 
@@ -236,14 +273,15 @@ function TabLink({ item, active }: { item: MenuItem; active: boolean }) {
       )}
     >
       {item.title}
+      <SuggestedCount n={item.suggested} />
       {(item.error || item.changed) && <Marker item={item} className="h-1.5 w-1.5" />}
     </Link>
   );
 }
 
 /**
- * The cards of a section. The agency settings' cards share one draft; the others save on their own or at once.
- * «З вашого Direct» (the draft from the read of the Direct) opens the sections whose fields it fills.
+ * The cards of a section. The agency settings' cards share one draft; the others save on their own or at once. A
+ * section the draft from the Direct filled says so at its top; its reply examples sit beside the examples.
  */
 function SectionCards({ id, settings }: { id: SectionId; settings: TenantSettings }) {
   const { card } = useAgencyDraft();
@@ -258,7 +296,7 @@ function SectionCards({ id, settings }: { id: SectionId; settings: TenantSetting
     case 'services':
       return (
         <>
-          <DirectSuggestions section="services" />
+          <SuggestionNotice part="services" />
           <ServicesCard {...card} />
           <CampaignsCard {...card} />
           <NotOfferedCard {...card} />
@@ -268,7 +306,7 @@ function SectionCards({ id, settings }: { id: SectionId; settings: TenantSetting
     case 'conversation':
       return (
         <>
-          <DirectSuggestions section="conversation" />
+          <SuggestionNotice part="conversation" />
           <QuestionsCard {...card} />
           <CallsCard {...card} />
           <LinksCard {...card} />
@@ -278,11 +316,11 @@ function SectionCards({ id, settings }: { id: SectionId; settings: TenantSetting
     case 'knowledge':
       return (
         <>
-          <DirectSuggestions section="knowledge" />
           <AgencyNotesCard />
           <BrandToneSection settings={settings} />
           <StyleCard {...card} />
           <ExamplesSection />
+          <DirectExamples />
           <AnnounceAiCard {...card} />
           <WelcomeLineCard notSent={card.draft.style.announceAi === false} />
         </>
@@ -290,7 +328,7 @@ function SectionCards({ id, settings }: { id: SectionId; settings: TenantSetting
     case 'contacts':
       return (
         <>
-          <DirectSuggestions section="contacts" />
+          <SuggestionNotice part="contacts" />
           <QuietCard {...card} />
           <HiringCard {...card} />
         </>

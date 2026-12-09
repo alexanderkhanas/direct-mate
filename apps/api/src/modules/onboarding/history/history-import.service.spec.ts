@@ -164,6 +164,13 @@ function setup(opts: SetupOpts = {}) {
       agency.rejected = (params[3] ? [...kept, params[2] as string] : kept).sort();
       return [[{ tenant_id: params[0] }], 1];
     }
+    if (sql.includes("'{agency,settled}'")) {
+      writes.push({ sql, params });
+      const agency = row.agency as (AgencySettingsDraft & { settled?: string[] }) | null | undefined;
+      if (!agency || agency.draftedAt !== params[1]) return [[], 0];
+      agency.settled = [...new Set([...(agency.settled ?? []), ...(params[2] as string[])])].sort();
+      return [[{ tenant_id: params[0] }], 1];
+    }
     if (sql.includes('FROM tenants t')) return [{ history_import: row, instagram: opts.connected !== false }];
     if (sql.includes("jsonb_build_object('startedAt', now())")) {
       const holds = row.runId === params[1] && row.status === 'running' && row.consent;
@@ -623,6 +630,34 @@ describe('HistoryImportService', () => {
       });
     });
 
+    it('settles the parts of Settings saved with the draft in them, once each, and refuses another draft', async () => {
+      const draftedAt = '2026-12-08T10:00:00.000Z';
+      const agency = {
+        draftedAt,
+        conversations: 3,
+        services: [{ name: 'Зйомка', aliases: [], prices: [], priceText: 'від 9 000 грн', summary: '', count: 1 }],
+        includes: [],
+        questions: [],
+        declined: [],
+        call: null,
+        jobSeekerReply: null,
+        vendorReply: null,
+        notes: [],
+        tone: null,
+        examples: [],
+      } satisfies AgencySettingsDraft;
+      const t = setup({ profile: 'agency', state: { status: 'done', agency } });
+
+      await t.service.settleDraftParts('t1', { draftedAt, parts: ['services', 'contacts'] });
+      await t.service.settleDraftParts('t1', { draftedAt, parts: ['services', 'notes'] });
+      expect(t.row.agency?.settled).toEqual(['contacts', 'notes', 'services']);
+
+      await expect(t.service.settleDraftParts('t1', { draftedAt: '2026-12-01T00:00:00.000Z', parts: ['tone'] })).rejects.toMatchObject({
+        response: { details: { reason: 'draft_changed' } },
+      });
+      expect(t.row.agency?.settled).toEqual(['contacts', 'notes', 'services']);
+    });
+
     it("reads every one-to-one conversation, those nobody answered too, and keeps each as the contact's background", async () => {
       const graph = fakeGraph(Array.from({ length: 6 }, (_, i) => thread(i, { reply: i % 2 === 0 })), { groups: [3] });
       const t = setup({ profile: 'agency' });
@@ -737,7 +772,7 @@ describe('HistoryImportService', () => {
       fakeGraph(Array.from({ length: 2 }, (_, i) => thread(i)));
       const draft = {
         services: [
-          { name: 'Ведення TikTok', aliases: ['тікток'], prices: ['від 15 000 грн на місяць'], summary: 'Ведемо TikTok під ключ.', count: 2 },
+          { name: 'Ведення TikTok', aliases: ['тікток'], prices: ['від 15 000 грн на місяць'], priceText: 'від 15 000 грн на місяць', summary: 'Ведемо TikTok під ключ.', count: 2 },
         ],
         includes: [],
         questions: [{ text: 'Чим займається ваш бізнес?', label: 'Ніша', count: 2 }],
@@ -779,7 +814,7 @@ describe('HistoryImportService', () => {
       expect(t.row.agency).toMatchObject({
         conversations: 1,
         services: [
-          { name: 'Ведення TikTok', aliases: ['тікток'], prices: ['від 15 000 грн на місяць'], summary: 'Ведемо TikTok під ключ.', count: 1 },
+          { name: 'Ведення TikTok', aliases: ['тікток'], prices: ['від 15 000 грн на місяць'], priceText: 'від 15 000 грн на місяць', summary: 'Ведемо TikTok під ключ.', count: 1 },
         ],
         questions: [{ text: 'Чим займається ваш бізнес?', label: 'Ніша', count: 1 }],
         call: null,

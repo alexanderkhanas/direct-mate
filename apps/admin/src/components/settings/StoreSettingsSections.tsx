@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Plus, Trash2 } from '../icons';
 import { api } from '../../lib/api';
 import { TenantSettings, ManagerExample } from '../../types';
@@ -9,7 +9,9 @@ import { Textarea } from '../ui/Textarea';
 import { Input } from '../ui/Input';
 import { LoadingState } from '../ui/Spinner';
 import { useT } from '../../i18n';
-import { useDirectTarget } from './agency/DirectSuggestions';
+import { useDirectPart } from './agency/DirectSuggestions';
+import { toneToSuggest } from './agency/directDraft';
+import { SuggestedNote } from './agency/parts';
 
 /*
  * Store settings forms of the Settings page. Each loads its own data and saves
@@ -20,16 +22,37 @@ export function BrandToneSection({ settings }: { settings: TenantSettings }) {
   const { t } = useT();
   const qc = useQueryClient();
   const [brandTone, setBrandTone] = useState(settings.brandTonePrompt ?? '');
-  // An agency store's Settings may fill it from the draft of its Direct («З вашого Direct»), unsaved.
-  useDirectTarget('tone', brandTone, setBrandTone);
 
   useEffect(() => {
     setBrandTone(settings.brandTonePrompt ?? '');
   }, [settings.brandTonePrompt]);
 
+  // An agency store's Settings: an empty tone gets the draft's from the Direct once «Знання й тон» is shown, unsaved;
+  // the Save settles it. Nothing for a shop.
+  const direct = useDirectPart('tone');
+  const directDraft = direct?.draft ?? null;
+  const filledFor = useRef<string | null>(null);
+  const [suggested, setSuggested] = useState<string | null>(null);
+  useEffect(() => {
+    if (!direct?.opened || !directDraft || filledFor.current === directDraft.draftedAt) return;
+    filledFor.current = directDraft.draftedAt;
+    const tone = toneToSuggest(directDraft, settings.brandTonePrompt ?? '');
+    if (tone) {
+      setBrandTone(tone);
+      setSuggested(tone);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [direct?.opened, directDraft?.draftedAt]);
+
   const save = useMutation({
     mutationFn: () => api.patch('/settings', { brandTone }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['settings'] }),
+    onSuccess: () => {
+      if (suggested) {
+        setSuggested(null);
+        direct?.settle();
+      }
+      return qc.invalidateQueries({ queryKey: ['settings'] });
+    },
   });
 
   return (
@@ -41,6 +64,7 @@ export function BrandToneSection({ settings }: { settings: TenantSettings }) {
         rows={4}
         placeholder={t('settings_ext.brand_tone_placeholder')}
       />
+      {suggested && brandTone.trim() && <SuggestedNote>{t('agency.suggest_tone')}</SuggestedNote>}
       <div className="flex items-center gap-3 mt-3">
         <Button onClick={() => save.mutate()} loading={save.isPending} size="sm">
           {t('common.save')}

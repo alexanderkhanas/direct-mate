@@ -2,7 +2,7 @@ import { Input } from '../../ui/Input';
 import { Textarea } from '../../ui/Textarea';
 import { useT } from '../../../i18n';
 import { LEN, fieldId } from './draft';
-import { AgencyCard, Hint, type CardProps } from './parts';
+import { AgencyCard, Hint, SuggestedNote, type CardProps } from './parts';
 import { ContactLists } from './ContactLists';
 
 /**
@@ -34,7 +34,7 @@ export function QuietCard({ draft, update, err }: CardProps) {
 }
 
 /** «Кандидати і підрядники»: the form link and the two fixed replies. */
-export function HiringCard({ draft, update, err }: CardProps) {
+export function HiringCard({ draft, update, err, suggested }: CardProps) {
   const { t } = useT();
   return (
     <AgencyCard title={t('agency.hiring_title')} description={t('agency.hiring_desc')}>
@@ -58,6 +58,7 @@ export function HiringCard({ draft, update, err }: CardProps) {
         error={err('hiring.reply')}
         onChange={(e) => update((d) => void (d.hiring.reply = e.target.value))}
       />
+      {suggested('hiring.reply') && <SuggestedNote />}
       <Textarea
         id={fieldId('vendor.reply')}
         label={t('agency.vendor_reply')}
@@ -68,6 +69,7 @@ export function HiringCard({ draft, update, err }: CardProps) {
         error={err('vendor.reply')}
         onChange={(e) => update((d) => void (d.vendor.reply = e.target.value))}
       />
+      {suggested('vendor.reply') && <SuggestedNote />}
     </AgencyCard>
   );
 }
