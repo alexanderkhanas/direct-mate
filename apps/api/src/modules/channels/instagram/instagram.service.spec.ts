@@ -44,6 +44,9 @@ function setup(opts: {
   pausedFromCheck?: number;
   /** A text stopped part-way had this many parts out already. */
   partsOutWhenStopped?: number;
+  /** Hybrid mode: what `ReplyDraftsService.next` says this conversation needs, and what sending a draft returns. */
+  nextStep?: { do: 'run' } | { do: 'idle' } | { do: 'revise'; draftId: string } | { do: 'send'; draftId: string } | { do: 'wait'; until: Date };
+  sendDraft?: TurnRunResult;
 } = {}) {
   const queries: Array<{ sql: string; params: unknown[] }> = [];
   const savedMids = new Set<string>();
@@ -95,7 +98,10 @@ function setup(opts: {
     messageText: jest.fn(async (_t: string, mid: string) => (mid === 'bot-mid' ? 'Сорочка льон — 3300 грн' : null)),
     pruneSentIds: jest.fn(),
   };
-  const runner = { run: jest.fn(async () => opts.run ?? runResult()) };
+  const runner = {
+    run: jest.fn(async (_input: Record<string, unknown>) => opts.run ?? runResult()),
+    sendDraft: jest.fn(async (_input: Record<string, unknown>) => opts.sendDraft ?? runResult()),
+  };
   const telegram = { notifyHandoff: jest.fn(async () => undefined) };
   const learning = { recordCustomerMessage: jest.fn(), recordBotAnalysis: jest.fn(), recordManagerReply: jest.fn() };
   const media = {
@@ -109,6 +115,13 @@ function setup(opts: {
   const voice = { startForMessage: jest.fn() };
   const engagement = { managerReplied: jest.fn(async () => ({ pauseMs: 6 * 60 * 60 * 1000, asked: true })) };
   const teamQuestions = { managerWrote: jest.fn(async (_tenantId: string, _conversationId: string) => 1) };
+  const replyDrafts = {
+    next: jest.fn(async (_tenantId: string, _conversationId: string) => opts.nextStep ?? { do: 'run' }),
+    contactWrote: jest.fn(async (_tenantId: string, _conversationId: string) => undefined),
+    managerWrote: jest.fn(async (_tenantId: string, _conversationId: string) => undefined),
+    delivered: jest.fn(async (_tenantId: string, _draftId: string, _how: string) => undefined),
+    reworkEnded: jest.fn(async (_tenantId: string, _draftId: string, _into: string) => undefined),
+  };
 
   const service = new InstagramService(
     {
@@ -150,6 +163,7 @@ function setup(opts: {
     voice as never,
     engagement as never,
     teamQuestions as never,
+    replyDrafts as never,
   );
 
   /** Wait for queued intake to finish. */
@@ -181,6 +195,7 @@ function setup(opts: {
     voice,
     engagement,
     teamQuestions,
+    replyDrafts,
     settle,
     answer,
     timerArms,
@@ -587,6 +602,16 @@ describe('InstagramService echoes', () => {
     await handle(failing, echo({ mid: 'manager-team-2', text: 'Це Оля' }));
     expect(pause).toHaveBeenCalledWith('conv1', 6 * 60 * 60 * 1000);
   });
+
+  it('drops a reply held for approval in that chat: the manager answered themselves (stage 6)', async () => {
+    const agency = setup({ profile: 'agency', operatingMode: 'hybrid' });
+    await handle(agency, echo({ mid: 'manager-hybrid', text: 'Добрий день, це Оля з агенції' }));
+    expect(agency.replyDrafts.managerWrote).toHaveBeenCalledWith('t1', 'conv1');
+
+    const shop = setup();
+    await handle(shop, echo({ mid: 'manager-shop-3', text: 'Це Оля' }));
+    expect(shop.replyDrafts.managerWrote).not.toHaveBeenCalled();
+  });
 });
 
 describe('InstagramService webhook signature', () => {
@@ -601,3 +626,104 @@ describe('InstagramService webhook signature', () => {
     expect(service.verifySignature(body, 'sha256=short')).toBe(false);
   });
 });
+
+describe('InstagramService: hybrid mode, replies wait for the team (stage 6)', () => {
+  const HYBRID = { profile: 'agency', operatingMode: 'hybrid' } as const;
+  const drafted = runResult({ status: 'drafted', messages: [] });
+
+  it('runs the turn held: its reply becomes a draft and nothing is sent', async () => {
+    const t = setup({ ...HYBRID, run: drafted });
+    await t.answer();
+    expect(t.replyDrafts.next).toHaveBeenCalledWith('t1', 'conv1');
+    expect(t.runner.run).toHaveBeenCalledWith(expect.objectContaining({ mode: 'live', source: 'instagram', hold: true, supersede: true }));
+    expect(t.runner.run.mock.calls[0][0]).not.toHaveProperty('revise');
+    expect(t.sender.sendText).not.toHaveBeenCalled();
+  });
+
+  it('leaves a waiting draft alone, and comes back for an approved one when it is due', async () => {
+    const idle = setup({ ...HYBRID, nextStep: { do: 'idle' } });
+    await idle.answer();
+    expect(idle.runner.run).not.toHaveBeenCalled();
+    expect(idle.runner.sendDraft).not.toHaveBeenCalled();
+
+    const until = new Date('2026-12-10T12:07:00Z');
+    const wait = setup({ ...HYBRID, nextStep: { do: 'wait', until } });
+    await wait.answer();
+    const armed = wait.queries.find((q) => q.sql.includes('SET reply_due_at = COALESCE(reply_due_at, $2::timestamptz)'));
+    expect(armed?.params).toEqual(['conv1', until]);
+    expect(wait.runner.run).not.toHaveBeenCalled();
+  });
+
+  it('sends an approved draft through the runner, then tells the drafts how the delivery went', async () => {
+    const t = setup({ ...HYBRID, nextStep: { do: 'send', draftId: 'd1' } });
+    await t.answer();
+    expect(t.runner.sendDraft).toHaveBeenCalledWith({ tenantId: 't1', conversationId: 'conv1', draftId: 'd1', source: 'instagram' });
+    expect(t.runner.run).not.toHaveBeenCalled();
+    expect(t.sender.sendText).toHaveBeenCalled();
+    expect(t.replyDrafts.delivered).toHaveBeenCalledWith('t1', 'd1', 'sent');
+
+    const failed = setup({ ...HYBRID, nextStep: { do: 'send', draftId: 'd1' }, sendFails: true });
+    await failed.answer();
+    expect(failed.replyDrafts.delivered).toHaveBeenCalledWith('t1', 'd1', 'failed');
+
+    const stopped = setup({ ...HYBRID, nextStep: { do: 'send', draftId: 'd1' }, pausedFromCheck: 1 });
+    await stopped.answer();
+    expect(stopped.replyDrafts.delivered).toHaveBeenCalledWith('t1', 'd1', 'paused');
+  });
+
+  it('sends nothing when the runner settled the draft itself, and retries when the conversation is busy', async () => {
+    const gone = setup({ ...HYBRID, nextStep: { do: 'send', draftId: 'd1' }, sendDraft: runResult({ status: 'skipped', messages: [] }) });
+    await gone.answer();
+    expect(gone.sender.sendText).not.toHaveBeenCalled();
+    expect(gone.replyDrafts.delivered).not.toHaveBeenCalled();
+
+    const busy = setup({ ...HYBRID, nextStep: { do: 'send', draftId: 'd1' }, sendDraft: runResult({ status: 'busy', messages: [] }) });
+    await busy.answer();
+    expect(busy.queries.some((q) => q.sql.includes('SET reply_due_at = COALESCE(reply_due_at, now() + make_interval'))).toBe(true);
+  });
+
+  it("runs the rework the team asked for, and says on its card when it ended without a reply", async () => {
+    const t = setup({ ...HYBRID, nextStep: { do: 'revise', draftId: 'd0' }, run: drafted });
+    await t.answer();
+    expect(t.runner.run).toHaveBeenCalledWith(expect.objectContaining({ hold: true, revise: { draftId: 'd0' } }));
+    expect(t.replyDrafts.reworkEnded).not.toHaveBeenCalled();
+
+    const asked = setup({ ...HYBRID, nextStep: { do: 'revise', draftId: 'd0' }, run: runResult({ status: 'silent', silentReason: 'waiting_for_team', messages: [] }) });
+    await asked.answer();
+    expect(asked.replyDrafts.reworkEnded).toHaveBeenCalledWith('t1', 'd0', 'question');
+    const silent = setup({ ...HYBRID, nextStep: { do: 'revise', draftId: 'd0' }, run: runResult({ status: 'silent', silentReason: 'team', messages: [] }) });
+    await silent.answer();
+    expect(silent.replyDrafts.reworkEnded).toHaveBeenCalledWith('t1', 'd0', 'silence');
+    const handed = setup({ ...HYBRID, nextStep: { do: 'revise', draftId: 'd0' }, run: runResult({ status: 'handed_off', messages: [] }) });
+    await handed.answer();
+    expect(handed.replyDrafts.reworkEnded).toHaveBeenCalledWith('t1', 'd0', 'handoff');
+  });
+
+  it("never sends unapproved for a profile that can't hold replies, whatever the store's mode says", async () => {
+    const shop = setup({ profile: 'shop', operatingMode: 'hybrid' });
+    await shop.answer();
+    expect(shop.runner.run).not.toHaveBeenCalled();
+    expect(shop.replyDrafts.next).not.toHaveBeenCalled();
+    expect(shop.sender.sendText).not.toHaveBeenCalled();
+  });
+
+  it("marks the held draft stale when the contact writes again, and waits 30 s for a burst unless the store set its own", async () => {
+    const t = setup(HYBRID);
+    await t.service.handleWebhook(inbound({ mid: 'm1', text: 'І ще питання' }));
+    await t.settle();
+    expect(t.replyDrafts.contactWrote).toHaveBeenCalledWith('t1', 'conv1');
+    expect(t.queries.find((q) => q.sql.includes('SET reply_due_at = now() + make_interval'))?.params).toEqual(['conv1', 30]);
+
+    const own = setup({ ...HYBRID, agencyConfig: { engagement: { replyDelaySeconds: 45, replyDelayMinutes: { min: 2, max: 15 } } } });
+    await own.service.handleWebhook(inbound({ mid: 'm1', text: 'Привіт' }));
+    await own.settle();
+    // The draft is built after the short wait; the 2–15 minutes decide when an approved reply may go.
+    expect(own.queries.find((q) => q.sql.includes('SET reply_due_at'))?.params).toEqual(['conv1', 45]);
+
+    const active = setup({ profile: 'agency', operatingMode: 'active' });
+    await active.service.handleWebhook(inbound({ mid: 'm1', text: 'Привіт' }));
+    await active.settle();
+    expect(active.replyDrafts.contactWrote).not.toHaveBeenCalled();
+  });
+});
+

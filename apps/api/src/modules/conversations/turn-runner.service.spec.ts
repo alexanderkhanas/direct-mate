@@ -10,7 +10,7 @@ import type { EngagementDecision } from './engagement/engagement.service';
 
 const SETTINGS = {
   profile: 'shop',
-  welcomeLine: 'Вітаю, з вами AI-асистент',
+  welcomeLine: 'Вітаю, з вами AI-асистент' as string | null,
   handoffAnnounce: 'Передаю менеджеру.',
   operatingMode: 'active',
   directRead: true,
@@ -81,6 +81,15 @@ function setup(opts: {
   chats?: string[];
   /** «/stop» arrived while the turn was running: the store reads as paused when the runner asks again. */
   stoppedMidTurn?: boolean;
+  /**
+   * Hybrid mode: what keeping a draft returns (`created: null`: the rework's draft is gone), what a rework is given
+   * (`revision: null`: no such draft), and the approved draft `sendDraft` claims (none: it is gone).
+   */
+  drafts?: {
+    created?: null;
+    revision?: { reply: string; feedback: string[]; round: number } | null;
+    claimed?: { id: string; mode: 'live' | 'demo'; outcome: Record<string, unknown>; approvedBy: string | null; round: number; traceId: string | null };
+  };
 } = {}) {
   const queries: string[] = [];
   const dataSource = {
@@ -179,6 +188,17 @@ function setup(opts: {
     noticeFailure: jest.fn(async (_failure: Record<string, unknown>) => undefined),
   };
 
+  const replyDrafts = {
+    create: jest.fn(async (input: Record<string, unknown>) =>
+      opts.drafts?.created === null ? null : { id: 'd1', round: input.replacesId ? 1 : 0, card: 'card' },
+    ),
+    revision: jest.fn(async (_tenantId: string, _draftId: string) =>
+      opts.drafts?.revision === null ? null : (opts.drafts?.revision ?? { reply: 'Перша чернетка', feedback: ['коротше'], round: 0 }),
+    ),
+    claimForSend: jest.fn(async (_tenantId: string, _draftId: string) => opts.drafts?.claimed ?? null),
+    delivered: jest.fn(async (_tenantId: string, _draftId: string, _how: string) => undefined),
+  };
+
   const runner = new TurnRunner(
     dataSource as never,
     conversations as never,
@@ -199,10 +219,12 @@ function setup(opts: {
     leads as never,
     engagement as never,
     teamQuestions as never,
+    replyDrafts as never,
   );
   const run = (mode: TurnMode = 'demo', extra: Partial<Parameters<TurnRunner['run']>[0]> = {}) =>
     runner.run({ tenantId: 't1', conversationId: 'c1', mode, source: 'simulator_cli', ...extra });
-  return { run, queries, saved, conversations, agent, drafts, telegram, traces, subscriptions, contentMedia, voice, media, order, contentLinks, contentQuestions, leads, engagement, teamQuestions };
+  const sendDraft = (draftId = 'd1') => runner.sendDraft({ tenantId: 't1', conversationId: 'c1', draftId, source: 'instagram' });
+  return { run, sendDraft, queries, saved, conversations, agent, drafts, telegram, traces, subscriptions, contentMedia, voice, media, order, contentLinks, contentQuestions, leads, engagement, teamQuestions, replyDrafts, history };
 }
 
 describe('TurnRunner: evidence for content links', () => {
@@ -1169,5 +1191,234 @@ describe('TurnRunner: a complaint is a silent handoff (stage 3e)', () => {
       agent: agentResult({ reply: 'Договір надішле менеджер.', handoff: { reason: 'needs_person', summaryForManager: null } }),
     });
     expect((await agency.run('demo')).messages.map((m) => m.kind)).toEqual(['reply', 'handoff_announce']);
+  });
+});
+
+describe('TurnRunner: hybrid mode, a reply held for approval (stage 6)', () => {
+  const AGENCY = { profile: 'agency', operatingMode: 'hybrid', welcomeLine: null as string | null };
+  const SUBMIT: StagedEffect = { type: 'submit_lead', briefId: 'b1' };
+  const DETAILS: StagedEffect = { type: 'send_text', purpose: 'service_details', key: 'tiktok', text: 'Що входить у TikTok:\n— 12 відео' };
+  const held = (extra: Parameters<TurnRunner['run']>[0] extends infer I ? Partial<I> : never = {}) => ({ hold: true, ...extra });
+
+  it('keeps the reply as a draft: nothing saved, committed or sent, and the trace says draft', async () => {
+    const t = setup({
+      settings: AGENCY,
+      agent: agentResult({ reply: 'Вітаю! Передали вашу заявку команді.', effects: [SUBMIT, DETAILS] }),
+      history: [{ role: 'customer', text: 'Скільки коштує TikTok?' }],
+    });
+    const result = await t.run('live', held());
+    expect(result).toMatchObject({ status: 'drafted', messages: [], handoff: null, draft: { id: 'd1', round: 0, card: 'card' } });
+    expect(t.saved).toEqual([]);
+    expect(t.leads.submit).not.toHaveBeenCalled();
+    expect(t.telegram.notifyLead).not.toHaveBeenCalled();
+    expect(t.replyDrafts.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: 't1',
+        conversationId: 'c1',
+        customerId: 'u1',
+        mode: 'live',
+        contactWords: 'Скільки коштує TikTok?',
+        reply: 'Вітаю! Передали вашу заявку команді.',
+        extras: ['Окремим повідомленням: «Що входить у TikTok:» і далі за списком.', 'Разом із відповіддю команда отримає заявку.'],
+        replacesId: null,
+        delaySeconds: null,
+      }),
+    );
+    // What `sendDraft` commits later: the reply and the staged effects.
+    const stored = t.replyDrafts.create.mock.calls[0][0].outcome as { reply: string; agentResult: AgentTurnResult };
+    expect(stored.reply).toBe('Вітаю! Передали вашу заявку команді.');
+    expect(stored.agentResult.effects).toEqual([SUBMIT, DETAILS]);
+    expect(t.traces.persistAgentTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        decision: 'draft',
+        draft: { id: 'd1', round: 0 },
+        messages: [
+          { kind: 'reply', text: 'Вітаю! Передали вашу заявку команді.' },
+          { kind: 'service_details', text: 'Що входить у TikTok:\n— 12 відео' },
+        ],
+      }),
+    );
+  });
+
+  it("draws the store's reply delay for the draft, and says when the welcome line would go first", async () => {
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      const t = setup({
+        settings: { ...AGENCY, welcomeLine: 'Вітаю, з вами AI-асистент', agencyConfig: { engagement: { replyDelayMinutes: { min: 2, max: 15 } } } },
+      });
+      await t.run('live', held());
+      const input = t.replyDrafts.create.mock.calls[0][0];
+      expect(input.delaySeconds).toBe(120);
+      expect(input.extras).toEqual(['Перед відповіддю піде вітальний рядок.']);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it('sends the contact nothing for a handoff: the team is notified and answers', async () => {
+    const t = setup({
+      settings: AGENCY,
+      botReplied: true,
+      agent: agentResult({ reply: 'Зараз покличу менеджера.', handoff: { reason: 'needs_person', summaryForManager: 'Просить людину' } }),
+    });
+    const result = await t.run('live', held());
+    expect(result).toMatchObject({ status: 'handed_off', messages: [] });
+    expect(t.saved).toEqual([]);
+    expect(t.replyDrafts.create).not.toHaveBeenCalled();
+    expect(t.conversations.escalate).toHaveBeenCalledWith('c1', 'needs_person');
+    expect(t.telegram.notifyHandoff).toHaveBeenCalled();
+  });
+
+  it('commits a silent question to the team as in active mode: there is nothing to approve', async () => {
+    const t = setup({
+      settings: AGENCY,
+      botReplied: true,
+      agent: agentResult({
+        reply: null,
+        effects: [{ type: 'ask_team', about: 'agency', question: 'Чи ведемо LinkedIn?' }],
+        waiting: { reason: 'waiting_for_team' },
+      }),
+    });
+    const result = await t.run('live', held());
+    expect(result).toMatchObject({ status: 'silent', silentReason: 'waiting_for_team', messages: [] });
+    expect(t.teamQuestions.ask).toHaveBeenCalled();
+    expect(t.replyDrafts.create).not.toHaveBeenCalled();
+  });
+
+  it('says in the draft which team answers the reply passes on, and marks none passed on yet', async () => {
+    const t = setup({
+      settings: AGENCY,
+      botReplied: true,
+      team: { unrelayed: [{ id: 'q3', number: 3 }] },
+      history: [{ role: 'customer', text: 'Ви ведете LinkedIn?' }, { role: 'assistant', text: 'Уточнюємо.' }],
+    });
+    await t.run('live', held());
+    expect(t.replyDrafts.create.mock.calls[0][0].extras).toEqual(['У відповіді: те, що команда відповіла на питання №3.']);
+    expect(t.teamQuestions.markRelayed).not.toHaveBeenCalled();
+  });
+
+  it('a dry run holds nothing: learning mode drafts as before', async () => {
+    const t = setup({ settings: { ...AGENCY, operatingMode: 'learning' } });
+    expect((await t.run('dry_run', held())).status).toBe('replied');
+    expect(t.replyDrafts.create).not.toHaveBeenCalled();
+  });
+
+  it("gives a rework the draft and the team's feedback, without asking again whom to answer", async () => {
+    const t = setup({
+      settings: AGENCY,
+      drafts: { revision: { reply: 'Вітаю! Ведення TikTok від 18 000 грн.', feedback: ['без ціни', 'і коротше'], round: 1 } },
+    });
+    const result = await t.run('live', held({ revise: { draftId: 'd0' } }));
+    expect(t.replyDrafts.revision).toHaveBeenCalledWith('t1', 'd0');
+    expect(t.agent.runTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ teamFeedback: { draft: 'Вітаю! Ведення TikTok від 18 000 грн.', feedback: ['без ціни', 'і коротше'] } }),
+    );
+    // The team read the draft and wants a reply: the engagement rules aren't asked again.
+    expect(t.engagement.decide).not.toHaveBeenCalled();
+    expect(t.replyDrafts.create).toHaveBeenCalledWith(expect.objectContaining({ replacesId: 'd0' }));
+    expect(result).toMatchObject({ status: 'drafted', draft: { round: 1 } });
+  });
+
+  it('drops a rework whose draft is gone, before or after the agent ran', async () => {
+    const before = setup({ settings: AGENCY, drafts: { revision: null } });
+    expect(await before.run('live', held({ revise: { draftId: 'd0' } }))).toMatchObject({ status: 'skipped', skipReason: 'draft_gone' });
+    expect(before.agent.runTurn).not.toHaveBeenCalled();
+    // The team tapped «Не надсилати» while the rework was being written.
+    const after = setup({ settings: AGENCY, drafts: { created: null } });
+    expect(await after.run('live', held({ revise: { draftId: 'd0' } }))).toMatchObject({ status: 'skipped', skipReason: 'draft_gone' });
+    expect(after.saved).toEqual([]);
+    expect(after.traces.persistAgentTurn).toHaveBeenCalledWith(expect.objectContaining({ error: 'draft_gone' }));
+  });
+});
+
+describe('TurnRunner.sendDraft: an approved draft goes out (stage 6)', () => {
+  const AGENCY = { profile: 'agency', operatingMode: 'hybrid', welcomeLine: null as string | null };
+  const SUBMIT: StagedEffect = { type: 'submit_lead', briefId: 'b1' };
+  const claimed = (over: Record<string, unknown> = {}, mode: 'live' | 'demo' = 'live') => ({
+    id: 'd1',
+    mode,
+    outcome: {
+      reply: 'Вітаю! Передали вашу заявку команді.',
+      agentResult: agentResult({ reply: 'Вітаю! Передали вашу заявку команді.', effects: [SUBMIT] }),
+      focusMediaId: null,
+      engagement: { answer: true, rule: 'screen', verdict: 'client' },
+      relaying: [{ id: 'q3', number: 3 }],
+      ...over,
+    },
+    approvedBy: 'Оля',
+    round: 1,
+    traceId: 'trace-of-draft',
+  });
+
+  it('commits it as a live turn would have: the message saved, the lead with the team, the answer marked passed on', async () => {
+    const t = setup({ settings: AGENCY, botReplied: true, drafts: { claimed: claimed() } });
+    const result = await t.sendDraft();
+    expect(t.replyDrafts.claimForSend).toHaveBeenCalledWith('t1', 'd1');
+    expect(result).toMatchObject({ status: 'replied', committed: { leadBriefId: 'b1', teamAnswersRelayed: [3] } });
+    expect(result.messages.map((m) => m.text)).toEqual(['Вітаю! Передали вашу заявку команді.']);
+    expect(t.saved.map((m) => m.text)).toEqual(['Вітаю! Передали вашу заявку команді.']);
+    expect(t.leads.submit).toHaveBeenCalledWith('t1', 'b1');
+    expect(t.teamQuestions.markRelayed).toHaveBeenCalledWith('t1', ['q3']);
+    // The agent isn't run again, and its usage isn't counted twice: the draft's own trace holds it.
+    expect(t.agent.runTurn).not.toHaveBeenCalled();
+    expect(t.traces.persistAgentTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        decision: 'reply',
+        agentResult: null,
+        approval: { draftId: 'd1', by: 'Оля', round: 1, draftTraceId: 'trace-of-draft' },
+      }),
+    );
+    // Live: the channel sends the messages and reports how it went.
+    expect(t.replyDrafts.delivered).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing when the draft is gone, or another run holds the conversation', async () => {
+    const gone = setup({ settings: AGENCY });
+    expect(await gone.sendDraft()).toMatchObject({ status: 'skipped', skipReason: 'draft_gone', messages: [] });
+    expect(gone.saved).toEqual([]);
+    const busy = setup({ settings: AGENCY, leaseFree: false, drafts: { claimed: claimed() } });
+    expect((await busy.sendDraft()).status).toBe('busy');
+    expect(busy.replyDrafts.claimForSend).not.toHaveBeenCalled();
+  });
+
+  it("holds a live turn's gates: a paused store, a manager in the chat and a withdrawn permission close the draft unsent", async () => {
+    const cases: Array<[Parameters<typeof setup>[0], string, string]> = [
+      [{ settings: { ...AGENCY, operatingMode: 'paused' } }, 'paused', 'paused'],
+      [{ settings: AGENCY, status: ConversationStatus.HumanInControl }, 'manager', 'human_in_control'],
+      [{ settings: { ...AGENCY, directReply: false } }, 'mode', 'no_permission'],
+    ];
+    for (const [opts, how, skipReason] of cases) {
+      const t = setup({ ...opts, drafts: { claimed: claimed() } });
+      expect(await t.sendDraft()).toMatchObject({ status: 'skipped', skipReason, messages: [] });
+      expect(t.replyDrafts.delivered).toHaveBeenCalledWith('t1', 'd1', how);
+      expect(t.saved).toEqual([]);
+      expect(t.leads.submit).not.toHaveBeenCalled();
+    }
+  });
+
+  it('closes the draft paused when «/stop» arrived after it was claimed', async () => {
+    const t = setup({ settings: AGENCY, stoppedMidTurn: true, drafts: { claimed: claimed() } });
+    expect(await t.sendDraft()).toMatchObject({ status: 'skipped', skipReason: 'paused' });
+    expect(t.replyDrafts.delivered).toHaveBeenCalledWith('t1', 'd1', 'paused');
+    expect(t.saved).toEqual([]);
+  });
+
+  it('sends the contact nothing when committing it fails: a person takes over and the draft is marked failed', async () => {
+    const t = setup({ settings: AGENCY, botReplied: true, leads: { submit: new Error('db down') }, drafts: { claimed: claimed() } });
+    const result = await t.sendDraft();
+    // Not even the handoff line: nothing reaches the contact without the team in hybrid mode.
+    expect(result).toMatchObject({ status: 'handed_off', messages: [], handoff: { reason: 'lead_failed' } });
+    expect(t.saved).toEqual([]);
+    expect(t.conversations.escalate).toHaveBeenCalledWith('c1', 'lead_failed');
+    expect(t.replyDrafts.delivered).toHaveBeenCalledWith('t1', 'd1', 'failed');
+  });
+
+  it('marks a demo draft sent itself: nothing leaves the system (the simulator)', async () => {
+    const t = setup({ settings: { ...AGENCY, operatingMode: 'paused' }, botReplied: true, drafts: { claimed: claimed({}, 'demo') } });
+    const result = await t.sendDraft();
+    expect(result.status).toBe('replied');
+    expect(result.committed.leadCard).toBe('CARD');
+    expect(t.telegram.notifyLead).not.toHaveBeenCalled();
+    expect(t.replyDrafts.delivered).toHaveBeenCalledWith('t1', 'd1', 'sent');
   });
 });

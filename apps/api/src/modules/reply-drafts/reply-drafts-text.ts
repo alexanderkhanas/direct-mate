@@ -1,0 +1,179 @@
+/**
+ * The bot's words about a drafted reply in the store's Telegram chat (hybrid mode, docs/agency-agent stage 6). Plain
+ * text, no parse mode: the contact's words and the reply go in as they are. To the store's own team: «AI-агент»,
+ * never «бот».
+ */
+import type { TelegramButton } from '../notifications/telegram.service';
+import { contactLabel } from '../team-questions/team-questions-text';
+
+/** The team may ask for this many reworks of one reply; after that they send it or write themselves. */
+export const MAX_REWORKS = 5;
+
+/** What a card is built from: the draft's own row, so every state of it reads the same above its last line. */
+export interface DraftCopy {
+  contact: { fullName: string | null; username: string | null };
+  contactWords: string;
+  reply: string;
+  /** What else goes with the reply, one line each (`extraLines`). */
+  extras: string[];
+  /** 0 for the first draft, 1 for its first rework. */
+  round: number;
+}
+
+/** Where a draft is: what the card's last line says and which buttons it keeps. */
+export type CardState =
+  | { is: 'pending' }
+  /** `at`: when it will go («14:32»); null: it is going now. */
+  | { is: 'approved'; by: string | null; at: string | null }
+  | { is: 'sent'; by: string | null; at: string }
+  | { is: 'rework'; by: string | null; feedback: string }
+  | { is: 'replaced' }
+  /** The rework ended without a reply to approve. */
+  | { is: 'reworked'; into: 'silence' | 'question' | 'handoff' }
+  | { is: 'skipped'; by: string | null }
+  | { is: 'stale'; reason: 'contact_wrote' | 'team_answered' }
+  | { is: 'cancelled'; reason: 'manager' | 'paused' | 'mode' }
+  | { is: 'expired' }
+  | { is: 'failed' };
+
+const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
+
+/** A text with its line breaks kept (blank lines dropped), so a list in it still reads as one. */
+const block = (text: string, max: number) =>
+  cut(
+    text
+      .split('\n')
+      .map((line) => line.replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .join('\n'),
+    max,
+  );
+
+const oneLine = (text: string, max: number) => cut(text.replace(/\s+/g, ' ').trim(), max);
+const who = (by: string | null) => (by ? ` (${by})` : '');
+
+export const draftButton = {
+  approve: (id: string): TelegramButton => ({ text: '✅ Надіслати', data: `rd:a:${id}` }),
+  rework: (id: string): TelegramButton => ({ text: '✏️ Переробити', data: `rd:r:${id}` }),
+  skip: (id: string): TelegramButton => ({ text: '🚫 Не надсилати', data: `rd:x:${id}` }),
+};
+
+/** The buttons a card keeps in this state: all three while it waits, «Не надсилати» until an approved reply goes. */
+export function cardButtons(id: string, state: CardState): TelegramButton[][] | undefined {
+  if (state.is === 'pending') return [[draftButton.approve(id), draftButton.rework(id)], [draftButton.skip(id)]];
+  if (state.is === 'approved' && state.at) return [[draftButton.skip(id)]];
+  return undefined;
+}
+
+function stateLine(state: CardState): string {
+  switch (state.is) {
+    case 'pending':
+      return 'Щоб змінити, напишіть у відповідь на це повідомлення, що не так.';
+    case 'approved':
+      return state.at ? `✅ Схвалено${who(state.by)} · надішлю о ${state.at}` : `✅ Схвалено${who(state.by)} · надсилаю`;
+    case 'sent':
+      return `✅ Надіслано о ${state.at}${state.by ? ` · схвалено: ${state.by}` : ''}`;
+    case 'rework':
+      return `✏️ Переробляю за відгуком${who(state.by)}: «${oneLine(state.feedback, 300)}»`;
+    case 'replaced':
+      return '✏️ Замінено новою чернеткою ↓';
+    case 'reworked':
+      return state.into === 'question'
+        ? '✏️ Після відгуку AI-агент запитав команду й нічого не надсилає клієнту, поки не отримає відповідь.'
+        : state.into === 'handoff'
+          ? '✏️ Після відгуку AI-агент передав розмову менеджеру й нічого не надсилає клієнту.'
+          : '✏️ Після відгуку AI-агент нічого не надсилає клієнту.';
+    case 'skipped':
+      return `🚫 Не надіслано${who(state.by)}. AI-агент відповість, коли клієнт напише знову.`;
+    case 'stale':
+      return state.reason === 'team_answered'
+        ? '↩️ Команда відповіла на питання AI-агента: готую нову чернетку.'
+        : '↩️ Клієнт написав ще: готую нову чернетку.';
+    case 'cancelled':
+      return state.reason === 'manager'
+        ? '👤 Менеджер відповів у Direct: чернетку скасовано.'
+        : state.reason === 'paused'
+          ? '⏸ AI-агент на паузі: не надіслано.'
+          : 'ℹ️ Режим роботи змінено: чернетку скасовано.';
+    case 'expired':
+      return '⌛ Не надіслано: минуло 24 години, Instagram уже не дасть написати клієнту.';
+    case 'failed':
+      return '⚠️ Не вдалося надіслати. Напишіть клієнту в Direct.';
+  }
+}
+
+/** The card: who, what they wrote, what the AI agent would answer, what goes with it, then where the draft is. */
+export function cardText(draft: DraftCopy, state: CardState, link: string | null): string {
+  const title = draft.round > 0 ? `📝 Чернетка відповіді, варіант ${draft.round + 1}` : '📝 Чернетка відповіді';
+  const lines = [`${title} · ${contactLabel(draft.contact)}`, ''];
+  if (draft.contactWords.trim()) lines.push('Клієнт:', `«${block(draft.contactWords, 1000)}»`, '');
+  lines.push('AI-агент відповість:', `«${block(draft.reply, 1800)}»`, '');
+  if (draft.extras.length > 0) lines.push(...draft.extras, '');
+  lines.push(stateLine(state));
+  if (link) lines.push(link);
+  return lines.join('\n');
+}
+
+/** What goes out with the reply besides its text, in the team's words. */
+export function extraLines(with_: {
+  welcomeLine: boolean;
+  /** The first line of each «що входить» text sent as its own message. */
+  serviceTexts: string[];
+  lead: boolean;
+  leadUpdate: boolean;
+  /** What the agent passes on to the team about a current client. */
+  teamNote: string | null;
+  /** The team's answers this reply passes on, by the questions' numbers. */
+  answers: number[];
+}): string[] {
+  const lines: string[] = [];
+  if (with_.answers.length > 0) {
+    lines.push(`У відповіді: те, що команда відповіла на питання ${with_.answers.map((n) => `№${n}`).join(', ')}.`);
+  }
+  if (with_.welcomeLine) lines.push('Перед відповіддю піде вітальний рядок.');
+  for (const text of with_.serviceTexts) lines.push(`Окремим повідомленням: «${oneLine(text.split('\n')[0] ?? '', 80)}» і далі за списком.`);
+  if (with_.lead) lines.push('Разом із відповіддю команда отримає заявку.');
+  if (with_.leadUpdate) lines.push('Разом із відповіддю команда отримає доповнення до заявки.');
+  if (with_.teamNote) lines.push(`Разом із відповіддю команда отримає повідомлення: «${oneLine(with_.teamNote, 300)}».`);
+  return lines;
+}
+
+/** The toast a tap gets. */
+export const tapToast = {
+  approved: 'Схвалено',
+  skipped: 'Не надсилаю',
+  howToRework: 'Напишіть у відповідь на чернетку, що змінити',
+  alreadyApproved: 'Уже схвалено',
+  alreadySent: 'Уже надіслано',
+  reworking: 'Чернетку вже переробляю',
+  contactWrote: 'Клієнт щойно написав ще: готую нову чернетку',
+  notHybrid: 'AI-агент уже не в гібридному режимі: чернетку скасовано',
+  gone: 'Ця чернетка вже неактуальна',
+};
+
+/** The bot's answer to a reply written to a card. */
+export const feedbackAnswer = {
+  accepted: '✏️ Переробляю. Нова чернетка буде за хвилину.',
+  reworking: "Уже переробляю за попереднім відгуком. Допишіть цей до нової чернетки, коли вона з'явиться.",
+  sent: 'Цю відповідь уже надіслано клієнту. Щоб виправити, напишіть йому в Direct.',
+  gone: 'Ця чернетка вже неактуальна: відгук не враховано.',
+  limit: `Це вже варіант ${MAX_REWORKS + 1}. Натисніть «Надіслати», якщо він підходить, або напишіть клієнту самі в Direct.`,
+};
+
+export const reminderText = {
+  early: '⏰ Чернетка чекає вже годину: клієнт без відповіді.',
+  late: (hoursLeft: number) =>
+    `⏰ Лишилося ${hoursLeft} год, щоб відповісти клієнту: потім Instagram не дасть AI-агенту написати.`,
+};
+
+/** «14:32» in the store's timezone. */
+export function clockTime(at: Date, timezone: string): string {
+  try {
+    return new Intl.DateTimeFormat('uk-UA', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: timezone }).format(at);
+  } catch {
+    return new Intl.DateTimeFormat('uk-UA', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Europe/Kyiv' }).format(at);
+  }
+}
+
+/** The whole message stays under Telegram's limit. */
+export const cutMessage = (text: string) => (text.length > 4000 ? `${text.slice(0, 3990)}\n…` : text);

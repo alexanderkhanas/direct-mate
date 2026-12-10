@@ -24,6 +24,8 @@ export interface ScrubCounts {
   teamQuestions: number;
   /** The agency agent's messages to its team about a current client whose note and quote were cleared (stage 3e). */
   teamNotices: number;
+  /** Replies held for the team's approval (hybrid mode) that lost their text. */
+  replyDrafts: number;
   /** Facts the team gave about one lead, cleared with the lead's data (store-wide facts stay). */
   teamFacts: number;
   /** Customer records whose name, username and phone were cleared. */
@@ -88,6 +90,20 @@ export const CLEAR_TEAM_QUESTIONS = `
      SET question = NULL, contact_words = NULL, answer = NULL, updated_at = now()
    WHERE conversation_id = $1 AND tenant_id = $2
      AND (question IS NOT NULL OR contact_words IS NOT NULL OR answer IS NOT NULL)
+  RETURNING id`;
+
+/**
+ * The conversation's replies held for the team's approval (hybrid mode, stage 6) lose what the contact, the agent and
+ * the team said: the contact's quoted words, the drafted reply, what went with it, the team's feedback and the stored
+ * outcome. Status, dates, who approved and where the card went in Telegram stay. A draft still open is left: it is
+ * about to be sent, and a conversation with one isn't quiet.
+ */
+export const CLEAR_REPLY_DRAFTS = `
+  UPDATE reply_drafts
+     SET contact_words = NULL, reply_text = NULL, extras = '[]'::jsonb, feedback = NULL, outcome = NULL, updated_at = now()
+   WHERE conversation_id = $1 AND tenant_id = $2
+     AND status NOT IN ('pending', 'approved', 'rework', 'sending')
+     AND (contact_words IS NOT NULL OR reply_text IS NOT NULL OR feedback IS NOT NULL OR outcome IS NOT NULL)
   RETURNING id`;
 
 /**
@@ -221,6 +237,7 @@ export class PersonalDataScrubber {
       briefs: 0,
       teamQuestions: 0,
       teamNotices: 0,
+      replyDrafts: 0,
       teamFacts: 0,
       customers: 0,
       backgrounds: 0,
@@ -263,6 +280,7 @@ export class PersonalDataScrubber {
         counts.briefs += returnedRows(await runner.query(CLEAR_BRIEFS, [conversation.id, store.id])).length;
         counts.teamQuestions += returnedRows(await runner.query(CLEAR_TEAM_QUESTIONS, [conversation.id, store.id])).length;
         counts.teamNotices += returnedRows(await runner.query(CLEAR_TEAM_NOTICES, [conversation.id, store.id])).length;
+        counts.replyDrafts += returnedRows(await runner.query(CLEAR_REPLY_DRAFTS, [conversation.id, store.id])).length;
         counts.learningPairs += await this.scrubLearningPairs(runner, store.id, conversation.id, about);
         await runner.query(`UPDATE conversations SET personal_data_scrubbed_at = now() WHERE id = $1`, [conversation.id]);
         counts.conversations += 1;

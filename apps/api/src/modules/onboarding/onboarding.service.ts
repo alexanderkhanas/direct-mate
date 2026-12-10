@@ -136,7 +136,7 @@ export class OnboardingService {
       sizes: row.ready_chart || row.sizing_consult || row.has_ranges,
       telegram: row.telegram,
       test: !!row.tested_at,
-      live: row.operating_mode === 'active' || row.operating_mode === 'learning',
+      live: row.operating_mode === 'active' || row.operating_mode === 'hybrid' || row.operating_mode === 'learning',
     };
     // Instagram comes early: its history drafts the notes and the tone. The bot stays off until «live».
     const keys: OnboardingStepKey[] = ['products', 'instagram', 'knowledge', ...(clothing ? (['sizes'] as const) : []), 'test', 'tone', 'telegram', 'live'];
@@ -221,7 +221,7 @@ export class OnboardingService {
   private async ensureRow(tenantId: string): Promise<void> {
     await this.dataSource.query(
       `INSERT INTO tenant_onboarding (tenant_id, completed_at)
-       SELECT $1, CASE WHEN (SELECT operating_mode FROM store_configs WHERE tenant_id = $1) = 'active' THEN now() END
+       SELECT $1, CASE WHEN (SELECT operating_mode FROM store_configs WHERE tenant_id = $1) IN ('active', 'hybrid') THEN now() END
        ON CONFLICT (tenant_id) DO NOTHING`,
       [tenantId],
     );

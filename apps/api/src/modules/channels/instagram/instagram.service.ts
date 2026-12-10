@@ -24,6 +24,7 @@ import { CryptoService } from '../../../common/crypto.service';
 import { returnedRows } from '../../../common/db';
 import { igAccountOf } from '../../integrations/ig-account';
 import { InstagramCommentService } from './instagram-comment.service';
+import { ReplyDraftsService } from '../../reply-drafts/reply-drafts.service';
 import { InstagramSender, SendStoppedError, splitForInstagram } from './instagram-sender.service';
 
 interface MetaAttachment {
@@ -87,6 +88,8 @@ const POLL_MS = 1_000;
 /** Conversations answered at once; more wait for the next poll. */
 const MAX_CONCURRENT_RUNS = 10;
 /** A run that found the conversation leased tries again this much later. */
+/** How long a hybrid store waits after a contact's last message before drafting, unless it set its own delay. */
+const HYBRID_WAIT_SECONDS = 30;
 const BUSY_RETRY_SECONDS = 2;
 /** Images sent with one reply: each is its own DM, so a product list shouldn't arrive as N notifications. */
 const MAX_IMAGES_PER_MESSAGE = 4;
@@ -164,6 +167,7 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
     private readonly voice: VoiceMessagesService,
     private readonly engagement: EngagementService,
     private readonly teamQuestions: TeamQuestionsService,
+    private readonly replyDrafts: ReplyDraftsService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -335,6 +339,13 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
       this.learningObserver.recordCustomerMessage(conversation.id, text);
     }
 
+    // A reply held for the team's approval no longer answers what the contact said last (hybrid mode): its card says
+    // so at once, and the turn this message starts drafts a new one.
+    if (this.holdsReplies(settings)) {
+      await this.replyDrafts
+        .contactWrote(tenantId, conversation.id)
+        .catch((err) => this.logger.warn(`Marking the held draft of ${conversation.id} stale failed: ${(err as Error).message}`));
+    }
     const wait = this.replyDelaySeconds(settings);
     const drawn = this.drawnDelaySeconds(settings);
     if (drawn === null) {
@@ -376,7 +387,13 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
   private replyDelaySeconds(settings: AgentStoreSettings): number {
     const debounceMs = this.config.get<number>('instagram.debounceMs') ?? 5000;
     if (!profileRunner(settings.profile)?.engagement) return debounceMs / 1000;
-    return replyDelayOf(settings.agencyConfig) ?? debounceMs / 1000;
+    // In hybrid mode every turn posts a card to the team: a longer wait folds a burst into one draft.
+    return replyDelayOf(settings.agencyConfig) ?? (this.holdsReplies(settings) ? HYBRID_WAIT_SECONDS : debounceMs / 1000);
+  }
+
+  /** The store is in hybrid mode and its profile works in it: replies are held for the team's approval (stage 6). */
+  private holdsReplies(settings: AgentStoreSettings): boolean {
+    return settings.operatingMode === 'hybrid' && !!profileRunner(settings.profile)?.approval;
   }
 
   /**
@@ -523,6 +540,12 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
   private async answer(conversation: DueConversation): Promise<void> {
     try {
       const settings = await this.storeSettings.load(conversation.tenant_id);
+      if (settings.operatingMode === 'hybrid') {
+        // A profile that can't hold replies never falls back to sending them unapproved.
+        if (this.holdsReplies(settings)) await this.answerHeld(conversation);
+        else this.logger.warn(`Conversation ${conversation.id} skipped: tenant ${conversation.tenant_id} is in hybrid mode, which its profile can't run`);
+        return;
+      }
       const learning = settings.operatingMode === 'learning';
       const result = await this.turnRunner.run({
         tenantId: conversation.tenant_id,
@@ -559,6 +582,78 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
     } catch (err) {
       this.logger.error(`Answering conversation ${conversation.id} failed: ${(err as Error).message}`);
     }
+  }
+
+  /**
+   * Hybrid mode (stage 6): the reply goes out only after the team approves it in Telegram. `ReplyDraftsService.next`
+   * says what this conversation needs now: an ordinary turn whose reply is held as a draft, the rework the team asked
+   * for, the send of an approved draft whose time has come, or nothing yet. A held turn sends nothing itself: its
+   * handoffs are silent, and its reply waits in the draft.
+   */
+  private async answerHeld(conversation: DueConversation): Promise<void> {
+    const tenantId = conversation.tenant_id;
+    const step = await this.replyDrafts.next(tenantId, conversation.id);
+    if (step.do === 'idle') return;
+    if (step.do === 'wait') {
+      // Not yet: come back when the approved reply is due (or its send has ended), unless a message re-armed it sooner.
+      await this.dataSource.query(
+        `UPDATE conversations SET reply_due_at = COALESCE(reply_due_at, $2::timestamptz) WHERE id = $1`,
+        [conversation.id, step.until],
+      );
+      return;
+    }
+    if (step.do === 'send') {
+      const result = await this.turnRunner.sendDraft({
+        tenantId,
+        conversationId: conversation.id,
+        draftId: step.draftId,
+        source: 'instagram',
+      });
+      if (result.status === 'busy') {
+        await this.retrySoon(conversation.id);
+        return;
+      }
+      // Anything but a reply was settled by the runner (dropped, paused, failed): nothing to send.
+      if (result.status !== 'replied' || result.messages.length === 0) return;
+      const how = await this.deliver(conversation, result);
+      await this.replyDrafts.delivered(tenantId, step.draftId, how === 'stopped' ? 'paused' : how);
+      return;
+    }
+    const result = await this.turnRunner.run({
+      tenantId,
+      conversationId: conversation.id,
+      mode: 'live',
+      source: 'instagram',
+      supersede: !conversation.reply_rerun,
+      hold: true,
+      ...(step.do === 'revise' && { revise: { draftId: step.draftId } }),
+    });
+    if (result.status === 'busy') {
+      await this.retrySoon(conversation.id);
+      return;
+    }
+    if (result.status === 'superseded') {
+      await this.dataSource.query(
+        `UPDATE conversations SET reply_rerun = true, reply_due_at = COALESCE(reply_due_at, now()) WHERE id = $1`,
+        [conversation.id],
+      );
+      return;
+    }
+    if (conversation.reply_rerun) {
+      await this.dataSource.query(`UPDATE conversations SET reply_rerun = false WHERE id = $1`, [conversation.id]);
+    }
+    // A rework that ended without a reply to approve: its card says what the agent did instead.
+    if (step.do === 'revise' && (result.status === 'silent' || result.status === 'handed_off')) {
+      const into = result.status === 'handed_off' ? 'handoff' : result.silentReason === 'waiting_for_team' ? 'question' : 'silence';
+      await this.replyDrafts.reworkEnded(tenantId, step.draftId, into);
+    }
+  }
+
+  private async retrySoon(conversationId: string): Promise<void> {
+    await this.dataSource.query(
+      `UPDATE conversations SET reply_due_at = COALESCE(reply_due_at, now() + make_interval(secs => $2)) WHERE id = $1`,
+      [conversationId, BUSY_RETRY_SECONDS],
+    );
   }
 
   /**
@@ -752,6 +847,12 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
       await this.teamQuestions
         .managerWrote(tenantId, conversation.id)
         .catch((err) => this.logger.warn(`Closing the team question of ${conversation.id} failed: ${(err as Error).message}`));
+    }
+    // And a reply held for the team's approval is dropped: the manager answered themselves (hybrid mode, stage 6).
+    if (profileRunner(settings.profile)?.approval) {
+      await this.replyDrafts
+        .managerWrote(tenantId, conversation.id)
+        .catch((err) => this.logger.warn(`Dropping the held draft of ${conversation.id} failed: ${(err as Error).message}`));
     }
   }
 

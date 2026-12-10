@@ -14,7 +14,7 @@ import { SITE_URL } from '../../lib/site';
  * and deleting the account. The shop's Settings page lists them in one column; an agency's places them in sections.
  */
 
-type OperatingMode = 'learning' | 'active' | 'paused';
+type OperatingMode = 'learning' | 'active' | 'hybrid' | 'paused';
 
 interface StoreConfigData {
   operatingMode: OperatingMode;
@@ -26,7 +26,9 @@ interface StoreConfigData {
 
 /**
  * `agency`: under «Активний», until it is on, a reminder to fill in «Кому AI-агент не відповідає» first. The API
- * checks the agency's own requirements (`agency_config`, `telegram`) and the refusal names them.
+ * checks the agency's own requirements (`agency_config`, `telegram`) and the refusal names them. An agency store also
+ * gets «Гібридний» (stage 6): the AI agent drafts, and each reply goes out only after the team's «Надіслати» in
+ * Telegram. The API refuses it for a shop.
  */
 export function OperatingModeSection({ agency = false }: { agency?: boolean }) {
   const { t } = useT();
@@ -45,8 +47,12 @@ export function OperatingModeSection({ agency = false }: { agency?: boolean }) {
   // The API refuses to turn the bot on until the store has what it needs to answer.
   const notReady: string[] = save.isError ? ((save.error as any)?.response?.data?.error?.details?.missing ?? []) : [];
 
+  // In the order a store usually moves through them: watch, approve each reply, answer on its own.
   const modes: { value: OperatingMode; label: string; desc: string }[] = [
     { value: 'learning', label: t('operating_mode.learning'), desc: t('operating_mode.learning_desc') },
+    ...(agency || currentMode === 'hybrid'
+      ? [{ value: 'hybrid' as const, label: t('operating_mode.hybrid'), desc: t('operating_mode.hybrid_desc') }]
+      : []),
     { value: 'active', label: t('operating_mode.active'), desc: t('operating_mode.active_desc') },
     { value: 'paused', label: t('operating_mode.paused'), desc: t('operating_mode.paused_desc') },
   ];
@@ -57,7 +63,9 @@ export function OperatingModeSection({ agency = false }: { agency?: boolean }) {
       <p className="text-xs text-gray-500 mb-4">{t('operating_mode.subtitle')}</p>
       <div className="space-y-2">
         {modes.map((m) => {
-          const agencyNote = agency && m.value === 'active' && currentMode !== 'active';
+          // Before the agent first answers real contacts, in either mode that sends.
+          const sends = (mode: OperatingMode) => mode === 'active' || mode === 'hybrid';
+          const agencyNote = agency && sends(m.value) && !sends(currentMode);
           return (
             <button
               key={m.value}

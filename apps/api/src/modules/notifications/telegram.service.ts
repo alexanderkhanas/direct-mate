@@ -317,6 +317,15 @@ export class TelegramService implements OnApplicationBootstrap {
     await this.storeConfigRepo.update(storeConfig.id, {
       handoffConfig: { ...config, telegramChatIds: filtered, telegramChatId: undefined } as any,
     });
+    // Hybrid mode shows every reply to the team in Telegram first: with no chat left nobody could approve one, so
+    // the store is paused (its mode kept for when a chat is connected again).
+    if (filtered.length === 0) {
+      await this.storeConfigRepo.manager.query(
+        `UPDATE store_configs SET operating_mode = 'paused', stopped_from_mode = 'hybrid', updated_at = now()
+          WHERE tenant_id = $1 AND operating_mode = 'hybrid'`,
+        [tenantId],
+      );
+    }
   }
 
   /** A message to the founder's chat (`PLATFORM_TELEGRAM_CHAT_ID`); does nothing when unset, never throws. */

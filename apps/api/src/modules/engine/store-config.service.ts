@@ -12,8 +12,9 @@ import { profileRunner } from '../agent/profiles/agent-profile';
 import { agencyConfigState } from '../agent/profiles/agency/agency-config';
 import { returnedRows } from '../../common/db';
 import { forStore, RESUME_COMMAND, STOP_COMMAND, STOP_REMINDER_HOURS, stopText } from './store-stop-text';
+import { ReplyDraftsService } from '../reply-drafts/reply-drafts.service';
 
-export const OPERATING_MODES = ['learning', 'active', 'paused'] as const;
+export const OPERATING_MODES = ['learning', 'active', 'hybrid', 'paused'] as const;
 export type OperatingMode = (typeof OPERATING_MODES)[number];
 
 /** What a mode change did, or why it didn't happen. */
@@ -44,16 +45,19 @@ export type ProfileChange =
   | { ok: true; changed: boolean; paused: boolean; state: AgentProfileState }
   | { ok: false; reason: 'unknown_profile' | 'not_found' };
 
+/** The modes in which the store's agent sends real customers something. */
+const sends = (mode: string | null | undefined): boolean => mode === 'active' || mode === 'hybrid';
+
 /**
  * The store's operating mode: `paused`, `learning` (drafts next to the
- * manager's replies, nothing sent) or `active` (answers customers). One place
- * for the rules, used by the admin's config endpoint and by the Claude connector.
+ * manager's replies, nothing sent), `active` (answers customers) or `hybrid`
+ * (stage 6: each reply goes out only after the team approves it in Telegram).
+ * One place for the rules, used by the admin's config endpoint and by the
+ * Claude connector.
  */
 @Injectable()
 export class StoreConfigService implements OnModuleInit {
   private readonly logger = new Logger(StoreConfigService.name);
-  /** Called once a store is paused by «/stop» (a module with work in flight for it cancels that work). */
-  private readonly stopListeners: Array<(tenantId: string) => Promise<void>> = [];
 
   constructor(
     @InjectRepository(StoreConfig) private readonly configRepo: Repository<StoreConfig>,
@@ -62,6 +66,7 @@ export class StoreConfigService implements OnModuleInit {
     private readonly onboarding: OnboardingService,
     private readonly subscriptions: SubscriptionsService,
     private readonly config: ConfigService,
+    private readonly replyDrafts: ReplyDraftsService,
   ) {}
 
   /** «/stop» and «/resume» in a store's Telegram chat, with their lines in the bot's menu. */
@@ -84,15 +89,21 @@ export class StoreConfigService implements OnModuleInit {
    * profile with `mustBeReady` (the agency: Instagram, valid agency settings,
    * a Telegram chat for its lead cards) is checked for readiness even for a
    * superadmin: without them it would answer with nowhere to send a lead.
+   *
+   * `hybrid` is `active` with the team's approval before each reply: the same
+   * permission and readiness (its drafts go to the store's Telegram chat), for
+   * a profile with `approval` only (`hybrid_unavailable` otherwise). Moving
+   * between the two isn't going live again.
    */
   async applyMode(config: StoreConfig, mode: OperatingMode, opts: { skipGate?: boolean } = {}): Promise<ModeChange> {
     const profile = config.agentProfile ?? 'shop';
     const runner = profileRunner(profile);
-    if (mode === 'active' && !runner?.live) {
+    if (sends(mode) && !runner?.live) {
       return { ok: false, missing: ['profile_not_live'] };
     }
-    const wentLive = mode === 'active' && config.operatingMode !== 'active';
-    if ((mode === 'active' || mode === 'learning') && config.operatingMode !== mode && config.tenantId) {
+    if (mode === 'hybrid' && !runner?.approval) return { ok: false, missing: ['hybrid_unavailable'] };
+    const wentLive = sends(mode) && !sends(config.operatingMode);
+    if (mode !== 'paused' && config.operatingMode !== mode && config.tenantId) {
       const missing = await this.missingPermission(config.tenantId, mode);
       if (missing) return { ok: false, missing: [missing] };
     }
@@ -113,20 +124,20 @@ export class StoreConfigService implements OnModuleInit {
     if (mode === 'learning' && !config.learningStartedAt) {
       config.learningStartedAt = new Date();
       config.learningNotifiedAt = null;
-    } else if (mode === 'active') {
+    } else if (sends(mode)) {
       config.learningStartedAt = null;
       config.learningNotifiedAt = null;
     }
     return { ok: true, wentLive };
   }
 
-  private async missingPermission(tenantId: string, mode: 'active' | 'learning'): Promise<string | null> {
+  private async missingPermission(tenantId: string, mode: 'active' | 'hybrid' | 'learning'): Promise<string | null> {
     const [row]: Array<{ read: boolean; reply: boolean }> = await this.configRepo.manager.query(
       `SELECT direct_read_allowed_at IS NOT NULL AS read, direct_reply_allowed_at IS NOT NULL AS reply
          FROM tenant_settings WHERE tenant_id = $1`,
       [tenantId],
     );
-    if (mode === 'active') return row?.reply ? null : 'reply_permission';
+    if (sends(mode)) return row?.reply ? null : 'reply_permission';
     return row?.read ? null : 'read_permission';
   }
 
@@ -138,7 +149,13 @@ export class StoreConfigService implements OnModuleInit {
       void this.announceGoLive(tenantId);
     }
     // Turned on, or set to watch first: either way setup is over.
-    if (mode === 'active' || mode === 'learning') await this.onboarding.markCompleted(tenantId);
+    if (mode !== 'paused') await this.onboarding.markCompleted(tenantId);
+    // Replies held for the team's approval belong to hybrid mode: in any other mode nothing held goes out.
+    if (mode !== 'hybrid') {
+      await this.replyDrafts
+        .cancelForStore(tenantId, mode === 'paused' ? 'paused' : 'mode')
+        .catch((err) => this.logger.warn(`Cancelling held drafts of ${tenantId} failed: ${(err as Error).message}`));
+    }
   }
 
   /** Change only the mode. */
@@ -175,15 +192,11 @@ export class StoreConfigService implements OnModuleInit {
       return { stopped: false, resumable: !!config?.stoppedFromMode };
     }
     this.logger.log(`Tenant ${tenantId} paused by /stop (was ${row.was})`);
-    for (const listener of this.stopListeners) {
-      await listener(tenantId).catch((err) => this.logger.warn(`A stop listener failed: ${(err as Error).message}`));
-    }
+    // Replies held for the team's approval (hybrid mode) are dropped, and their cards say so.
+    await this.replyDrafts
+      .cancelForStore(tenantId, 'paused')
+      .catch((err) => this.logger.warn(`Cancelling held drafts of ${tenantId} failed: ${(err as Error).message}`));
     return { stopped: true, was: row.was };
-  }
-
-  /** Work to cancel when a store is paused by «/stop». Registered at startup (onModuleInit). */
-  onStop(listener: (tenantId: string) => Promise<void>): void {
-    this.stopListeners.push(listener);
   }
 
   /**
@@ -357,16 +370,18 @@ export class StoreConfigService implements OnModuleInit {
     if (!(await this.configRepo.findOne({ where: { tenantId } }))) {
       await this.configRepo.save(this.configRepo.create({ tenantId }));
     }
-    // An active store stays active only when its new agent may answer live and the store is ready for it.
+    // A store that answers customers (active or hybrid) keeps its mode only when its new agent may answer live, may
+    // work in that mode, and the store is ready for it.
     const staysActive =
       runner.live &&
-      (!runner.mustBeReady || before.operatingMode !== 'active' || (await this.readiness.check(tenantId, profile)).ready);
+      (before.operatingMode !== 'hybrid' || !!runner.approval) &&
+      (!runner.mustBeReady || !sends(before.operatingMode) || (await this.readiness.check(tenantId, profile)).ready);
     const [row] = returnedRows<{ operating_mode: OperatingMode; was: OperatingMode }>(
       await this.configRepo.manager.query(
         `WITH prev AS (SELECT operating_mode FROM store_configs WHERE tenant_id = $1 FOR UPDATE)
          UPDATE store_configs sc
             SET agent_profile = $2,
-                operating_mode = CASE WHEN NOT $3::boolean AND prev.operating_mode = 'active' THEN 'paused' ELSE prev.operating_mode END,
+                operating_mode = CASE WHEN NOT $3::boolean AND prev.operating_mode IN ('active', 'hybrid') THEN 'paused' ELSE prev.operating_mode END,
                 updated_at = now()
            FROM prev
           WHERE sc.tenant_id = $1
@@ -374,7 +389,8 @@ export class StoreConfigService implements OnModuleInit {
         [tenantId, profile, staysActive],
       ),
     );
-    const paused = row?.was === 'active' && row.operating_mode === 'paused';
+    const paused = sends(row?.was) && row?.operating_mode === 'paused';
+    if (paused) await this.replyDrafts.cancelForStore(tenantId, 'paused').catch(() => undefined);
     this.logger.log(
       `Agent profile of tenant ${tenantId}: ${before.agentProfile} → ${profile}${paused ? ', paused' : ''} (by ${by})`,
     );

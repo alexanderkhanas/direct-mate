@@ -111,6 +111,11 @@ export interface ProfileRunner {
    * cover is read when they first write (`FirstContactReader`), and the screen and the agent are given the background.
    */
   contactBackgrounds?: boolean;
+  /**
+   * The store may run in hybrid mode (stage 6): the channel holds each reply as a draft for the team's approval in
+   * Telegram (`TurnRunInput.hold`, `ReplyDraftsService`). `StoreConfigService.applyMode` refuses the mode without it.
+   */
+  approval?: boolean;
 }
 
 const AGENCY_FIRST_REPLY_NOTE =
@@ -133,6 +138,7 @@ const PROFILE_RUNNER = new Map<string, ProfileRunner>([
       firstReplyNote: AGENCY_FIRST_REPLY_NOTE,
       announceSwitch: true,
       contactBackgrounds: true,
+      approval: true,
     },
   ],
 ]);

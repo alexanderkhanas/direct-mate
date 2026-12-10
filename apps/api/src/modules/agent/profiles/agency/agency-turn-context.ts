@@ -121,6 +121,8 @@ export function buildAgencyTurnContext(opts: {
   team?: TeamContext;
   /** The contact's earlier conversation, from before the agent joined (stage 5a). */
   background?: ContactBackgroundView | null;
+  /** Hybrid mode (stage 6): the reply drafted for these messages and what the team said about it, oldest first. */
+  review?: { draft: string; feedback: string[] } | null;
 }): string {
   const { brief, earlier, config } = opts;
   const date = (d: Date | null) => dayOf(d, opts.timezone);
@@ -154,5 +156,20 @@ export function buildAgencyTurnContext(opts: {
   }
   if (opts.team) lines.push(...teamLines(opts.team, date));
   for (const note of opts.notes) lines.push(`- ${note}`);
+  if (opts.review) lines.push(...reviewLines(opts.review));
   return lines.join('\n');
+}
+
+/**
+ * The team's feedback on the drafted reply, last in the context so it is the freshest thing the agent reads. Each
+ * text is flattened to one line, so it can't pass for another line of the context.
+ */
+function reviewLines(review: { draft: string; feedback: string[] }): string[] {
+  const flat = (text: string) => text.replace(/\s+/g, ' ').trim();
+  const said = review.feedback.map((f, i) => (review.feedback.length > 1 ? `${i + 1}) «${flat(f)}»` : `«${flat(f)}»`)).join(' ');
+  return [
+    `- The team read the reply you drafted for these messages and asked for changes. It was NOT sent: the contact hasn't seen it. Your draft: «${flat(review.draft)}».`,
+    `- The team's feedback${review.feedback.length > 1 ? ', oldest first (the last one is about your latest draft)' : ''}: ${said}. ` +
+      'Write the reply again as «When the team reviews your reply» says.',
+  ];
 }

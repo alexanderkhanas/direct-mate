@@ -2,11 +2,14 @@ import { StoreConfigService } from './store-config.service';
 import type { StoreConfig } from './entities/store-config.entity';
 import { DEMO_AGENCY_CONFIG } from '../../scripts/seed/knowledge/demo-agency';
 
+/** Held drafts (hybrid mode): nothing to cancel in these tests. */
+const DRAFTS = { cancelForStore: jest.fn(async () => 0) };
+
 /** The mode rules with the permissions granted, and the store as ready as `readiness` says. */
 function setup(readiness: { ready: boolean; missing: string[] } = { ready: true, missing: [] }) {
   const configRepo = { manager: { query: jest.fn(async () => [{ read: true, reply: true }]) } };
   const check = { check: jest.fn(async (_tenantId: string, _profile?: string) => readiness) };
-  const service = new StoreConfigService(configRepo as never, check as never, {} as never, {} as never, {} as never, {} as never);
+  const service = new StoreConfigService(configRepo as never, check as never, {} as never, {} as never, {} as never, {} as never, DRAFTS as never);
   const config = (agentProfile: string | undefined, operatingMode: StoreConfig['operatingMode'] = 'paused') =>
     ({ tenantId: 't1', agentProfile, operatingMode, learningStartedAt: null, learningNotifiedAt: null }) as StoreConfig;
   return { service, config, readiness: check };
@@ -52,6 +55,34 @@ describe('StoreConfigService.applyMode and the agent profile', () => {
     expect(await service.applyMode(config('shop'), 'active')).toEqual({ ok: false, missing: ['products'] });
   });
 
+  it('turns on hybrid mode for an agency store like active: ready and with the reply permission (stage 6)', async () => {
+    const { service, config, readiness } = setup();
+    const agency = config('agency');
+    expect(await service.applyMode(agency, 'hybrid')).toEqual({ ok: true, wentLive: true });
+    expect(agency.operatingMode).toBe('hybrid');
+    expect(readiness.check).toHaveBeenCalledWith('t1', 'agency');
+
+    const notReady = setup({ ready: false, missing: ['telegram'] });
+    expect(await notReady.service.applyMode(notReady.config('agency'), 'hybrid', { skipGate: true })).toEqual({ ok: false, missing: ['telegram'] });
+  });
+
+  it("refuses hybrid mode for a profile that can't hold replies: a shop", async () => {
+    const { service, config, readiness } = setup();
+    const shop = config('shop');
+    expect(await service.applyMode(shop, 'hybrid')).toEqual({ ok: false, missing: ['hybrid_unavailable'] });
+    expect(shop.operatingMode).toBe('paused');
+    expect(readiness.check).not.toHaveBeenCalled();
+  });
+
+  it('moves between active and hybrid without going live again', async () => {
+    const { service, config, readiness } = setup({ ready: false, missing: ['telegram'] });
+    const agency = config('agency', 'active');
+    expect(await service.applyMode(agency, 'hybrid')).toEqual({ ok: true, wentLive: false });
+    expect(await service.applyMode(agency, 'active')).toEqual({ ok: true, wentLive: false });
+    // The store was ready when it went live; it isn't checked again.
+    expect(readiness.check).not.toHaveBeenCalled();
+  });
+
   it("refuses a profile this build doesn't know", async () => {
     const { service, config } = setup();
     expect(await service.applyMode(config('florist'), 'active')).toEqual({ ok: false, missing: ['profile_not_live'] });
@@ -75,7 +106,7 @@ function switchSetup(
     if (sql.includes('UPDATE store_configs')) {
       const was = store!.operating_mode;
       store!.agent_profile = params[1] as string;
-      if (!params[2] && was === 'active') store!.operating_mode = 'paused';
+      if (!params[2] && (was === 'active' || was === 'hybrid')) store!.operating_mode = 'paused';
       return [[{ operating_mode: store!.operating_mode, was }], 1];
     }
     return [];
@@ -87,7 +118,7 @@ function switchSetup(
     save: jest.fn(async (r) => r),
   };
   const readiness = { check: jest.fn(async (_tenantId: string, _profile?: string) => ready) };
-  const service = new StoreConfigService(configRepo as never, readiness as never, {} as never, {} as never, {} as never, {} as never);
+  const service = new StoreConfigService(configRepo as never, readiness as never, {} as never, {} as never, {} as never, {} as never, DRAFTS as never);
   return { service, statements, configRepo, readiness };
 }
 
@@ -124,6 +155,15 @@ describe('StoreConfigService: the agent profile switch', () => {
     expect(updates).toHaveLength(1);
     expect(updates[0].params).toEqual(['t1', 'agency', false]);
     expect(updates[0].sql).toContain("THEN 'paused'");
+  });
+
+  it("pauses a store in hybrid mode switched to a profile that can't hold replies", async () => {
+    const { service, statements } = switchSetup({ agent_profile: 'agency', operating_mode: 'hybrid' }, { ready: true, missing: [] });
+    const change = await service.setAgentProfile('t1', 'shop', 'admin@dm');
+    expect(change).toMatchObject({ ok: true, changed: true, paused: true });
+    const update = statements.find((s) => s.sql.includes('UPDATE store_configs'))!;
+    expect(update.params).toEqual(['t1', 'shop', false]);
+    expect(update.sql).toContain("prev.operating_mode IN ('active', 'hybrid') THEN 'paused'");
   });
 
   it('keeps an active store active when it is ready for the agency', async () => {
@@ -224,6 +264,7 @@ function stopSetup(
     postToTenant: jest.fn(async (_tenantId: string, _text: string) => []),
   };
   const values: Record<string, unknown> = { 'admin.baseUrl': 'https://platform.directmate.app/', 'teamQuestions.workerEnabled': opts.workerEnabled ?? true };
+  const replyDrafts = { cancelForStore: jest.fn(async (_tenantId: string, _reason: string) => 0) };
   const service = new StoreConfigService(
     configRepo as never,
     readiness as never,
@@ -231,10 +272,11 @@ function stopSetup(
     {} as never,
     {} as never,
     { get: (key: string) => values[key] } as never,
+    replyDrafts as never,
   );
   service.onModuleInit();
   const run = (name: string, chatId = '111') => commands.get(name)!({ chatId });
-  return { service, store, statements, configRepo, readiness, telegram, run };
+  return { service, store, statements, configRepo, readiness, telegram, run, replyDrafts };
 }
 
 describe('StoreConfigService: «/stop» and «/resume» (stage 6)', () => {
@@ -244,25 +286,21 @@ describe('StoreConfigService: «/stop» and «/resume» (stage 6)', () => {
     expect(telegram.onCommand).toHaveBeenCalledWith('resume', expect.any(Function), 'Увімкнути AI-агента після паузи');
   });
 
-  it('pauses the store in one UPDATE that remembers its mode, and tells whoever listens', async () => {
-    const t = stopSetup({ operatingMode: 'active' });
-    const listener = jest.fn(async () => undefined);
-    t.service.onStop(listener);
-    expect(await t.service.stop('t1')).toEqual({ stopped: true, was: 'active' });
-    expect(t.store).toMatchObject({ operatingMode: 'paused', stoppedFromMode: 'active' });
+  it('pauses the store in one UPDATE that remembers its mode, and drops the replies held for approval', async () => {
+    const t = stopSetup({ operatingMode: 'hybrid' });
+    expect(await t.service.stop('t1')).toEqual({ stopped: true, was: 'hybrid' });
+    expect(t.store).toMatchObject({ operatingMode: 'paused', stoppedFromMode: 'hybrid' });
     expect(t.statements[0].sql).toContain("WHERE sc.tenant_id = $1 AND prev.operating_mode <> 'paused'");
     expect(t.statements[0].sql).toContain('stopped_at = now()');
-    expect(listener).toHaveBeenCalledWith('t1');
+    expect(t.replyDrafts.cancelForStore).toHaveBeenCalledWith('t1', 'paused');
   });
 
   it('says a paused store is paused already, and whether it knows the mode to return to', async () => {
     const remembered = stopSetup({ operatingMode: 'paused', stoppedFromMode: 'learning' });
     expect(await remembered.service.stop('t1')).toEqual({ stopped: false, resumable: true });
-    const listener = jest.fn(async () => undefined);
     const never = stopSetup({ operatingMode: 'paused' });
-    never.service.onStop(listener);
     expect(await never.service.stop('t1')).toEqual({ stopped: false, resumable: false });
-    expect(listener).not.toHaveBeenCalled();
+    expect(never.replyDrafts.cancelForStore).not.toHaveBeenCalled();
   });
 
   it('resumes to the mode it had, through the readiness and permission checks, and picks up who wrote meanwhile', async () => {
@@ -291,6 +329,20 @@ describe('StoreConfigService: «/stop» and «/resume» (stage 6)', () => {
     expect(notReady.configRepo.save).not.toHaveBeenCalled();
     expect(await stopSetup({ operatingMode: 'learning' }).service.resume('t1')).toEqual({ ok: false, reason: 'not_paused', mode: 'learning' });
     expect(await stopSetup({ operatingMode: 'paused' }).service.resume('t1')).toEqual({ ok: false, reason: 'no_mode' });
+  });
+
+  it('drops what is held for approval once a saved mode is anything but hybrid, and keeps it in hybrid', async () => {
+    const onboarding = { markCompleted: jest.fn(async () => undefined) };
+    const replyDrafts = { cancelForStore: jest.fn(async (_tenantId: string, _reason: string) => 0) };
+    const service = new StoreConfigService({} as never, {} as never, {} as never, onboarding as never, {} as never, {} as never, replyDrafts as never);
+    await service.afterModeSaved('t1', 'hybrid', false);
+    expect(replyDrafts.cancelForStore).not.toHaveBeenCalled();
+    await service.afterModeSaved('t1', 'active', false);
+    expect(replyDrafts.cancelForStore).toHaveBeenLastCalledWith('t1', 'mode');
+    await service.afterModeSaved('t1', 'paused', false);
+    expect(replyDrafts.cancelForStore).toHaveBeenLastCalledWith('t1', 'paused');
+    // Setup is over in every mode that runs the agent, hybrid too.
+    expect(onboarding.markCompleted).toHaveBeenCalledTimes(2);
   });
 
   it('remembers the mode a pause in the admin interrupts, and forgets it on any other change', async () => {

@@ -13,6 +13,7 @@ const uk = {
     account: { title: 'Акаунт', desc: 'Підписка, вхід і видалення акаунта.' },
     mode_learning: 'навчання',
     mode_active: 'активний',
+    mode_hybrid: 'гібридний',
     mode_paused: 'пауза',
     services_count: 'Послуг: {n}',
     questions_count: 'Питань: {n}',
@@ -177,7 +178,7 @@ const uk = {
   unit_minutes: 'хвилин',
   reply_range_title: 'Відповідати не одразу',
   reply_range_hint:
-    'AI-агент відповідає через випадковий час у цих межах після повідомлення клієнта, щоб відповідь не приходила миттєво. Порожньо: відповідає одразу.',
+    'AI-агент відповідає через випадковий час у цих межах після повідомлення клієнта, щоб відповідь не приходила миттєво. Порожньо: відповідає одразу. У гібридному режимі чернетка приходить у Telegram одразу, а схвалена відповідь іде не раніше цього часу.',
   reply_range_from: 'від',
   reply_range_to: 'до',
   unit_hours: 'годин',
@@ -451,6 +452,7 @@ const en: typeof uk = {
     account: { title: 'Account', desc: 'Subscription, sign-in and deleting the account.' },
     mode_learning: 'learning',
     mode_active: 'active',
+    mode_hybrid: 'hybrid',
     mode_paused: 'paused',
     services_count: 'Services: {n}',
     questions_count: 'Questions: {n}',
@@ -607,7 +609,7 @@ const en: typeof uk = {
   unit_minutes: 'minutes',
   reply_range_title: 'Don’t reply at once',
   reply_range_hint:
-    'The AI agent replies a random time within this range after the client’s message, so an answer doesn’t arrive instantly. Empty: it replies at once.',
+    'The AI agent replies a random time within this range after the client’s message, so an answer doesn’t arrive instantly. Empty: it replies at once. In hybrid mode the draft reaches Telegram at once, and an approved reply goes no earlier than this.',
   reply_range_from: 'from',
   reply_range_to: 'to',
   unit_hours: 'hours',

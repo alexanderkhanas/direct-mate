@@ -36,6 +36,13 @@ export interface AgentTurnInput {
    * agency profile reads it.
    */
   canAskTeam?: boolean;
+  /**
+   * Hybrid mode (stage 6): the team read the reply the agent drafted for these messages and asked for changes. `draft`
+   * is that reply, which was not sent; `feedback` is everything the team said about it, oldest first. The agent writes
+   * the reply again; what the feedback states counts as the team's words for the guard. Only the agency profile
+   * reads it.
+   */
+  teamFeedback?: { draft: string; feedback: string[] };
   now?: Date;
 }
 

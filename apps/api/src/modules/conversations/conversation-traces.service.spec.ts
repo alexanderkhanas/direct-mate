@@ -107,3 +107,46 @@ describe('ConversationTracesService.persistAgentTurn and engagement', () => {
     expect(repo.insert.mock.calls[1][0].guardResults).toBeNull();
   });
 });
+
+describe('ConversationTracesService.persistAgentTurn and hybrid mode (stage 6)', () => {
+  it("keeps a held reply's trace as a draft, with the agent's steps and usage and the reply as drafted", async () => {
+    const { service, repo } = setup();
+    await service.persistAgentTurn({
+      ...BASE,
+      decision: 'draft',
+      agentResult: AGENT,
+      messages: [{ kind: 'reply', text: 'Так.' }],
+      draft: { id: 'd1', round: 1 },
+    });
+    expect(repo.insert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        decision: 'draft',
+        outboundReply: 'Так.',
+        model: 'mock',
+        guardResults: expect.objectContaining({ draft: { id: 'd1', round: 1 }, effects: [] }),
+      }),
+    );
+  });
+
+  it("records the send of an approved draft without the agent's usage: who approved it, and the draft's own trace", async () => {
+    const { service, repo } = setup();
+    await service.persistAgentTurn({
+      ...BASE,
+      messages: [{ kind: 'reply', text: 'Так.' }],
+      approval: { draftId: 'd1', by: 'Оля', round: 1, draftTraceId: 'tr0' },
+      teamQuestions: { told: { note: 'Клієнт погодив монтаж.', recorded: true } },
+    });
+    expect(repo.insert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        decision: 'reply',
+        outboundReply: 'Так.',
+        model: null,
+        usage: null,
+        guardResults: {
+          approval: { draftId: 'd1', by: 'Оля', round: 1, draftTraceId: 'tr0' },
+          teamQuestions: { told: { note: 'Клієнт погодив монтаж.', recorded: true } },
+        },
+      }),
+    );
+  });
+});

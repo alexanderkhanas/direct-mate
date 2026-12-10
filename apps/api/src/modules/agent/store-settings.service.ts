@@ -38,7 +38,8 @@ export interface AgentStoreSettings {
    */
   agencyConfig: unknown;
   modelOverride: string | null;
-  operatingMode: 'learning' | 'active' | 'paused';
+  /** `hybrid` (stage 6): replies go out only after the team approves them in Telegram. */
+  operatingMode: 'learning' | 'active' | 'hybrid' | 'paused';
   /** The owner allowed reading the Direct: the history import and learning mode (`DirectPermissionsService`). */
   directRead: boolean;
   /** The owner allowed the AI agent to answer customers. */

@@ -252,7 +252,7 @@ export class HistoryImportService {
   async setConsent(tenantId: string, read: boolean): Promise<HistoryImportView> {
     await this.dataSource.query(
       `INSERT INTO tenant_onboarding (tenant_id, completed_at, history_import)
-       SELECT $1, CASE WHEN (SELECT operating_mode FROM store_configs WHERE tenant_id = $1) = 'active' THEN now() END,
+       SELECT $1, CASE WHEN (SELECT operating_mode FROM store_configs WHERE tenant_id = $1) IN ('active', 'hybrid') THEN now() END,
               jsonb_build_object('consent', $2::boolean, 'status', 'idle')
        ON CONFLICT (tenant_id) DO UPDATE SET
          history_import = CASE

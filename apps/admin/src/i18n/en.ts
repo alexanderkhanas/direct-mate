@@ -486,6 +486,8 @@ export const en = {
     learning_desc: "The AI agent only observes; the manager replies manually. You'll get a Telegram notification after 14 days.",
     active_desc: 'The AI agent replies to customers automatically.',
     paused_desc: "The AI agent doesn't reply.",
+    hybrid: 'Hybrid',
+    hybrid_desc: 'The AI agent drafts a reply and sends it to you in Telegram. The client gets it only after your “Send”; reply with feedback to have it reworked.',
     go_live: 'Go Live',
     go_live_confirm: 'Switch to active mode and enable automatic replies?',
     learning_since: 'Learning since {date}',
@@ -500,6 +502,7 @@ export const en = {
     requirement_agency_config: 'fill in the agency settings without errors, with at least one service that has its prices and summary, and save them (the «Services», «Conversation» and «Contacts» sections)',
     requirement_telegram: 'connect Telegram, where the lead cards go (the «Connections» page)',
     requirement_profile_not_live: "wait for an update: this AI agent can't answer customers yet",
+    requirement_hybrid_unavailable: 'pick another mode: hybrid works only for agencies for now',
     agency_active_note: "Before turning it on, add the team and current clients to «Who the AI agent doesn't answer» (the «Contacts» section).",
   },
 

@@ -313,6 +313,13 @@ Reuses the primitives of `grounding.guard.ts`.
 - **A one-way message to the team (3e):** `tell_team` is committed right after `ask_team`, the same way (live sends, demo returns `committed.teamNotice`, a dry run only traces it; a handoff wins). One that can't be recorded drops the reply and hands off `team_notice_failed`, silent before the agent's first reply like the other commit failures.
 - Go-live readiness becomes profile-aware (`onboarding-readiness.service.ts`): an agency needs valid config, Instagram and a connected Telegram chat instead of an in-stock product.
 
+### 3.13 Hybrid mode: every reply approved in Telegram (`modules/reply-drafts/`, stage 6)
+- **What:** a fourth operating mode. The agent drafts; the draft's card goes to the store's Telegram chats with «Надіслати», «Переробити», «Не надсилати»; a plain reply to the card is feedback, and the reworked draft comes back for another look; only an approved reply reaches the contact. Plan and choices: [stage-6-plan.md](stage-6-plan.md).
+- **A draft is a held turn, committed on approval** (§3.11's approach): the runner stops before committing anything and stores the outcome in `reply_drafts`; `sendDraft` later runs the same `finish()` in live mode, so messages, effects and traces are those of any reply. A turn that sends the contact nothing is committed at once; a handoff is silent.
+- **One entry point:** taps and replies only change the draft's row and set the conversation's reply timer; the channel's poller asks what the conversation needs next. Every send and every turn still goes through the conversation's lease.
+- **Never sent stale:** approval and the claim for sending both refuse a draft the contact wrote after, in the same UPDATE.
+- **Why a mode and not a switch under active:** one control says how the store works; readiness, permissions, `/stop` and the profile switch already reason about modes.
+
 ## 4. Files
 - **New (API):** `modules/agent/profiles/` (`agent-profile.ts`, `profile-registry.ts`, `shop.profile.ts`, `agency/{agency-config,agency-prompt,agency.tools,agency.guard,agency.profile}.ts`), `modules/leads/` (entity, `lead-brief.service.ts`, controller), `modules/conversations/engagement/engagement.service.ts`, `modules/conversations/catch-up/`, `modules/calendar/` (service, Google client, connect controller), migrations, `scripts/seed/builders/agency-builder.ts`, `scripts/seed-demo-agency.ts`, `scripts/scenarios/demo-agency/`, `scripts/agency-report.ts`.
 - **New (admin):** `components/settings/agency/` (built in 2b as a folder of cards, not one file), `pages/LeadsPage.tsx`, `pages/CatchUpPage.tsx`, i18n strings.

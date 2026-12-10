@@ -472,6 +472,26 @@ describe('TelegramService: cards with buttons, edits and replies (stage 6)', () 
     expect([...calls, ...silent.calls]).toEqual([]);
   });
 
+  it('pauses a store in hybrid mode when its last chat is disconnected: nobody could approve a reply', async () => {
+    const updates: Array<Record<string, unknown>> = [];
+    const queries: Array<{ sql: string; params: unknown[] }> = [];
+    const repo = (chatIds: string[]) => ({
+      findOne: async () => ({ id: 'sc1', handoffConfig: { telegramChatIds: chatIds } }),
+      update: async (_id: string, patch: Record<string, unknown>) => void updates.push(patch),
+      manager: { query: async (sql: string, params: unknown[]) => void queries.push({ sql: sql.replace(/\s+/g, ' ').trim(), params }) },
+    });
+    const config = { get: () => undefined };
+    await new TelegramService(config as never, {} as never, repo(['111', '222']) as never).removeChatId('t1', '111');
+    expect(updates[0]).toMatchObject({ handoffConfig: { telegramChatIds: ['222'] } });
+    // A chat is left: the mode stays.
+    expect(queries).toEqual([]);
+    await new TelegramService(config as never, {} as never, repo(['111']) as never).removeChatId('t1', '111');
+    expect(queries).toHaveLength(1);
+    expect(queries[0].params).toEqual(['t1']);
+    expect(queries[0].sql).toContain("SET operating_mode = 'paused', stopped_from_mode = 'hybrid'");
+    expect(queries[0].sql).toContain("WHERE tenant_id = $1 AND operating_mode = 'hybrid'");
+  });
+
   it('finds every store a chat is connected to, with its agent profile', async () => {
     const { service, storeQuery } = setup(['111'], { stores: [{ tenant_id: 't1', agent_profile: 'agency' }, { tenant_id: 't2', agent_profile: null }] });
     expect(await service.tenantsOfChat('111')).toEqual([

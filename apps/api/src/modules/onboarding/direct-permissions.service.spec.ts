@@ -69,13 +69,15 @@ describe('DirectPermissionsService', () => {
     const result = await svc.set('t1', 'reply_to_customers', false, { source: 'admin' });
     expect(result.operatingMode).toBe('paused');
     const pause = calls.find((c) => c.sql.includes('UPDATE store_configs'))!;
-    expect(pause.params).toEqual(['t1', 'active']);
+    // Hybrid mode sends replies too (after the team's approval): it needs the same permission.
+    expect(pause.params).toEqual(['t1', ['active', 'hybrid']]);
+    expect(pause.sql).toContain('operating_mode = ANY($2::text[])');
   });
 
   it('pauses a store in learning mode when reading is withdrawn', async () => {
     const { svc, calls } = setup({ pausedRows: 1 });
     await svc.set('t1', 'read_messages', false, { source: 'claude' });
-    expect(calls.find((c) => c.sql.includes('UPDATE store_configs'))!.params).toEqual(['t1', 'learning']);
+    expect(calls.find((c) => c.sql.includes('UPDATE store_configs'))!.params).toEqual(['t1', ['learning']]);
   });
 
   it('changes no mode when the store wasn’t using the withdrawn permission', async () => {

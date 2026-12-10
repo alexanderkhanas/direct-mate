@@ -23,6 +23,7 @@ import { ContactBackgroundsModule } from '../contact-backgrounds/contact-backgro
 import { TurnRunner } from './turn-runner.service';
 import { HistoryBuilder } from './history.builder';
 import { MediaContextResolver } from './media-context.resolver';
+import { ReplyDraftsModule } from '../reply-drafts/reply-drafts.module';
 import { EngagementService } from './engagement/engagement.service';
 import { EngagementScreen } from './engagement/engagement-screen';
 import { EngagementController } from './engagement/engagement.controller';
@@ -48,6 +49,7 @@ import { NeverAnswerList } from './engagement/never-answer-list';
     NotificationsModule,
     TeamQuestionsModule,
     ContactBackgroundsModule,
+    ReplyDraftsModule,
   ],
   controllers: [ConversationsController, ConversationReplyController, EngagementController],
   providers: [

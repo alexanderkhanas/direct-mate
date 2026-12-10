@@ -93,7 +93,8 @@ export class ConversationTrace {
   durationMs!: number | null;
 
   @Column({ type: 'text' })
-  decision!: 'reply' | 'handoff' | 'create_draft_order' | 'error' | 'silent';
+  /** `draft`: the reply was held for the team's approval (hybrid mode); the trace that sends it is a `reply`. */
+  decision!: 'reply' | 'handoff' | 'create_draft_order' | 'error' | 'silent' | 'draft';
 
   @Column({ type: 'text', nullable: true })
   handoffReason!: string | null;

@@ -189,7 +189,7 @@ type Profile = 'shop' | 'agency';
 /** Mirrors `AgentProfileState` in apps/api/src/modules/engine/store-config.service.ts. */
 interface AgentProfileState {
   agentProfile: string;
-  operatingMode: 'learning' | 'active' | 'paused';
+  operatingMode: 'learning' | 'active' | 'hybrid' | 'paused';
   /** `drafts`: the settings parse, but every service lacks its prices or summary, so the agent stays silent. */
   agencyConfig: 'valid' | 'invalid' | 'drafts' | 'missing';
   counts: { conversations: number; leads: number; products: number };
@@ -216,6 +216,7 @@ function switchConsequences(to: Profile, s: AgentProfileState): string[] {
           : 'The store is active and has no valid agency settings: the store will be paused.',
       );
     } else if (s.operatingMode === 'learning') lines.push('Learning mode carries on: the agency agent drafts, nothing is sent.');
+    else if (s.operatingMode === 'hybrid') lines.push('The store is in hybrid mode and stays in it only if it is ready for the agency agent; otherwise it is paused.');
     else lines.push('The store stays paused.');
     if (s.agencyConfig === 'missing') lines.push('There are no agency settings yet: the agent stays silent, even in the test chat, until they are filled in and saved in Settings.');
     if (s.agencyConfig === 'invalid') lines.push('The saved agency settings have errors: the agent stays silent until they are fixed in Settings.');
@@ -229,6 +230,7 @@ function switchConsequences(to: Profile, s: AgentProfileState): string[] {
     );
     lines.push(`The agency settings and ${s.counts.leads} lead briefs stay saved but unused; the Leads page is hidden.`);
     if (s.operatingMode === 'learning') lines.push('Learning mode carries on: the shop agent drafts, nothing is sent.');
+    if (s.operatingMode === 'hybrid') lines.push("The store is in hybrid mode, which the shop agent can't run: the store will be paused, and the replies waiting for approval are dropped.");
     lines.push("The owner's menu gets Catalog, Content, Size charts and Orders back, and loses Leads.");
   }
   if (conversations > 0) {

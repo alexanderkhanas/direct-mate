@@ -24,10 +24,10 @@ const COLUMN: Record<DirectPermission, string> = {
   reply_to_customers: 'direct_reply_allowed_at',
 };
 
-/** The mode each permission is needed for: withdrawing it pauses a store in that mode. */
-const NEEDED_BY: Record<DirectPermission, 'learning' | 'active'> = {
-  read_messages: 'learning',
-  reply_to_customers: 'active',
+/** The modes each permission is needed for: withdrawing it pauses a store in one of them. */
+const NEEDED_BY: Record<DirectPermission, Array<'learning' | 'active' | 'hybrid'>> = {
+  read_messages: ['learning'],
+  reply_to_customers: ['active', 'hybrid'],
 };
 
 /**
@@ -120,7 +120,7 @@ export class DirectPermissionsService {
       const paused = returnedRows<{ tenant_id: string }>(
         await this.dataSource.query(
           `UPDATE store_configs SET operating_mode = 'paused', updated_at = now()
-            WHERE tenant_id = $1 AND operating_mode = $2 RETURNING tenant_id`,
+            WHERE tenant_id = $1 AND operating_mode = ANY($2::text[]) RETURNING tenant_id`,
           [tenantId, NEEDED_BY[permission]],
         ),
       );

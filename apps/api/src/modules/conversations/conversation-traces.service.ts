@@ -16,7 +16,7 @@ export interface PersistAgentTurnInput {
   startedAt: Date;
   inboundMessageText: string | null;
   inboundMediaRef: Record<string, unknown> | null;
-  decision: 'reply' | 'handoff' | 'create_draft_order' | 'error' | 'silent';
+  decision: 'reply' | 'handoff' | 'create_draft_order' | 'error' | 'silent' | 'draft';
   handoffReason: string | null;
   /** Why a `silent` turn sent nothing. */
   silentReason?: string | null;
@@ -45,6 +45,13 @@ export interface PersistAgentTurnInput {
     relayed?: number[];
     told?: { note: string; recorded: boolean };
   } | null;
+  /** Hybrid mode (stage 6): the reply was held as this draft (decision `draft`); to `guard_results.draft`. */
+  draft?: { id: string; round: number } | null;
+  /**
+   * Hybrid mode: an approved draft was committed by this trace, which has no agent steps of its own: who approved it,
+   * and the trace of the turn that drafted it. To `guard_results.approval`.
+   */
+  approval?: { draftId: string; by: string | null; round: number; draftTraceId: string | null } | null;
   history: AgentHistoryEntry[];
   messages: Array<{ kind: string; text: string; imageUrls?: string[] }>;
   agentResult: AgentTurnResult | null;
@@ -144,9 +151,14 @@ export class ConversationTracesService {
               ...(agent.silence && { silence: agent.silence }),
               ...(engagement && { engagement }),
               ...(input.teamQuestions && { teamQuestions: input.teamQuestions }),
+              ...(input.draft && { draft: input.draft }),
             } as any)
-          : engagement
-            ? ({ engagement } as any)
+          : engagement || input.approval
+            ? ({
+                ...(engagement && { engagement }),
+                ...(input.approval && { approval: input.approval }),
+                ...(input.approval && input.teamQuestions && { teamQuestions: input.teamQuestions }),
+              } as any)
             : null,
         model: agent?.model ?? null,
         usage: agent

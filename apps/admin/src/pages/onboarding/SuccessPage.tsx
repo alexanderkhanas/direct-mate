@@ -27,7 +27,7 @@ export default function SuccessPage() {
   if (!status || (!status.completed && isFetching)) return <LoadingState />;
   if (!status.completed) return <Navigate to="/onboarding" replace />;
   // Paused after setup (e.g. from Settings): nothing here would be true, so go to the Dashboard.
-  if (status.operatingMode !== 'active' && status.operatingMode !== 'learning') return <Navigate to="/" replace />;
+  if (status.operatingMode !== 'active' && status.operatingMode !== 'hybrid' && status.operatingMode !== 'learning') return <Navigate to="/" replace />;
 
   const learning = status.operatingMode === 'learning';
   const handle = status.store.instagram;

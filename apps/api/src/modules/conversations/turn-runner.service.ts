@@ -10,7 +10,13 @@ import { productsInReply } from '../agent/turn-products';
 import type { AgentHistoryEntry, AgentSilence, AgentTurnResult, LeadChanges, StagedEffect } from '../agent/agent.types';
 import { profileRunner } from '../agent/profiles/agent-profile';
 import { leadCardParams, leadUpdateParams, type LeadCardParams } from '../agent/profiles/agency/agency-brief';
-import { announcesAi, findService, parseAgencyConfig } from '../agent/profiles/agency/agency-config';
+import {
+  announcesAi,
+  drawReplyDelaySeconds,
+  findService,
+  parseAgencyConfig,
+  replyDelayRangeOf,
+} from '../agent/profiles/agency/agency-config';
 import { LeadBriefService } from '../leads/lead-brief.service';
 import { OrderDraftService } from '../orders/order-draft.service';
 import { OrdersService } from '../orders/orders.service';
@@ -22,6 +28,8 @@ import { VoiceMessagesService } from '../customer-media/voice-messages.service';
 import { ContentLinksService } from '../channels/instagram/content-links.service';
 import { ContentQuestionsService } from '../channels/instagram/content-questions.service';
 import { TeamQuestionsService } from '../team-questions/team-questions.service';
+import { ReplyDraftsService, type ClaimedDraft, type CreatedDraft } from '../reply-drafts/reply-drafts.service';
+import { extraLines } from '../reply-drafts/reply-drafts-text';
 import { ConversationsService } from './conversations.service';
 import { ConversationTracesService } from './conversation-traces.service';
 import { HistoryBuilder } from './history.builder';
@@ -61,6 +69,24 @@ export interface TurnRunInput {
   supersede?: boolean;
   /** Extra context for this turn only, e.g. that the reply goes out as a comment's private reply. */
   notes?: string[];
+  /**
+   * Hybrid mode (stage 6): a turn that would send the contact something is kept as a draft for the team's approval
+   * in Telegram (`ReplyDraftsService`) instead of being committed, and `sendDraft` commits it once approved. A turn
+   * that sends them nothing (silence, a question to the team) is committed as usual, and a handoff sends them
+   * nothing either: the team is notified and answers. Live and demo; a dry run commits nothing anyway.
+   */
+  hold?: boolean;
+  /** A rework of a held draft: the agent gets that draft and what the team said about it. With `hold`. */
+  revise?: { draftId: string };
+}
+
+/** What `ReplyDraftsService` keeps of a held turn, for `sendDraft` to commit: `finish()`'s outcome, as JSON. */
+interface HeldOutcome {
+  reply: string;
+  agentResult: AgentTurnResult;
+  focusMediaId: string | null;
+  engagement: EngagementDecision | null;
+  relaying: Array<{ id: string; number: number }>;
 }
 
 export interface OutgoingMessage {
@@ -81,8 +107,9 @@ export interface TurnRunResult {
   /**
    * `silent`: nothing was sent on purpose, traced: the agency's engagement rules decided so before the model, the
    * agent chose it (stay_silent), or the turn failed before the agency agent's first reply here (`failed_before_reply`).
+   * `drafted`: the reply is held for the team's approval (`TurnRunInput.hold`); nothing was committed or sent.
    */
-  status: 'replied' | 'handed_off' | 'skipped' | 'busy' | 'superseded' | 'silent';
+  status: 'replied' | 'handed_off' | 'skipped' | 'busy' | 'superseded' | 'silent' | 'drafted';
   /**
    * `profile_not_live`: the store's agent can't answer real contacts (no profile of this build today);
    * `profile_unavailable`: this build has no agent for the store's profile. Both only in live mode.
@@ -94,9 +121,13 @@ export interface TurnRunResult {
     | 'subscription_inactive'
     | 'no_permission'
     | 'profile_not_live'
-    | 'profile_unavailable';
+    | 'profile_unavailable'
+    /** The draft to rework or to send is no longer waiting for it (the team dropped it, the contact wrote again). */
+    | 'draft_gone';
   /** Why a `silent` turn sent nothing. */
   silentReason?: string;
+  /** The draft a `drafted` turn kept, with its card as the team gets it. */
+  draft?: CreatedDraft;
   /** In send order. Already saved as outbound messages unless the mode is dry_run. */
   messages: OutgoingMessage[];
   handoff: TurnHandoff | null;
@@ -226,6 +257,7 @@ export class TurnRunner {
     private readonly leads: LeadBriefService,
     private readonly engagement: EngagementService,
     private readonly teamQuestions: TeamQuestionsService,
+    private readonly replyDrafts: ReplyDraftsService,
   ) {}
 
   async run(input: TurnRunInput): Promise<TurnRunResult> {
@@ -304,8 +336,9 @@ export class TurnRunner {
       const lastSaid = [...history].reverse().find((e) => e.role !== 'note');
       if (lastSaid?.role !== 'customer' && relaying.length === 0) return this.skipped('nothing_to_answer', traceId);
 
-      // Whom the agent answers at all, decided in code before the model (the agency): silence is the default.
-      if (runner?.engagement) {
+      // Whom the agent answers at all, decided in code before the model (the agency): silence is the default. Not
+      // asked again for a rework: the team read the draft and wants a reply.
+      if (runner?.engagement && !input.revise) {
         engagement = await this.engagement.decide({
           tenantId: input.tenantId,
           conversationId: conversation.id,
@@ -353,6 +386,9 @@ export class TurnRunner {
       const canAskTeam = runner?.teamQuestions
         ? input.mode !== 'live' || (await this.telegram.chatIdsFor(input.tenantId)).length > 0
         : undefined;
+      // A rework (hybrid mode): the draft it replaces and everything the team said about this reply.
+      const revision = input.revise ? await this.replyDrafts.revision(input.tenantId, input.revise.draftId) : null;
+      if (input.revise && !revision) return this.skipped('draft_gone', traceId);
 
       const agentResult = await this.agent.runTurn({
         tenantId: input.tenantId,
@@ -363,6 +399,7 @@ export class TurnRunner {
         modelOverride: input.modelOverride,
         catalogPrompt: input.catalogPrompt,
         ...(canAskTeam !== undefined && { canAskTeam }),
+        ...(revision && { teamFeedback: { draft: revision.reply, feedback: revision.feedback } }),
       });
 
       if (input.supersede && (await this.hasNewerInbound(conversation.id, startedAt))) {
@@ -558,6 +595,8 @@ export class TurnRunner {
       relaying?: Array<{ id: string; number: number }>;
       /** The turn asked the agency's team and sends nothing until it answers (stage 3f). */
       waiting?: AgentSilence;
+      /** An approved draft being committed (`sendDraft`): its own trace holds the agent's steps and usage. */
+      fromDraft?: { id: string; approvedBy: string | null; round: number; traceId: string | null };
     },
   ): Promise<TurnRunResult> {
     let { reply, handoff } = outcome;
@@ -582,6 +621,11 @@ export class TurnRunner {
     // Before anything is committed: a failure before the agency agent's first reply here sends nothing at all.
     if (await this.failsSilently(input, conversation, settings, handoff)) {
       return this.silentFailure(input, conversation, history, startedAt, traceId, outcome, handoff!);
+    }
+    // Hybrid mode: a reply for the contact is kept for the team's approval, and nothing is committed until then.
+    const held = !!input.hold && input.mode !== 'dry_run';
+    if (held && !handoff && reply && outcome.agentResult) {
+      return this.holdDraft(input, conversation, settings, history, startedAt, traceId, { ...outcome, reply, agentResult: outcome.agentResult });
     }
     const runner = profileRunner(settings?.profile);
     const effects = handoff?.reason === 'runner_error' ? [] : outcome.agentResult?.effects ?? [];
@@ -754,7 +798,10 @@ export class TurnRunner {
     // A handoff the profile keeps silent (the agency's `complaint`, stage 3e): nothing goes to the contact, not the
     // agent's text, the welcome line, «що входить» or the announce line; a person answers. It is escalated, notified
     // and traced like any other handoff.
-    const silentHandoff = !!handoff && !!runner?.silentHandoffs?.some((reason) => reason === handoff?.reason);
+    // In hybrid mode every handoff is silent: nothing reaches the contact without the team's approval, and the team,
+    // notified, answers.
+    const silentHandoff =
+      !!handoff && (held || !!outcome.fromDraft || !!runner?.silentHandoffs?.some((reason) => reason === handoff?.reason));
     if (silentHandoff) {
       reply = null;
       paymentText = null;
@@ -832,13 +879,22 @@ export class TurnRunner {
       history,
       startedAt,
       traceId,
-      outcome.agentResult ?? null,
+      // An approved draft's own trace holds the agent's steps and usage: counted once.
+      outcome.fromDraft ? null : (outcome.agentResult ?? null),
       messages,
       handoff,
       committed.orderId,
       outcome.error ?? null,
       {
         ...(waiting && { silentReason: waiting.reason }),
+        ...(outcome.fromDraft && {
+          approval: {
+            draftId: outcome.fromDraft.id,
+            by: outcome.fromDraft.approvedBy,
+            round: outcome.fromDraft.round,
+            draftTraceId: outcome.fromDraft.traceId,
+          },
+        }),
         engagement: outcome.engagement,
         ...((teamAsked || committed.teamAnswersRelayed || teamTold) && {
           teamQuestions: {
@@ -862,6 +918,172 @@ export class TurnRunner {
     };
   }
 
+  /**
+   * Hybrid mode: the reply is handed to `ReplyDraftsService`, which shows it to the team, and nothing is committed:
+   * no message saved, no lead or note to the team sent. The trace is the turn's own (decision `draft`, the reply as
+   * drafted). A rework whose draft the team dropped meanwhile keeps nothing.
+   */
+  private async holdDraft(
+    input: TurnRunInput,
+    conversation: ConversationRow,
+    settings: AgentStoreSettings | null,
+    history: AgentHistoryEntry[],
+    startedAt: Date,
+    traceId: string,
+    outcome: {
+      reply: string;
+      agentResult: AgentTurnResult;
+      firstReply: boolean;
+      focusMediaId?: string | null;
+      engagement?: EngagementDecision | null;
+      relaying?: Array<{ id: string; number: number }>;
+    },
+  ): Promise<TurnRunResult> {
+    const { reply, agentResult } = outcome;
+    const effects = agentResult.effects;
+    const welcome = outcome.firstReply ? this.welcomeLine(settings) : null;
+    const serviceTexts = effects.flatMap((e) => (e.type === 'send_text' ? [e.text] : []));
+    const teamNote = effects.find((e): e is Extract<StagedEffect, { type: 'tell_team' }> => e.type === 'tell_team')?.note ?? null;
+    const stored: HeldOutcome = {
+      reply,
+      agentResult,
+      focusMediaId: outcome.focusMediaId ?? null,
+      engagement: outcome.engagement ?? null,
+      relaying: outcome.relaying ?? [],
+    };
+    // The store's reply delay: an approved reply doesn't go before it (`engagement.replyDelayMinutes`).
+    const range = profileRunner(settings?.profile)?.engagement ? replyDelayRangeOf(settings?.agencyConfig) : null;
+    const draft = await this.replyDrafts.create({
+      tenantId: input.tenantId,
+      conversationId: conversation.id,
+      customerId: conversation.customer_id,
+      mode: input.mode === 'demo' ? 'demo' : 'live',
+      traceId,
+      turnStartedAt: startedAt,
+      contactWords: trailingCustomerText(history),
+      reply,
+      extras: extraLines({
+        welcomeLine: !!welcome,
+        serviceTexts,
+        lead: effects.some((e) => e.type === 'submit_lead'),
+        leadUpdate: effects.some((e) => e.type === 'lead_update'),
+        teamNote,
+        answers: stored.relaying.map((q) => q.number),
+      }),
+      outcome: stored as unknown as Record<string, unknown>,
+      replacesId: input.revise?.draftId ?? null,
+      delaySeconds: range ? drawReplyDelaySeconds(range) : null,
+    });
+    const preview: OutgoingMessage[] = [
+      ...(welcome ? [{ kind: 'welcome' as const, text: welcome }] : []),
+      { kind: 'reply' as const, text: reply },
+      ...serviceTexts.map((text) => ({ kind: 'service_details' as const, text })),
+    ];
+    await this.writeTrace(input, conversation, history, startedAt, traceId, agentResult, preview, null, null, draft ? null : 'draft_gone', {
+      engagement: outcome.engagement,
+      ...(draft && { draft: { id: draft.id, round: draft.round } }),
+    });
+    if (!draft) return this.skipped('draft_gone', traceId);
+    return {
+      status: 'drafted',
+      messages: [],
+      handoff: null,
+      committed: { orderId: null, paymentDetailsSent: false },
+      agent: agentResult,
+      traceId,
+      draft,
+      ...engagementOf(outcome.engagement),
+    };
+  }
+
+  /**
+   * Commit an approved draft (hybrid mode): what `finish()` would have done for the turn that drafted it, now. The
+   * draft is claimed first (only one caller gets it, only once its time has come, never after the contact wrote
+   * again), under the conversation's lease and a live turn's gates. Live: the caller sends `messages` and reports to
+   * `ReplyDraftsService.delivered`; a draft that ends any other way is reported here. Demo (the simulator): nothing
+   * leaves the system, and the draft is marked sent.
+   */
+  async sendDraft(input: { tenantId: string; conversationId: string; draftId: string; source: TraceSource }): Promise<TurnRunResult> {
+    const traceId = randomUUID();
+    const startedAt = new Date();
+    if (!(await this.acquireLease(input.conversationId))) {
+      return { status: 'busy', messages: [], handoff: null, committed: { orderId: null, paymentDetailsSent: false }, agent: null, traceId };
+    }
+    let claimed: ClaimedDraft | null = null;
+    let conversation: ConversationRow | null = null;
+    let settings: AgentStoreSettings | null = null;
+    let turn: TurnRunInput | null = null;
+    try {
+      conversation = await this.loadConversation(input);
+      settings = await this.storeSettings.load(input.tenantId);
+      claimed = await this.replyDrafts.claimForSend(input.tenantId, input.draftId);
+      if (!claimed) return this.skipped('draft_gone', traceId);
+      turn = { tenantId: input.tenantId, conversationId: input.conversationId, mode: claimed.mode, source: input.source };
+      if (claimed.mode === 'live') {
+        const refused = this.refusesToSend(settings, conversation);
+        if (refused) {
+          await this.replyDrafts.delivered(input.tenantId, claimed.id, refused.how);
+          return this.skipped(refused.skip, traceId);
+        }
+      }
+      const stored = claimed.outcome as unknown as HeldOutcome;
+      const firstReply = !(await this.botWroteRecently(conversation.customer_id));
+      const newConversation = claimed.mode === 'live' && !(await this.botRepliedIn(conversation.id));
+      const built = await this.history.buildTurn({
+        id: conversation.id,
+        tenantId: conversation.tenant_id,
+        customerId: conversation.customer_id,
+      });
+      const result = await this.finish(turn, conversation, settings, built.history, startedAt, traceId, {
+        reply: stored.reply,
+        handoff: null,
+        firstReply,
+        agentResult: stored.agentResult,
+        focusMediaId: stored.focusMediaId,
+        engagement: stored.engagement,
+        relaying: stored.relaying,
+        fromDraft: { id: claimed.id, approvedBy: claimed.approvedBy, round: claimed.round, traceId: claimed.traceId },
+      });
+      if (newConversation && result.messages.length > 0) {
+        void this.subscriptions.recordConversation(input.tenantId).catch((e) =>
+          this.logger.warn(`Counting the conversation failed: ${(e as Error).message}`),
+        );
+      }
+      // Not a reply after all: the store was paused meanwhile, or committing it failed and a person took over.
+      if (result.status === 'skipped') await this.replyDrafts.delivered(input.tenantId, claimed.id, 'paused');
+      else if (result.status !== 'replied') await this.replyDrafts.delivered(input.tenantId, claimed.id, 'failed');
+      else if (claimed.mode === 'demo') await this.replyDrafts.delivered(input.tenantId, claimed.id, 'sent');
+      return result;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.error(`Sending draft ${input.draftId} failed for conversation ${input.conversationId}: ${message}`);
+      if (!conversation || !claimed || !turn) throw err;
+      await this.replyDrafts.delivered(input.tenantId, claimed.id, 'failed').catch(() => undefined);
+      return this.finish(turn, conversation, settings, [], startedAt, traceId, {
+        reply: null,
+        handoff: { reason: 'runner_error', summaryForManager: null },
+        firstReply: false,
+        error: message,
+        fromDraft: { id: claimed.id, approvedBy: claimed.approvedBy, round: claimed.round, traceId: claimed.traceId },
+      });
+    } finally {
+      await this.releaseLease(input.conversationId);
+    }
+  }
+
+  /** A live turn's gates, for a draft about to be sent: why it may not go, in the drafts' words and the runner's. */
+  private refusesToSend(
+    settings: AgentStoreSettings,
+    conversation: ConversationRow,
+  ): { how: 'paused' | 'manager' | 'mode'; skip: NonNullable<TurnRunResult['skipReason']> } | null {
+    const runner = profileRunner(settings.profile);
+    if (!runner?.live) return { how: 'mode', skip: runner ? 'profile_not_live' : 'profile_unavailable' };
+    if (settings.operatingMode === 'paused') return { how: 'paused', skip: 'paused' };
+    if (!settings.directReply) return { how: 'mode', skip: 'no_permission' };
+    if (conversation.status === ConversationStatus.HumanInControl) return { how: 'manager', skip: 'human_in_control' };
+    return null;
+  }
+
   /** The store's mode as it is now, not as the turn loaded it: «/stop» takes effect on a turn already running. */
   private async pausedNow(tenantId: string): Promise<boolean> {
     const [row]: Array<{ operating_mode: string }> = await this.dataSource.query(
@@ -883,7 +1105,7 @@ export class TurnRunner {
     };
   }
 
-  private async loadConversation(input: TurnRunInput): Promise<ConversationRow> {
+  private async loadConversation(input: { tenantId: string; conversationId: string }): Promise<ConversationRow> {
     const [row]: ConversationRow[] = await this.dataSource.query(
       `SELECT id, tenant_id, customer_id, status FROM conversations WHERE id = $1 AND tenant_id = $2`,
       [input.conversationId, input.tenantId],
@@ -1145,6 +1367,10 @@ export class TurnRunner {
         relayed?: number[];
         told?: { note: string; recorded: boolean };
       };
+      /** The reply was held for the team's approval (hybrid mode): the decision is `draft`. */
+      draft?: { id: string; round: number };
+      /** An approved draft was committed: who approved it, and the trace of the turn that drafted it. */
+      approval?: { draftId: string; by: string | null; round: number; draftTraceId: string | null };
     } = {},
   ): Promise<void> {
     await this.traces.persistAgentTurn({
@@ -1159,7 +1385,9 @@ export class TurnRunner {
       inboundMediaRef: input.mediaReference ? { ...input.mediaReference } : null,
       decision: extra.silentReason
         ? 'silent'
-        : error && !agentResult
+        : extra.draft
+          ? 'draft'
+          : error && !agentResult && !extra.approval
           ? 'error'
           : agentResult?.silence
             ? 'silent'
@@ -1172,6 +1400,8 @@ export class TurnRunner {
       silentReason: extra.silentReason ?? agentResult?.silence?.reason ?? null,
       ...(extra.engagement && { engagement: extra.engagement }),
       ...(extra.teamQuestions && { teamQuestions: extra.teamQuestions }),
+      ...(extra.draft && { draft: extra.draft }),
+      ...(extra.approval && { approval: extra.approval }),
       history,
       messages,
       agentResult,

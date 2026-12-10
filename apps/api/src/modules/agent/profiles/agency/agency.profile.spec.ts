@@ -82,7 +82,7 @@ function buildAgent(
 const run = (
   agent: AgentService,
   history: AgentHistoryEntry[] = [{ role: 'customer', text: 'Скільки коштує ведення тікток?' }],
-  extra: { canAskTeam?: boolean } = {},
+  extra: { canAskTeam?: boolean; teamFeedback?: { draft: string; feedback: string[] } } = {},
 ) =>
   agent.runTurn({ tenantId: 't1', conversationId: 'c1', customerId: 'u1', history, now: new Date('2026-12-03T10:00:00Z'), ...extra });
 
@@ -298,6 +298,50 @@ describe('AgencyProfile through AgentService', () => {
       expect(result.reply).toBe('Уточнила в команди: LinkedIn ведемо, від 14 000 грн на місяць.');
       const context = String((model.doGenerateCalls[0].prompt as Array<{ content: unknown }>).at(-1)?.content);
       expect(context).toContain('The team answered your question «Чи ведемо LinkedIn?»: «Так, від 14 000 грн на місяць.»');
+    });
+  });
+
+  describe("the team's feedback on a drafted reply (hybrid mode, stage 6)", () => {
+    const DRAFT = 'Вітаю! Ведення TikTok від 18 000 грн на місяць.';
+    const REWORKED = 'Вітаю! Для вас ведення TikTok буде 12 300 грн на місяць.';
+
+    it("gives the agent its draft and the team's words, and takes a price the team names as the team's", async () => {
+      const model = new MockLanguageModelV4({ doGenerate: [text(REWORKED)] });
+      const { agent } = buildAgent(model);
+      const result = await run(agent, undefined, { teamFeedback: { draft: DRAFT, feedback: ['для них зробимо за 12 300 грн, так і напиши'] } });
+      expect(result.attempts.map((a) => a.grounding)).toEqual([[]]);
+      expect(result.reply).toBe(REWORKED);
+      const context = String((model.doGenerateCalls[0].prompt as Array<{ content: unknown }>).at(-1)?.content);
+      expect(context).toContain(`It was NOT sent: the contact hasn't seen it. Your draft: «${DRAFT}».`);
+      expect(context).toContain("- The team's feedback: «для них зробимо за 12 300 грн, так і напиши». Write the reply again as «When the team reviews your reply» says.");
+      // The feedback is the last thing in the context: the freshest word the agent reads.
+      expect(context.trimEnd().endsWith('says.')).toBe(true);
+    });
+
+    it('still refuses that price when nobody on the team named it', async () => {
+      const model = new MockLanguageModelV4({ doGenerate: [text(REWORKED), text('Вітаю! Ведення TikTok від 18 000 грн на місяць.')] });
+      const { agent } = buildAgent(model);
+      const result = await run(agent, undefined, { teamFeedback: { draft: DRAFT, feedback: ['коротше'] } });
+      expect(result.attempts[0].grounding.map((v) => v.kind)).toEqual(['price']);
+      expect(result.reply).toBe('Вітаю! Ведення TikTok від 18 000 грн на місяць.');
+    });
+
+    it('numbers several rounds of feedback, oldest first, each on one line', async () => {
+      const model = new MockLanguageModelV4({ doGenerate: [text('Вітаю! Розкажіть про ваш бізнес.')] });
+      const { agent } = buildAgent(model);
+      await run(agent, undefined, { teamFeedback: { draft: 'Перша\nчернетка', feedback: ['без ціни', 'і коротше,\nбудь ласка'] } });
+      const context = String((model.doGenerateCalls[0].prompt as Array<{ content: unknown }>).at(-1)?.content);
+      expect(context).toContain('Your draft: «Перша чернетка».');
+      expect(context).toContain("The team's feedback, oldest first (the last one is about your latest draft): 1) «без ціни» 2) «і коротше, будь ласка».");
+    });
+
+    it('carries the rules for a review in the prompt, and nothing about one in an ordinary turn', async () => {
+      const model = new MockLanguageModelV4({ doGenerate: [text('Вітаю!')] });
+      const { agent } = buildAgent(model);
+      await run(agent);
+      const prompt = model.doGenerateCalls[0].prompt as Array<{ role: string; content: unknown }>;
+      expect(String(prompt[0].content)).toContain('## When the team reviews your reply');
+      expect(String(prompt.at(-1)?.content)).not.toContain("The team's feedback");
     });
   });
 

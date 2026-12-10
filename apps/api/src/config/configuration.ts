@@ -135,6 +135,11 @@ export default () => ({
     answerModel: process.env.TEAM_ANSWER_MODEL || process.env.AGENT_MODEL || 'gpt-5.4-mini',
     workerEnabled: process.env.TEAM_QUESTIONS_WORKER_ENABLED !== 'false',
   },
+  // Hybrid mode (ReplyDraftsService, stage 6): the 10-minute check of drafts waiting for the team in Telegram (the
+  // reminders, the expiry at 24 h, cards that reached no chat). On for the API, the CLI scripts turn it off.
+  replyDrafts: {
+    workerEnabled: process.env.REPLY_DRAFTS_WORKER_ENABLED !== 'false',
+  },
   // What happened in an agency store's Direct before the agent joined (ContactBackgroundsService, stage 5a): the model
   // that reads each earlier conversation into a summary. The agent's model unless set.
   contactBackgrounds: {

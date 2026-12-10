@@ -19,7 +19,8 @@ interface ConversationTrace {
   startedAt: string;
   completedAt: string | null;
   durationMs: number | null;
-  decision: 'reply' | 'handoff' | 'create_draft_order' | 'error' | 'silent';
+  /** `draft`: the reply was held for the team's approval (hybrid mode); the trace that sends it is a `reply`. */
+  decision: 'reply' | 'handoff' | 'create_draft_order' | 'error' | 'silent' | 'draft';
   handoffReason: string | null;
   /** Why a `silent` turn (the agency agent) sent nothing: team, client_in_work, …, muted, screen_failed, failed_before_reply. */
   silentReason?: string | null;
@@ -32,7 +33,15 @@ interface ConversationTrace {
   error: { name: string; message: string; stack?: string; stage?: string } | null;
   model: string | null;
   usage: TraceUsage | null;
-  guardResults: { attempts?: GuardAttempt[]; engagement?: EngagementResult; teamQuestions?: TeamQuestionsResult } | null;
+  guardResults: {
+    attempts?: GuardAttempt[];
+    engagement?: EngagementResult;
+    teamQuestions?: TeamQuestionsResult;
+    /** Hybrid mode (stage 6): the reply was held as this draft. */
+    draft?: { id: string; round: number };
+    /** Hybrid mode: this trace sent an approved draft; the turn that drafted it is `draftTraceId`. */
+    approval?: { draftId: string; by: string | null; round: number; draftTraceId: string | null };
+  } | null;
 }
 
 /**
@@ -113,6 +122,21 @@ function teamLine(t: ConversationTrace): string | null {
   return parts.join(' · ');
 }
 
+/**
+ * Hybrid mode: «held for approval · variant 2» on the turn that drafted the reply, «approved by Оля · drafted in
+ * ab12cd34» on the one that sent it.
+ */
+function approvalLine(t: ConversationTrace): string | null {
+  const draft = t.guardResults?.draft;
+  const approval = t.guardResults?.approval;
+  if (draft) return `held for approval${draft.round > 0 ? ` · variant ${draft.round + 1}` : ''}`;
+  if (!approval) return null;
+  const parts = [`approved${approval.by ? ` by ${approval.by}` : ''}`];
+  if (approval.round > 0) parts.push(`variant ${approval.round + 1}`);
+  if (approval.draftTraceId) parts.push(`drafted in ${approval.draftTraceId.slice(0, 8)}`);
+  return parts.join(' · ');
+}
+
 function decisionVariant(d: ConversationTrace['decision']): 'active' | 'closed' | 'default' {
   if (d === 'error') return 'default';
   if (d === 'reply') return 'active';
@@ -158,6 +182,8 @@ function traceToMarkdown(t: ConversationTrace): string {
   if (engagement) lines.push(`- **engagement_rule**: ${engagement}`);
   const team = teamLine(t);
   if (team) lines.push(`- **team**: ${team}`);
+  const approval = approvalLine(t);
+  if (approval) lines.push(`- **approval**: ${approval}`);
   lines.push('');
 
   if (t.inboundMessageText) {
@@ -289,6 +315,12 @@ function TraceCard({ trace, selected, onToggleSelect }: TraceCardProps) {
                 <span className="text-xs text-gray-500">
                   team:{' '}
                   <span className="font-medium text-gray-700">{teamLine(trace)}</span>
+                </span>
+              )}
+              {approvalLine(trace) && (
+                <span className="text-xs text-gray-500">
+                  approval:{' '}
+                  <span className="font-medium text-gray-700">{approvalLine(trace)}</span>
                 </span>
               )}
             </div>

@@ -78,6 +78,7 @@ export class AgencyProfile implements AgentProfile {
         notes: input.notes ?? [],
         trailingWords,
         background,
+        review: input.teamFeedback ?? null,
         team: {
           canAsk: canAskTeam,
           open: team.open,
@@ -92,7 +93,12 @@ export class AgencyProfile implements AgentProfile {
           contactWords,
           trailingWords,
           submittedBefore,
-          teamTexts: [...team.answers.map((a) => a.answer), ...team.contactFacts.map((f) => f.text)],
+          // What the team wrote about the drafted reply (hybrid mode) is its word too: a price it names may be said.
+          teamTexts: [
+            ...team.answers.map((a) => a.answer),
+            ...team.contactFacts.map((f) => f.text),
+            ...(input.teamFeedback?.feedback ?? []),
+          ],
           teamAsked: !!team.open || team.answers.length > 0,
         }),
         style: [

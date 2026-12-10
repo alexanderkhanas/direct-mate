@@ -4,6 +4,9 @@ import { StoreConfigService } from './store-config.service';
 import type { JwtPayload } from '../../common/decorators/current-user.decorator';
 import { DEMO_AGENCY_CONFIG } from '../../scripts/seed/knowledge/demo-agency';
 
+/** Held drafts (hybrid mode): nothing to cancel in these tests. */
+const DRAFTS = { cancelForStore: jest.fn(async () => 0) };
+
 const OWNER: JwtPayload = { sub: 'u1', email: 'o@shop.ua', role: 'owner', tenantId: 't1' };
 const SUPERADMIN: JwtPayload = { ...OWNER, role: 'superadmin' };
 
@@ -32,6 +35,7 @@ function setup(mode: string, missing: string[] = [], perms: { read?: boolean; re
     onboarding as never,
     subscriptions as never,
     {} as never,
+    DRAFTS as never,
   );
   const controller = new StoreConfigController(repo as never, storeConfig);
   return { controller, repo, readiness, telegram, subscriptions };
@@ -112,7 +116,7 @@ function agencyStore(agentProfile: string, agency: unknown = structuredClone(DEM
     save: jest.fn(async (row) => row),
     manager: { query: jest.fn() },
   };
-  const storeConfig = new StoreConfigService(repo as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+  const storeConfig = new StoreConfigService(repo as never, {} as never, {} as never, {} as never, {} as never, {} as never, DRAFTS as never);
   return { controller: new StoreConfigController(repo as never, storeConfig), repo, config };
 }
 

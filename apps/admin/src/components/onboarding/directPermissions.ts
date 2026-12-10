@@ -13,8 +13,10 @@ export interface DirectPermissionState {
 export type DirectPermissions = Record<DirectPermission, DirectPermissionState>;
 
 /** The mode each permission is needed for (the API refuses the mode without it). */
-export const NEEDED_FOR: Record<'active' | 'learning', DirectPermission> = {
+export const NEEDED_FOR: Record<'active' | 'hybrid' | 'learning', DirectPermission> = {
   active: 'reply_to_customers',
+  // Hybrid sends replies too, each after the team's approval in Telegram.
+  hybrid: 'reply_to_customers',
   learning: 'read_messages',
 };
 
