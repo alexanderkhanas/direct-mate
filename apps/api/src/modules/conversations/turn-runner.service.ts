@@ -972,7 +972,8 @@ export class TurnRunner {
       }),
       outcome: stored as unknown as Record<string, unknown>,
       replacesId: input.revise?.draftId ?? null,
-      delaySeconds: range ? drawReplyDelaySeconds(range) : null,
+      // A demo draft (the simulator) is approved and sent at once: no delay to wait out.
+      delaySeconds: range && input.mode !== 'demo' ? drawReplyDelaySeconds(range) : null,
     });
     const preview: OutgoingMessage[] = [
       ...(welcome ? [{ kind: 'welcome' as const, text: welcome }] : []),

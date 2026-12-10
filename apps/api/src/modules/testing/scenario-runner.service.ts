@@ -10,6 +10,7 @@ import { CustomerMediaService } from '../customer-media/customer-media.service';
 import type { TraceSource } from '../conversations/entities/conversation-trace.entity';
 import { OrderDraftService } from '../orders/order-draft.service';
 import { LeadBriefService, type LeadBriefView } from '../leads/lead-brief.service';
+import { ReplyDraftsService } from '../reply-drafts/reply-drafts.service';
 import { TeamQuestionsService, type TeamAnswerOutcome } from '../team-questions/team-questions.service';
 import { AgentStoreSettingsService } from '../agent/store-settings.service';
 import { draftForModel } from '../agent/tools/order.tools';
@@ -74,6 +75,13 @@ export interface ScenarioTurnLog {
   };
   /** The team's answers (by question №) the agent passed on in this turn. */
   relayed?: number[];
+  /** Hybrid mode: the reply was held as this draft; `card` is what the team would get in Telegram. */
+  held?: { round: number; card: string };
+  /**
+   * Hybrid mode, a turn the team took: its plain reply to the card (`feedback`, then the bot's answer in Telegram and
+   * the rework, logged as `held`), or its «Надіслати» (`approved`: the turn's messages are what the contact gets).
+   */
+  review?: { feedback?: string; reply?: string; approved?: boolean };
   /** The turn came from the second simulated contact. */
   secondContact?: boolean;
   /** Products the bot offered this turn, with their attributes. */
@@ -126,6 +134,7 @@ export class ScenarioRunner {
     private readonly media: CustomerMediaService,
     private readonly leads: LeadBriefService,
     private readonly teamQuestions: TeamQuestionsService,
+    private readonly replyDrafts: ReplyDraftsService,
   ) {}
 
   async resolveTenantId(tenantIdOrSlug: string): Promise<string> {
@@ -169,6 +178,12 @@ export class ScenarioRunner {
         }
         if (turn.teamAnswer !== undefined) {
           const log = await this.teamTurn(scenario, index, turn, who, opts, previous, keptFacts);
+          logs.push(log);
+          opts.onTurn?.(log);
+          continue;
+        }
+        if (turn.teamFeedback !== undefined || turn.approve) {
+          const log = await this.reviewTurn(scenario, index, turn, who, opts, previous);
           logs.push(log);
           opts.onTurn?.(log);
           continue;
@@ -234,6 +249,8 @@ export class ScenarioRunner {
       mediaReference,
       modelOverride: opts.modelOverride,
       catalogPrompt: opts.catalogPrompt,
+      // A store in hybrid mode: the reply is held as a draft, and the team's turns decide what becomes of it.
+      ...(scenario.hybrid && { hold: true }),
     });
 
     const before = previous.get(who.externalUserId);
@@ -295,6 +312,70 @@ export class ScenarioRunner {
     });
   }
 
+  /**
+   * Hybrid mode: the team's turn on the contact's open draft, through the same service code as the tap and the reply
+   * in Telegram, in demo mode. `teamFeedback`: the draft waits for its rework and the rework turn runs at once (live,
+   * the Instagram poller would run it). `approve`: the draft is committed and its messages are the turn's.
+   */
+  private async reviewTurn(
+    scenario: SimulatorScenario,
+    index: number,
+    turn: SimulatorScenario['turns'][number],
+    who: ScenarioIdentity,
+    opts: { source: TraceSource; modelOverride?: string; catalogPrompt?: 'list' | 'overview' },
+    previous: Map<string, string>,
+  ): Promise<ScenarioTurnLog> {
+    const tenantId = scenario.tenantId;
+    const conversationId = previous.get(who.externalUserId);
+    if (!conversationId) throw new Error(`Turn ${index + 1}: a team turn needs an earlier turn from the same contact`);
+    const [row]: Array<{ customer_id: string }> = await this.dataSource.query(
+      `SELECT customer_id FROM conversations WHERE id = $1 AND tenant_id = $2`,
+      [conversationId, tenantId],
+    );
+    const draft = await this.replyDrafts.openDraft(tenantId, conversationId);
+    if (!draft) throw new Error(`Turn ${index + 1}: no draft is open for this contact (is the scenario \`hybrid\`, and did the turn before hold a reply?)`);
+    const started = Date.now();
+    let result: TurnRunResult | null = null;
+    let review: NonNullable<ScenarioTurnLog['review']>;
+    if (turn.approve) {
+      const { toast } = await this.replyDrafts.approve(draft, 'Команда');
+      result = await this.turnRunner.sendDraft({ tenantId, conversationId, draftId: draft.id, source: opts.source });
+      review = { approved: true, reply: toast };
+    } else {
+      const reply = await this.replyDrafts.feedback(draft, turn.teamFeedback ?? '', 'Команда');
+      const after = await this.replyDrafts.openDraft(tenantId, conversationId);
+      // The feedback was taken only if the draft now waits for its rework (the limit, or a draft already sent, refuses).
+      if (after?.status === 'rework') {
+        result = await this.turnRunner.run({
+          tenantId,
+          conversationId,
+          mode: 'demo',
+          source: opts.source,
+          modelOverride: opts.modelOverride,
+          catalogPrompt: opts.catalogPrompt,
+          hold: true,
+          revise: { draftId: draft.id },
+        });
+        // A rework that ended without a reply to approve closes its draft, as the channel does.
+        if (result.status === 'silent' || result.status === 'handed_off') {
+          const into = result.status === 'handed_off' ? 'handoff' : result.silentReason === 'waiting_for_team' ? 'question' : 'silence';
+          await this.replyDrafts.reworkEnded(tenantId, draft.id, into);
+        }
+      }
+      review = { feedback: turn.teamFeedback ?? '', reply };
+    }
+    return this.turnLog(scenario, index, turn, {
+      conversationId,
+      customerId: row?.customer_id ?? '',
+      message: turn.approve ? '«Надіслати»' : (turn.teamFeedback ?? ''),
+      mediaReference: undefined,
+      result,
+      newConversation: false,
+      started,
+      review,
+    });
+  }
+
   /** One turn's log: what it produced, read back from the database, with its facts checked. */
   private async turnLog(
     scenario: SimulatorScenario,
@@ -310,6 +391,7 @@ export class ScenarioRunner {
       newConversation: boolean;
       started: number;
       team?: TeamAnswerOutcome;
+      review?: NonNullable<ScenarioTurnLog['review']>;
     },
   ): Promise<ScenarioTurnLog> {
     const result: TurnRunResult = t.result ?? {
@@ -365,6 +447,8 @@ export class ScenarioRunner {
         },
       }),
       ...(relayed.length > 0 && { relayed }),
+      ...(result.draft && { held: { round: result.draft.round, card: result.draft.card } }),
+      ...(t.review && { review: t.review }),
       shortlist: outcome.shortlist ?? [],
       assertions: [...evaluateExpect(expect, outcome), ...implicitChecks(outcome, expect)],
       lookFor: lookFor(expect, turn.expect?.note),

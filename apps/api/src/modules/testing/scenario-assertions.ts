@@ -85,6 +85,7 @@ export type OutcomeExpect = Pick<
   | 'teamNoticeSent'
   | 'teamAnswer'
   | 'welcome'
+  | 'drafted'
 >;
 
 const list = (v: string | string[] | undefined): string[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
@@ -326,6 +327,7 @@ export function evaluateExpect(expect: OutcomeExpect, o: TurnOutcome): Assertion
     }
   }
   if (expect.skipped !== undefined) push('skipped', (o.status === 'skipped') === expect.skipped, expect.skipped, o.status);
+  if (expect.drafted !== undefined) push('drafted', (o.status === 'drafted') === expect.drafted, expect.drafted, o.status);
   if (expect.teamQuestionAsked !== undefined) {
     const asked = o.teamQuestion ? `№${o.teamQuestion.number}` : 'none';
     push('teamQuestionAsked', !!o.teamQuestion === expect.teamQuestionAsked, expect.teamQuestionAsked, asked);
@@ -358,7 +360,8 @@ const allowed = (statuses: string[]) => `${statuses.slice(0, -1).join(', ')} or 
 
 /**
  * Checked on every turn, whatever the scenario says: the turn was answered
- * (or silent, when the turn expects silence or allows it with `silentOk`;
+ * (a reply held for the team's approval in hybrid mode counts: `drafted`;
+ * or silent, when the turn expects silence or allows it with `silentOk`;
  * skipped, when it expects that, or for the team's answer when nothing was
  * left for the agent to pass on), didn't fail into a handoff (unless that
  * exact reason is expected), and the sent reply has no style problems left.
@@ -372,10 +375,11 @@ export function implicitChecks(o: TurnOutcome, expect: OutcomeExpect): Assertion
       field: 'implicit.answered',
       pass:
         o.status === 'replied' ||
+        o.status === 'drafted' ||
         o.status === 'handed_off' ||
         (o.status === 'silent' && silenceOk) ||
         (o.status === 'skipped' && skipOk),
-      expected: allowed(['replied', 'handed_off', ...(silenceOk ? ['silent'] : []), ...(skipOk ? ['skipped'] : [])]),
+      expected: allowed(['replied', 'drafted', 'handed_off', ...(silenceOk ? ['silent'] : []), ...(skipOk ? ['skipped'] : [])]),
       actual: o.status,
     },
     {

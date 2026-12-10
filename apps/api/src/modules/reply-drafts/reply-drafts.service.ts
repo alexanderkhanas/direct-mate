@@ -358,6 +358,17 @@ export class ReplyDraftsService implements OnModuleInit {
     return { do: 'idle' };
   }
 
+  /** The conversation's open draft, if any (the simulator plays the team on it). */
+  async openDraft(tenantId: string, conversationId: string): Promise<{ id: string; tenant_id: string; status: string; round: number } | null> {
+    const [row]: Array<{ id: string; tenant_id: string; status: string; round: number }> = await this.dataSource.query(
+      `SELECT d.id, d.tenant_id, d.status, d.round FROM reply_drafts d
+        WHERE d.conversation_id = $1 AND d.tenant_id = $2 AND d.status IN ${OPEN}
+        ORDER BY d.created_at DESC LIMIT 1`,
+      [conversationId, tenantId],
+    );
+    return row ?? null;
+  }
+
   /** The contact wrote again: a draft waiting or approved no longer answers them. The next turn drafts a new one. */
   async contactWrote(tenantId: string, conversationId: string): Promise<void> {
     await this.closeOpen(

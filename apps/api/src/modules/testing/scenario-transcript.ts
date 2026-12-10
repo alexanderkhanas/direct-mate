@@ -48,7 +48,7 @@ function renderBackground(b: ScenarioBackground): string[] {
 function renderTurn(t: ScenarioTurnLog): string[] {
   const out: string[] = [];
   const extras = [
-    t.team && 'the team, in Telegram',
+    (t.team || t.review) && 'the team, in Telegram',
     t.secondContact && 'second contact',
     t.advanceHours && `${t.advanceHours} h later`,
     t.mediaReference && `with ${t.mediaReference.type}`,
@@ -64,6 +64,10 @@ function renderTurn(t: ScenarioTurnLog): string[] {
       if (flags.length) out.push('', ...flags.map((a) => `${flagLine(a)}  `));
       return out;
     }
+  } else if (t.review) {
+    // Hybrid mode: the team's reply to the draft's card (then the bot's answer and the rework), or its «Надіслати».
+    if (t.review.approved) out.push('**Team** taps «Надіслати»', '');
+    else out.push('**Team** (a reply to the card)', ...quote(t.review.feedback ?? ''), '', '**Bot (Telegram)**', ...quote(t.review.reply ?? ''), '');
   } else {
     out.push('**Contact**', ...quote(t.message), '');
   }
@@ -91,6 +95,10 @@ function renderTurn(t: ScenarioTurnLog): string[] {
       const images = m.imageUrls?.length ? ` [${m.imageUrls.length} image(s)]` : '';
       out.push(...quote(`${label}${m.text}${images}`));
     });
+  }
+  // Hybrid mode: the reply is held for the team's approval. Its card is what the team reads; nothing reached the contact.
+  if (t.held) {
+    out.push('', `*Held for the team's approval${t.held.round > 0 ? ` (variant ${t.held.round + 1})` : ''}: nothing sent.*`, '', 'The card:', '```', t.held.card, '```');
   }
   // The silent check (stage 3f): the turn that asked the team sends nothing. What the model wrote anyway is shown, so
   // a reader sees whether it followed «write nothing»; it never reached the contact.

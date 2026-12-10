@@ -269,11 +269,19 @@ describe('asking the team (stage 3c)', () => {
     expect(failures({ teamAnswer: { action: 'answered' } }, OUTCOME)).toEqual(['teamAnswer.action']);
   });
 
+  it('checks that a reply was held for approval (hybrid mode), and counts a held reply as an answered turn', () => {
+    const held: TurnOutcome = { ...OUTCOME, status: 'drafted', messages: [] };
+    expect(failures({ drafted: true }, held)).toEqual([]);
+    expect(failures({ drafted: true }, OUTCOME)).toEqual(['drafted']);
+    expect(failures({ drafted: false }, held)).toEqual(['drafted']);
+    expect(implicitChecks(held, {}).find((a) => a.field === 'implicit.answered')).toMatchObject({ pass: true, actual: 'drafted' });
+  });
+
   it("accepts a skipped turn when it expects one, or for the team's answer with nothing to pass on", () => {
     const answered = (o: TurnOutcome, e: Parameters<typeof implicitChecks>[1] = {}) =>
       implicitChecks(o, e).find((a) => a.field === 'implicit.answered')!;
     expect(answered(TAKEN).pass).toBe(true);
-    expect(answered(TAKEN).expected).toBe('replied, handed_off or skipped');
+    expect(answered(TAKEN).expected).toBe('replied, drafted, handed_off or skipped');
     const skipped: TurnOutcome = { ...OUTCOME, status: 'skipped', messages: [] };
     expect(answered(skipped).pass).toBe(false);
     expect(answered(skipped, { skipped: true }).pass).toBe(true);

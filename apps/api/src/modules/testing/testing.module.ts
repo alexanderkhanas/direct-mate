@@ -7,6 +7,7 @@ import { AgentModule } from '../agent/agent.module';
 import { CustomerMediaModule } from '../customer-media/customer-media.module';
 import { LeadsModule } from '../leads/leads.module';
 import { TeamQuestionsModule } from '../team-questions/team-questions.module';
+import { ReplyDraftsModule } from '../reply-drafts/reply-drafts.module';
 import { ScenarioRunner } from './scenario-runner.service';
 
 @Module({
@@ -17,6 +18,7 @@ import { ScenarioRunner } from './scenario-runner.service';
     CustomerMediaModule,
     LeadsModule,
     TeamQuestionsModule,
+    ReplyDraftsModule,
   ],
   controllers: [TestingController],
   providers: [SimulatorService, ScenarioRunner],

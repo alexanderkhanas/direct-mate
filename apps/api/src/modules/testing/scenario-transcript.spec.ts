@@ -216,3 +216,54 @@ describe('renderTranscript: current clients (stage 3e)', () => {
     expect(complaint).not.toContain('**Agent**');
   });
 });
+
+describe('renderTranscript: hybrid mode (stage 6)', () => {
+  const CARD = '📝 Чернетка відповіді · контакт без імені\n\nКлієнт:\n«Скільки коштує тікток?»\n\nAI-агент відповість:\n«Ведення TikTok — від 18 000 грн на місяць.»';
+  const HELD = turn({
+    status: 'drafted',
+    engagement: { rule: 'screen', verdict: 'client' },
+    held: { round: 0, card: CARD },
+  });
+  const REWORKED = turn({
+    turnIndex: 1,
+    message: 'коротше, і ціну не називай',
+    status: 'drafted',
+    review: { feedback: 'коротше, і ціну не називай', reply: '✏️ Переробляю. Нова чернетка буде за хвилину.' },
+    held: { round: 1, card: CARD.replace('Чернетка відповіді', 'Чернетка відповіді, варіант 2') },
+  });
+  const APPROVED = turn({
+    turnIndex: 2,
+    message: '«Надіслати»',
+    review: { approved: true, reply: 'Схвалено' },
+    messages: [{ kind: 'reply', text: 'Вартість рахуємо після короткого брифу.' }],
+    model: null,
+    usage: null,
+  });
+  const md = renderTranscript(
+    [{ scenario: 'demo_agency_hybrid', name: 'hybrid', tenantId: 't', flaky: false, expectedFailure: null, timestamp: '', turns: [HELD, REWORKED, APPROVED] }],
+    { label: 'demo-agency', startedAt: '2026-12-10T10:00:00.000Z' },
+  );
+
+  it('shows a held reply with the card the team would get, and that nothing was sent', () => {
+    const first = md.slice(md.indexOf('### Turn 1'), md.indexOf('### Turn 2'));
+    expect(first).toContain('*decided by screen (client) · drafted · 3.2 s*');
+    expect(first).toContain("*Held for the team's approval: nothing sent.*");
+    expect(first).toContain('The card:\n```\n📝 Чернетка відповіді · контакт без імені');
+    expect(first).not.toContain('**Agent**');
+  });
+
+  it("shows the team's reply to the card, the bot's answer and the rework as the next variant", () => {
+    const second = md.slice(md.indexOf('### Turn 2'), md.indexOf('### Turn 3'));
+    expect(second).toContain('### Turn 2 (the team, in Telegram)');
+    expect(second).toContain('**Team** (a reply to the card)\n> коротше, і ціну не називай');
+    expect(second).toContain('**Bot (Telegram)**\n> ✏️ Переробляю. Нова чернетка буде за хвилину.');
+    expect(second).toContain("*Held for the team's approval (variant 2): nothing sent.*");
+    expect(second).not.toContain('**Contact**');
+  });
+
+  it('shows the approval and what the contact gets', () => {
+    const third = md.slice(md.indexOf('### Turn 3'));
+    expect(third).toContain('**Team** taps «Надіслати»');
+    expect(third).toContain('**Agent**\n> Вартість рахуємо після короткого брифу.');
+  });
+});

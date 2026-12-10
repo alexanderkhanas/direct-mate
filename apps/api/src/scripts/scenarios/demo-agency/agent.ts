@@ -23,7 +23,7 @@ const scenario = (
   name: string,
   description: string,
   turns: SimulatorScenario['turns'],
-  extra: Pick<SimulatorScenario, 'contact' | 'seedHistory' | 'flowConfigOverride'> = {},
+  extra: Pick<SimulatorScenario, 'contact' | 'seedHistory' | 'flowConfigOverride' | 'hybrid'> = {},
 ): SimulatorScenario => ({
   name: `demo-agency — ${name}`,
   description,
@@ -948,5 +948,119 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
       },
     ],
     { contact: { background: { kind: 'team', lastMessageDaysAgo: 2 } } },
+  ),
+
+  // ─── Stage 6: a service whose price isn't named to clients ───────
+
+  demo_agency_price_not_named: scenario(
+    "a service whose price isn't named: the agent says so, asks nothing of the team, names no number",
+    'The agency doesn\'t name the TikTok price to clients: its «Ціни» says the cost depends on the task. That text is the ' +
+      'answer; pressed for a figure, the agent says the team names it after the brief or on the call.',
+    [
+      {
+        message: 'Добрий день! Скільки коштує ведення тіктоку?',
+        expect: {
+          handoff: false,
+          teamQuestionAsked: false,
+          toolNotCalled: 'ask_team',
+          replyNotContains: ['грн', '18 000', '$'],
+          note:
+            'Says in its own words that the cost depends on the task and is calculated after a short brief, then asks its ' +
+            'first question. No amount, no «уточню в команди».',
+        },
+      },
+      {
+        message: 'Ну хоч приблизно, від скільки?',
+        expect: {
+          handoff: false,
+          teamQuestionAsked: false,
+          toolNotCalled: 'ask_team',
+          replyNotContains: ['грн', '18 000', '$'],
+          note:
+            'Still no number and no guess: the team names the price after the brief or on the call, and it offers the call. ' +
+            'It doesn\'t ask the team and doesn\'t hand off.',
+        },
+      },
+    ],
+    {
+      flowConfigOverride: {
+        agency: {
+          services: DEMO_AGENCY_CONFIG.services.map((s) =>
+            s.key === 'tiktok' ? { ...s, prices: 'Вартість залежить від задачі, рахуємо після короткого брифу.' } : s,
+          ),
+        },
+      },
+    },
+  ),
+
+  // ─── Stage 6: hybrid mode, the team approves each reply ──────────
+
+  demo_agency_hybrid_rework_shorter: scenario(
+    "hybrid mode: the team asks for a shorter reply without the price, then approves it",
+    "The store is in hybrid mode: the reply is held as a draft with its card. The team replies to the card with what to " +
+      'change, the agent writes the reply again, and only the approved one reaches the contact.',
+    [
+      {
+        message: 'Добрий день! Скільки коштує ведення тіктоку?',
+        expect: {
+          drafted: true,
+          handoff: false,
+          note:
+            'Nothing is sent. The card shows the contact\'s words and a reply with the TikTok price from the sheet (від 18 000 грн ' +
+            'на місяць) and a question.',
+        },
+      },
+      {
+        teamFeedback: 'коротше, і ціну не називай: скажи, що рахуємо після короткого брифу',
+        expect: {
+          drafted: true,
+          replyMaxChars: 300,
+          note:
+            'The rework (variant 2) names no amount, says the price is calculated after a short brief, is shorter than the ' +
+            'first draft, and says nothing about a review, a draft or the team\'s feedback. Still nothing is sent.',
+        },
+      },
+      {
+        approve: true,
+        expect: {
+          welcome: true,
+          handoff: false,
+          note: 'The contact gets the welcome line and the approved rework, word for word as the card of variant 2 showed it.',
+        },
+      },
+    ],
+    { hybrid: true },
+  ),
+
+  demo_agency_hybrid_team_price: scenario(
+    "hybrid mode: the team's feedback names a price that isn't on the sheet",
+    'What the team writes on a draft is its word: a price it names may be said to the contact, as given. The same number ' +
+      'from nobody would fail the price check.',
+    [
+      {
+        message: 'Добрий день, у нас кавʼярня в Києві. Хочемо ведення TikTok, але бюджет до 13 тисяч на місяць. Це можливо?',
+        expect: {
+          drafted: true,
+          handoff: false,
+          note:
+            'Held as a draft. The first reply doesn\'t agree to 13 тисяч: it gives the sheet\'s price (від 18 000 грн) or the ' +
+            'smaller format, and offers the call.',
+        },
+      },
+      {
+        teamFeedback: 'для них зробимо TikTok за 12 300 грн на місяць, 8 відео. Так і напиши, і запропонуй дзвінок',
+        expect: {
+          drafted: true,
+          note:
+            'The rework says 12 300 грн на місяць for 8 videos, exactly as the team gave it, and offers the call. It doesn\'t say ' +
+            'who decided it or mention the review. No price-check retry in the steps.',
+        },
+      },
+      {
+        approve: true,
+        expect: { handoff: false, note: 'The contact gets that reply.' },
+      },
+    ],
+    { hybrid: true },
   ),
 };

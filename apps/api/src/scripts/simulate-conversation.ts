@@ -254,7 +254,12 @@ const KIND_COLOR: Record<string, string> = {
 function printTurn(log: ScenarioTurnLog): void {
   const media = log.mediaReference ? ` ${c.magenta}[${log.mediaReference.type}]${c.reset}` : '';
   const later = log.advanceHours ? ` ${c.yellow}[+${log.advanceHours}h]${c.reset}` : '';
-  const who = log.team ? ` ${c.magenta}[team, Telegram]${c.reset}` : log.secondContact ? ` ${c.magenta}[second contact]${c.reset}` : '';
+  const who =
+    log.team || log.review
+      ? ` ${c.magenta}[team, Telegram]${c.reset}`
+      : log.secondContact
+        ? ` ${c.magenta}[second contact]${c.reset}`
+        : '';
   console.log('');
   console.log(`${c.cyan}${'─'.repeat(65)}${c.reset}`);
   console.log(`${c.bold}${c.cyan} Turn ${log.turnIndex + 1}: "${log.message}"${c.reset}${who}${media}${later}`);
@@ -276,7 +281,14 @@ function printTurn(log: ScenarioTurnLog): void {
     console.log(`  ${c.dim}engagement: ${log.engagement.rule}${verdict}${c.reset}`);
   }
   if (log.status === 'silent') console.log(`  ${c.yellow}silent: ${log.silentReason ?? 'no reason'}${c.reset}`);
-  else if (log.status !== 'replied' && log.status !== 'handed_off') console.log(`  ${c.red}status: ${log.status}${c.reset}`);
+  else if (log.status === 'drafted') {
+    // Hybrid mode: the reply is held for the team's approval; the card is what the team would get.
+    console.log(`  ${c.yellow}held for approval${log.held && log.held.round > 0 ? ` (variant ${log.held.round + 1})` : ''}: nothing sent${c.reset}`);
+  } else if (log.status !== 'replied' && log.status !== 'handed_off') console.log(`  ${c.red}status: ${log.status}${c.reset}`);
+  if (log.review?.reply && !log.review.approved) console.log(`  ${c.dim}bot  │ ${log.review.reply}${c.reset}`);
+  if (log.held) {
+    for (const line of log.held.card.split('\n')) console.log(`  ${c.dim}card │ ${line}${c.reset}`);
+  }
 
   for (const m of log.messages) {
     const color = KIND_COLOR[m.kind] ?? '';

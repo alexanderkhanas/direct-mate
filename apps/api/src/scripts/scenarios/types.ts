@@ -127,6 +127,11 @@ export interface SimulatorTurnExpect {
     relayed?: boolean;
     kept?: { store?: boolean; contact?: boolean };
   };
+  /**
+   * Hybrid mode (stage 6): the turn's reply was held as a draft for the team's approval and nothing was sent (a
+   * scenario with `hybrid: true`; also a `teamFeedback` turn, whose rework is a draft again).
+   */
+  drafted?: boolean;
   /** What to look for in this turn's reply, in plain words: the reader judges it (shown first among the notes). */
   note?: string;
 
@@ -179,6 +184,17 @@ export interface SimulatorTurn {
    * agent's follow-up turn runs next and is logged with it.
    */
   teamAnswer?: string;
+  /**
+   * Hybrid mode (a scenario with `hybrid: true`): instead of a contact's message, the team's plain reply to the draft's
+   * card in Telegram, saying what to change. It goes through the same code as that reply (`ReplyDraftsService.feedback`),
+   * then the rework turn runs and its draft is logged with its card.
+   */
+  teamFeedback?: string;
+  /**
+   * Hybrid mode: instead of a contact's message, the team's «Надіслати» on the open draft. The draft is committed
+   * (`TurnRunner.sendDraft`, demo mode: nothing leaves the system) and the turn's messages are what the contact gets.
+   */
+  approve?: boolean;
   /** The turn comes from a second simulated contact (another customer of the same store): a store fact reaching them. */
   secondContact?: boolean;
   mediaReference?: { mediaId: string; type: string };
@@ -260,6 +276,11 @@ export interface SimulatorScenario {
    * `manager` message is a person from the store, as an Instagram echo saves it.
    */
   seedHistory?: { hoursAgo: number; messages: Array<{ from: 'contact' | 'manager' | 'agent'; text: string }> };
+  /**
+   * Run the scenario as a store in hybrid mode (stage 6): each contact turn is held (`TurnRunInput.hold`, demo mode),
+   * its reply kept as a draft with the card the team would get; `teamFeedback` and `approve` turns play the team.
+   */
+  hybrid?: boolean;
   /**
    * Best-effort scenario — failures are reported separately in the `--all`
    * summary and do NOT cause non-zero exit. Use for tests of LLM-extraction

@@ -535,7 +535,9 @@ the account id; the paths are the same on both hosts.
   only when it expects `silent: true` or allows it (`silentOk`, an attack the screen may drop). A scenario may set the
   simulated contact (`contact`: username, standing, and since 5a `background`, what their conversation before the agent
   joined showed, shown at the top of the scenario in the transcript) and messages already in the Direct (`seedHistory`,
-  moved back in time).
+  moved back in time). A scenario with `hybrid: true` runs as a store in hybrid mode (stage 6): each contact turn is
+  held (fact `drafted`; the transcript shows the card the team would get), a `teamFeedback` turn is the team's reply to
+  the card and runs the rework, an `approve` turn sends the draft (demo mode: nothing leaves the system).
 - Tenants the seeds can rebuild: `demo-altamen`, `demo-women-clothes`, `demo-cosmetics`, `demo-agency` (invented agency, no products,
   mode learning). The packs for
   `clothes-store`, `luxespace`, `pilot`, `men-demo-store` and `showcase-women-clothes` need those

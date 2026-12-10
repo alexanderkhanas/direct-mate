@@ -73,7 +73,8 @@ const uk = {
   service_aliases_hint: 'Слова, за якими AI-агент упізнає послугу. Enter або кома додає.',
   service_prices: 'Ціни',
   service_prices_ph: 'від 18 000 грн на місяць\nПакет «Старт»: 12 відео — 18 000 грн\nПакет «Ріст»: 20 відео — 26 000 грн',
-  service_prices_hint: 'Як кажете клієнту: пакети з нового рядка, умови. AI-агент називає тільки ці ціни.',
+  service_prices_hint:
+    'Як кажете клієнту: пакети з нового рядка, умови. AI-агент називає тільки ці ціни. Не називаєте ціну клієнтам? Напишіть, що відповідати, без сум: «Вартість залежить від задачі, рахуємо після короткого брифу».',
   service_summary: 'Коротко',
   service_summary_hint: 'Одне-два речення: AI-агент спирається на них, коли розповідає про послугу.',
   service_draft: 'Чернетка',
@@ -508,7 +509,8 @@ const en: typeof uk = {
   service_aliases_hint: 'Words the AI agent recognises the service by. Enter or a comma adds one.',
   service_prices: 'Prices',
   service_prices_ph: 'from 18,000 UAH a month\n«Start» package: 12 videos — 18,000 UAH\n«Growth» package: 20 videos — 26,000 UAH',
-  service_prices_hint: 'As you tell a customer: a package per line, terms. The AI agent quotes only these prices.',
+  service_prices_hint:
+    'As you tell a customer: a package per line, terms. The AI agent quotes only these prices. Don’t name the price to clients? Write what to answer, with no amounts: “The cost depends on the task; we calculate it after a short brief.”',
   service_summary: 'Summary',
   service_summary_hint: 'One or two sentences the AI agent relies on when describing the service.',
   service_draft: 'Draft',
