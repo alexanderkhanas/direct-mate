@@ -40,7 +40,13 @@ export type AgencyDraft = Extra & {
   campaigns: CampaignDraft[];
   links: LinkDraft[];
   style: Extra & { maxReplyChars?: number | ''; allowRules?: string[]; questionsPerMessage?: number; announceAi?: boolean };
-  engagement?: Extra & { neverAnswer?: string[]; replyDelaySeconds?: number | ''; managerPauseHours?: number | '' };
+  engagement?: Extra & {
+    neverAnswer?: string[];
+    replyDelaySeconds?: number | '';
+    managerPauseHours?: number | '';
+    /** «Відповідати через, хвилин: від … до …»: both empty means no delay, and the key isn't saved. */
+    replyDelayMinutes?: { min: number | ''; max: number | '' };
+  };
 };
 
 /** A problem the API found (`details.agency` of a 400, or `agencyIssues` of the GET). */
@@ -184,6 +190,9 @@ export function toDraft(raw: unknown): AgencyDraft {
         neverAnswer: strings(engagement.neverAnswer),
         ...('replyDelaySeconds' in engagement && { replyDelaySeconds: num(engagement.replyDelaySeconds) }),
         ...('managerPauseHours' in engagement && { managerPauseHours: num(engagement.managerPauseHours) }),
+        ...(isRecord(engagement.replyDelayMinutes) && {
+          replyDelayMinutes: { min: num(engagement.replyDelayMinutes.min), max: num(engagement.replyDelayMinutes.max) },
+        }),
       },
     }),
   };
@@ -246,12 +255,20 @@ export function fromDraft(d: AgencyDraft): Record<string, unknown> {
   if (Array.isArray(style.allowRules) && style.allowRules.length === 0) delete style.allowRules;
   out.style = style;
   const names = normalizeUsernames(d.engagement?.neverAnswer ?? []);
-  const given = (v: number | '' | undefined) => v !== undefined && v !== '';
-  if (d.engagement && (names.length > 0 || given(d.engagement.replyDelaySeconds) || given(d.engagement.managerPauseHours))) {
-    out.engagement = without({ ...d.engagement, neverAnswer: names }, ['replyDelaySeconds', 'managerPauseHours']);
+  const ranged = hasDelayRange(d);
+  if (d.engagement && (names.length > 0 || given(d.engagement.replyDelaySeconds) || given(d.engagement.managerPauseHours) || ranged)) {
+    const engagement = without({ ...d.engagement, neverAnswer: names }, ['replyDelaySeconds', 'managerPauseHours']);
+    if (!ranged) delete engagement.replyDelayMinutes;
+    out.engagement = engagement;
   } else delete out.engagement;
   return out;
 }
+
+const given = (v: number | '' | undefined) => v !== undefined && v !== '';
+
+/** The reply delay in minutes has at least one of its two numbers: it is saved, and both must hold. */
+const hasDelayRange = (d: AgencyDraft): boolean =>
+  given(d.engagement?.replyDelayMinutes?.min) || given(d.engagement?.replyDelayMinutes?.max);
 
 const HTTPS = /^https:\/\/\S+$/;
 
@@ -332,6 +349,12 @@ export function validateDraft(d: AgencyDraft): DraftError[] {
   else if (usernames.some((u) => u.length > LEN.username)) add('engagement.neverAnswer', 'too_long', { n: LEN.username });
   whole('engagement.replyDelaySeconds', d.engagement?.replyDelaySeconds, 5, 300, true);
   whole('engagement.managerPauseHours', d.engagement?.managerPauseHours, 1, 168, true);
+  if (hasDelayRange(d)) {
+    const { min, max } = d.engagement!.replyDelayMinutes!;
+    whole('engagement.replyDelayMinutes.min', min, 0, 60);
+    whole('engagement.replyDelayMinutes.max', max, 1, 120);
+    if (typeof min === 'number' && typeof max === 'number' && min > max) add('engagement.replyDelayMinutes.max', 'delay_order');
+  }
   return errors;
 }
 
@@ -356,7 +379,7 @@ export function issueText(issue: AgencyIssue, t: Translate): string {
       return e('unknown_keys', { keys: (issue.keys ?? []).join(', ') });
     case 'custom':
       if (issue.params && 'duplicate' in issue.params) return e('duplicate', { value: String(issue.params.duplicate) });
-      if (issue.params && 'order' in issue.params) return e('call_order');
+      if (issue.params && 'order' in issue.params) return e(issue.path.startsWith('engagement.replyDelayMinutes') ? 'delay_order' : 'call_order');
       if (issue.params && 'unknownService' in issue.params) return e('unknown_service');
       return issue.message;
     case 'missing':
@@ -387,6 +410,8 @@ export function fieldPaths(d: AgencyDraft): Set<string> {
     'call.minutes',
     'engagement.neverAnswer',
     'engagement.replyDelaySeconds',
+    'engagement.replyDelayMinutes.min',
+    'engagement.replyDelayMinutes.max',
     'engagement.managerPauseHours',
   ]);
   const add = (...list: string[]) => list.forEach((p) => paths.add(p));

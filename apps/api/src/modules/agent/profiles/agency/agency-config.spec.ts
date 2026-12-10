@@ -6,10 +6,12 @@ import {
   configTexts,
   findService,
   isReadyService,
+  drawReplyDelaySeconds,
   managerPauseHoursOf,
   parseAgencyConfig,
   readyConfig,
   replyDelayOf,
+  replyDelayRangeOf,
   type AgencyConfig,
 } from './agency-config';
 
@@ -208,6 +210,47 @@ describe('the pause after a manager writes (engagement.managerPauseHours, stage 
     expect(replyDelayOf({ engagement: { replyDelaySeconds: 45 } })).toBe(45);
     expect(replyDelayOf({ engagement: { replyDelaySeconds: 4 } })).toBeNull();
     expect(replyDelayOf(null)).toBeNull();
+  });
+});
+
+describe('engagement.replyDelayMinutes (stage 6)', () => {
+  const withRange = (range: unknown) => {
+    const config = copy();
+    config.engagement = { ...(config.engagement as object), replyDelayMinutes: range };
+    return config;
+  };
+
+  it('accepts whole minutes, min 0–60 and max 1–120 with min not above max, and leaves it out by default', () => {
+    expect(errorsOf(withRange({ min: 2, max: 15 }))).toEqual([]);
+    expect(errorsOf(withRange({ min: 0, max: 1 }))).toEqual([]);
+    expect(errorsOf(withRange({ min: 5, max: 5 }))).toEqual([]);
+    for (const bad of [{ min: -1, max: 5 }, { min: 61, max: 90 }, { min: 2, max: 121 }, { min: 2.5, max: 15 }, { min: 2 }, { min: 2, max: 15, unit: 'h' }]) {
+      expect(errorsOf(withRange(bad)).some((e) => e.startsWith('engagement.replyDelayMinutes'))).toBe(true);
+    }
+    expect(errorsOf(withRange({ min: 20, max: 5 }))).toEqual(['engagement.replyDelayMinutes.max: replyDelayMinutes.min must not be above max']);
+    expect(demo().engagement?.replyDelayMinutes).toBeUndefined();
+  });
+
+  it('is read straight from a stored config: null when unset, invalid or out of order, even with the rest broken', () => {
+    expect(replyDelayRangeOf(withRange({ min: 2, max: 15 }))).toEqual({ min: 2, max: 15 });
+    expect(replyDelayRangeOf({ services: 'broken', engagement: { replyDelayMinutes: { min: 0, max: 3 } } })).toEqual({ min: 0, max: 3 });
+    for (const bad of [{ min: 20, max: 5 }, { min: '2', max: 15 }, { min: 2, max: 500 }, { max: 15 }, 'soon', null]) {
+      expect(replyDelayRangeOf(withRange(bad))).toBeNull();
+    }
+    expect(replyDelayRangeOf(null)).toBeNull();
+    expect(replyDelayRangeOf(copy())).toBeNull();
+  });
+
+  it('draws a delay anywhere in the range, to the second, both ends included', () => {
+    expect(drawReplyDelaySeconds({ min: 2, max: 15 }, () => 0)).toBe(120);
+    expect(drawReplyDelaySeconds({ min: 2, max: 15 }, () => 0.999999)).toBe(900);
+    expect(drawReplyDelaySeconds({ min: 2, max: 15 }, () => 0.5)).toBe(510);
+    expect(drawReplyDelaySeconds({ min: 5, max: 5 }, () => 0.7)).toBe(300);
+    for (let i = 0; i < 50; i++) {
+      const drawn = drawReplyDelaySeconds({ min: 0, max: 1 });
+      expect(drawn).toBeGreaterThanOrEqual(0);
+      expect(drawn).toBeLessThanOrEqual(60);
+    }
   });
 });
 

@@ -127,6 +127,57 @@ export function ReplyDelayCard(props: CardProps) {
   );
 }
 
+/**
+ * «Відповідати не одразу» (`engagement.replyDelayMinutes`): the reply goes out a random number of minutes after the
+ * contact's message, between the two. Both boxes empty: no such delay.
+ */
+export function ReplyRangeCard({ draft, update, err }: CardProps) {
+  const { t } = useT();
+  const range = draft.engagement?.replyDelayMinutes;
+  const rangeError = err('engagement.replyDelayMinutes.min') ?? err('engagement.replyDelayMinutes.max');
+  const box = (end: 'min' | 'max', label: string, low: number, high: number, placeholder: string) => {
+    const path = `engagement.replyDelayMinutes.${end}`;
+    return (
+      <>
+        <span className="pt-2 text-sm text-gray-500">{label}</span>
+        <div className="w-24">
+          <Input
+            id={fieldId(path)}
+            aria-label={`${t('agency.reply_range_title')}: ${label}`}
+            placeholder={placeholder}
+            type="number"
+            inputMode="numeric"
+            min={low}
+            max={high}
+            value={range?.[end] ?? ''}
+            aria-invalid={!!err(path)}
+            onChange={(e) =>
+              update((d) => {
+                const now = d.engagement?.replyDelayMinutes ?? { min: '', max: '' };
+                d.engagement = {
+                  ...(d.engagement ?? {}),
+                  replyDelayMinutes: { ...now, [end]: e.target.value === '' ? '' : Number(e.target.value) },
+                };
+              })
+            }
+          />
+        </div>
+      </>
+    );
+  };
+  return (
+    <AgencyCard title={t('agency.reply_range_title')} description={t('agency.reply_range_hint')}>
+      <div className="flex flex-wrap items-start gap-2">
+        {box('min', t('agency.reply_range_from'), 0, 60, '2')}
+        {box('max', t('agency.reply_range_to'), 1, 120, '15')}
+        <span className="pt-2 text-sm text-gray-500">{t('agency.unit_minutes')}</span>
+      </div>
+      {/* One line under the row: the boxes are too narrow for a message. */}
+      {rangeError && <ErrorText>{rangeError}</ErrorText>}
+    </AgencyCard>
+  );
+}
+
 /** «Пауза після відповіді менеджера» (`engagement.managerPauseHours`, 1–168). */
 export function ManagerPauseCard(props: CardProps) {
   const { t } = useT();

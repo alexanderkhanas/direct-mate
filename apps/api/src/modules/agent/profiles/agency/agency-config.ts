@@ -118,6 +118,13 @@ export const agencyConfigSchema = z
       .strictObject({
         neverAnswer: z.array(text(60)).max(500).default([]),
         replyDelaySeconds: z.number().int().min(5).max(300).optional(),
+        /**
+         * Replies go out a random number of minutes after the contact's message, between these two («2–15», so an
+         * answer doesn't arrive at once like a bot's; stage 6). `replyDelaySeconds` stays the short wait for a burst.
+         */
+        replyDelayMinutes: z
+          .strictObject({ min: z.number().int().min(0).max(60), max: z.number().int().min(1).max(120) })
+          .optional(),
         /** How long the agent stays out of a chat after a manager's message there (stage 3b). Default 6. */
         managerPauseHours: z.number().int().min(1).max(168).optional(),
       })
@@ -151,6 +158,15 @@ export const agencyConfigSchema = z
     );
     if (config.call.from && config.call.to && config.call.from >= config.call.to) {
       ctx.addIssue({ code: 'custom', path: ['call', 'to'], message: 'call.from must be before call.to', params: { order: true } });
+    }
+    const delay = config.engagement?.replyDelayMinutes;
+    if (delay && delay.min > delay.max) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['engagement', 'replyDelayMinutes', 'max'],
+        message: 'replyDelayMinutes.min must not be above max',
+        params: { order: true },
+      });
     }
     const serviceKeys = new Set(config.services.map((s) => s.key));
     config.qualification.forEach((q, i) =>
@@ -304,6 +320,29 @@ export function configTexts(config: AgencyConfig): string[] {
 export function replyDelayOf(raw: unknown): number | null {
   const value = engagementField(raw, 'replyDelaySeconds');
   return typeof value === 'number' && Number.isInteger(value) && value >= 5 && value <= 300 ? value : null;
+}
+
+/**
+ * `engagement.replyDelayMinutes` read straight from a stored config, like `replyDelayOf`: whole minutes, `min` 0–60,
+ * `max` 1–120, `min` not above `max`. Null when it isn't set or isn't valid: the reply then waits only the short delay.
+ */
+export function replyDelayRangeOf(raw: unknown): { min: number; max: number } | null {
+  const value = engagementField(raw, 'replyDelayMinutes');
+  if (!value || typeof value !== 'object') return null;
+  const { min, max } = value as { min?: unknown; max?: unknown };
+  const whole = (n: unknown, low: number, high: number): n is number =>
+    typeof n === 'number' && Number.isInteger(n) && n >= low && n <= high;
+  return whole(min, 0, 60) && whole(max, 1, 120) && min <= max ? { min, max } : null;
+}
+
+/**
+ * A delay drawn from the range, in seconds: anywhere between `min` and `max` minutes, to the second, so replies don't
+ * land on round minutes. `random`: a number in [0, 1), `Math.random` unless a test passes its own.
+ */
+export function drawReplyDelaySeconds(range: { min: number; max: number }, random: () => number = Math.random): number {
+  const low = range.min * 60;
+  const high = range.max * 60;
+  return low + Math.floor(random() * (high - low + 1));
 }
 
 /** The agent's pause after a manager's message, when the store sets none (stage 3b). */

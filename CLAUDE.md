@@ -215,7 +215,7 @@ product). Kept in that order so the long prefix stays cacheable.
 | Personal data taken out of conversations quiet N days (null = off) | `tenant_settings.personal_data_scrub_days` | — (SQL) |
 | Operating mode: `active` / `learning` / `paused` | `store_configs.operating_mode` | Settings |
 | Agent profile: `shop` or `agency` (an agency store goes `active` once ready: Instagram, valid agency settings, a Telegram chat, the reply permission) | `store_configs.agent_profile` | Superadmin store page (Agent) |
-| Agency: services and prices, what to find out (optionally per service), not offered, the call, job seekers, vendors, campaigns, links, style (`questionsPerMessage`, default 2), never-answer list (`engagement.neverAnswer`: usernames or profile links), reply delay (`engagement.replyDelaySeconds`, 5–300) and the pause after a manager's message (`engagement.managerPauseHours`, 1–168, default 6) | `flow_config.agency` (strict, `parseAgencyConfig`) | Settings → Послуги, Розмова, Знання й тон, Контакти, Команда (agency stores; one Save) |
+| Agency: services and prices, what to find out (optionally per service), not offered, the call, job seekers, vendors, campaigns, links, style (`questionsPerMessage`, default 2), never-answer list (`engagement.neverAnswer`: usernames or profile links), reply delay (`engagement.replyDelaySeconds`, 5–300: the short wait for a burst; `engagement.replyDelayMinutes` `{ min, max }`: the reply goes a random time in that range after the contact's first unanswered message) and the pause after a manager's message (`engagement.managerPauseHours`, 1–168, default 6) | `flow_config.agency` (strict, `parseAgencyConfig`) | Settings → Послуги, Розмова, Знання й тон, Контакти, Команда (agency stores; one Save) |
 | Agency contacts muted or answered by the team's word | `customers.agent_standing`, `agent_standing_reason` | Telegram taps (incl. the ownership question); Settings → Контакти (lists) |
 | What the agency's team told the agent: for the whole store, numbered lines in the notes; for one lead, a fact with the contact | `store_configs.knowledge_doc` («# Відповіді команди»), `team_facts` (scope contact; store rows kept as history) | Telegram `/answer` (keep, «забудь №…», «зроби №… для всіх», «покажи»); the notes in Settings → Знання й тон; `GET`/`DELETE /team-facts` for the leads' facts |
 | What each agency contact's conversation before the agent joined showed (a summary, never the messages) | `contact_backgrounds`, `customers.background_checked_at` | «Історія Direct» page («Прочитати ще раз», «Забути», «Не відповідати») |
@@ -256,6 +256,10 @@ in (XXL ≡ 2XL), so one table may hold two size systems (trousers 42–58 and j
   conversation page plays the copy and shows the transcript.
 - **Reply timer:** each message pushes `conversations.reply_due_at` 5s out (`INSTAGRAM_DEBOUNCE_MS`; an agency store's
   own `engagement.replyDelaySeconds` when set); a 1s poller claims due conversations atomically (`FOR UPDATE SKIP LOCKED`).
+  An active agency store with `engagement.replyDelayMinutes` (`{ min, max }`, e.g. 2–15) answers later: the first
+  message still without a reply sets `reply_due_at` to a random time in the range (`drawReplyDelaySeconds`, to the
+  second), and more messages before it only keep the short wait after the last one, so a contact who keeps writing
+  doesn't push the reply back. Learning drafts and re-armed replies (a team answer, `/resume`) don't wait.
 - **Delivery** (`InstagramSender`): images first, several as one album (`message.attachments`, up to 10); if Meta
   refuses the album they go one by one, and a refusal of the form itself (not of one file) keeps them one by one
   until restart. Then text split at Instagram's **1,000-byte** limit (~500 Cyrillic characters). Every returned id

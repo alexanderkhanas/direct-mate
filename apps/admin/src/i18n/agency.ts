@@ -174,6 +174,12 @@ const uk = {
   manager_pause_hint:
     'Коли менеджер пише в чат з Instagram, AI-агент мовчить у цьому чаті стільки годин після його останнього повідомлення. Команда отримає в Telegram питання «Цей чат завжди вестиме менеджер?»: «Так» вимикає AI-агента для цього контакту, «Ні» скорочує паузу до 30 хвилин.',
   unit_seconds: 'секунд',
+  unit_minutes: 'хвилин',
+  reply_range_title: 'Відповідати не одразу',
+  reply_range_hint:
+    'AI-агент відповідає через випадковий час у цих межах після повідомлення клієнта, щоб відповідь не приходила миттєво. Порожньо: відповідає одразу.',
+  reply_range_from: 'від',
+  reply_range_to: 'до',
   unit_hours: 'годин',
   // The contacts with a standing, under the list: they change at once
   quiet_contacts: {
@@ -351,6 +357,7 @@ const uk = {
     https: 'Посилання має починатися з https://',
     duplicate: '«{value}» уже є вище',
     call_order: 'Кінець має бути пізніше за початок',
+    delay_order: '«До» не може бути менше, ніж «від»',
     choose: 'Оберіть зі списку',
     unknown_keys: 'Невідомі поля: {keys}',
     unknown_service: 'Такої послуги немає',
@@ -597,6 +604,12 @@ const en: typeof uk = {
   manager_pause_hint:
     'When a manager writes in a chat from Instagram, the AI agent stays silent there for this many hours after their last message. The team gets the question «Цей чат завжди вестиме менеджер?» in Telegram: «Так» turns the AI agent off for that contact, «Ні» cuts the pause to 30 minutes.',
   unit_seconds: 'seconds',
+  unit_minutes: 'minutes',
+  reply_range_title: 'Don’t reply at once',
+  reply_range_hint:
+    'The AI agent replies a random time within this range after the client’s message, so an answer doesn’t arrive instantly. Empty: it replies at once.',
+  reply_range_from: 'from',
+  reply_range_to: 'to',
   unit_hours: 'hours',
   quiet_contacts: {
     muted_title: 'Not answered',
@@ -768,6 +781,7 @@ const en: typeof uk = {
     https: 'The link must start with https://',
     duplicate: '«{value}» is already used above',
     call_order: 'The end must be after the start',
+    delay_order: '“To” can’t be less than “from”',
     choose: 'Choose from the list',
     unknown_keys: 'Unknown fields: {keys}',
     unknown_service: 'There is no such service',

@@ -11,7 +11,7 @@ import { TurnRunner, TurnRunResult } from '../../conversations/turn-runner.servi
 import { EngagementService } from '../../conversations/engagement/engagement.service';
 import { AgentStoreSettingsService, type AgentStoreSettings } from '../../agent/store-settings.service';
 import { profileRunner } from '../../agent/profiles/agent-profile';
-import { replyDelayOf } from '../../agent/profiles/agency/agency-config';
+import { drawReplyDelaySeconds, replyDelayOf, replyDelayRangeOf } from '../../agent/profiles/agency/agency-config';
 import { CustomerMediaService } from '../../customer-media/customer-media.service';
 import { ContentMediaService } from '../../content-media/content-media.service';
 import { VoiceMessagesService } from '../../customer-media/voice-messages.service';
@@ -335,10 +335,38 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
       this.learningObserver.recordCustomerMessage(conversation.id, text);
     }
 
+    const wait = this.replyDelaySeconds(settings);
+    const drawn = this.drawnDelaySeconds(settings);
+    if (drawn === null) {
+      await this.dataSource.query(
+        `UPDATE conversations SET reply_due_at = now() + make_interval(secs => $2) WHERE id = $1`,
+        [conversation.id, wait],
+      );
+      return;
+    }
+    // The store answers some minutes after the contact wrote (`engagement.replyDelayMinutes`): the first message
+    // still without a reply sets that time; more messages before it only keep the short wait after the last one, so
+    // someone who keeps writing doesn't push the reply back each time.
     await this.dataSource.query(
-      `UPDATE conversations SET reply_due_at = now() + make_interval(secs => $2) WHERE id = $1`,
-      [conversation.id, this.replyDelaySeconds(settings)],
+      `UPDATE conversations
+          SET reply_due_at = CASE
+                WHEN reply_due_at IS NULL OR reply_due_at <= now() THEN now() + make_interval(secs => $3)
+                ELSE greatest(reply_due_at, now() + make_interval(secs => $2))
+              END
+        WHERE id = $1`,
+      [conversation.id, wait, Math.max(drawn, wait)],
     );
+  }
+
+  /**
+   * The store's own reply delay for this message, drawn from `engagement.replyDelayMinutes`; null when the reply
+   * waits only the short delay: a shop, a store with no range, and any mode but active (a learning draft gains
+   * nothing by waiting).
+   */
+  private drawnDelaySeconds(settings: AgentStoreSettings): number | null {
+    if (settings.operatingMode !== 'active' || !profileRunner(settings.profile)?.engagement) return null;
+    const range = replyDelayRangeOf(settings.agencyConfig);
+    return range ? drawReplyDelaySeconds(range) : null;
   }
 
   /**

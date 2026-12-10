@@ -353,6 +353,34 @@ describe('InstagramService intake', () => {
     expect(await delayOf({ profile: 'shop', agencyConfig: { engagement: { replyDelaySeconds: 45 } } })).toEqual(['conv1', 5]);
   });
 
+  it('answers an active agency store some minutes after the first unanswered message, drawn from its range (stage 6)', async () => {
+    const range = { engagement: { neverAnswer: [], replyDelaySeconds: 45, replyDelayMinutes: { min: 2, max: 15 } } };
+    const armOf = async (opts: Parameters<typeof setup>[0]) => {
+      const t = setup(opts);
+      await t.service.handleWebhook(inbound({ mid: 'm1', text: 'Привіт' }));
+      await t.settle();
+      return t.queries.find((q) => q.sql.includes('SET reply_due_at'));
+    };
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0.5);
+    try {
+      const armed = await armOf({ profile: 'agency', agencyConfig: range });
+      // 2 minutes + half of the 13-minute span, to the second; the short wait is the store's own 45 s.
+      expect(armed?.params).toEqual(['conv1', 45, 510]);
+      // The first message without a reply sets the time; a later one only keeps the short wait after it.
+      expect(armed?.sql).toContain('WHEN reply_due_at IS NULL OR reply_due_at <= now() THEN now() + make_interval(secs => $3)');
+      expect(armed?.sql).toContain('ELSE greatest(reply_due_at, now() + make_interval(secs => $2))');
+
+      // Only an active agency store: a learning draft, a shop and a range that doesn't hold wait the short delay.
+      const plain = 'SET reply_due_at = now() + make_interval';
+      expect((await armOf({ profile: 'agency', agencyConfig: range, operatingMode: 'learning' }))?.sql).toContain(plain);
+      expect((await armOf({ profile: 'shop', agencyConfig: range }))?.sql).toContain(plain);
+      const broken = { engagement: { replyDelayMinutes: { min: 20, max: 5 } } };
+      expect((await armOf({ profile: 'agency', agencyConfig: broken }))?.params).toEqual(['conv1', 5]);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
   it('skips a message to an Instagram account no store has connected', async () => {
     const t = setup();
     await t.service.handleWebhook({
