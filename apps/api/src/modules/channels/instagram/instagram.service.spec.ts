@@ -121,6 +121,7 @@ function setup(opts: {
     managerWrote: jest.fn(async (_tenantId: string, _conversationId: string) => undefined),
     delivered: jest.fn(async (_tenantId: string, _draftId: string, _how: string) => undefined),
     reworkEnded: jest.fn(async (_tenantId: string, _draftId: string, _into: string) => undefined),
+    cancel: jest.fn(async (_tenantId: string, _draftId: string, _reason: string) => undefined),
   };
 
   const service = new InstagramService(
@@ -382,8 +383,11 @@ describe('InstagramService intake', () => {
       // 2 minutes + half of the 13-minute span, to the second; the short wait is the store's own 45 s.
       expect(armed?.params).toEqual(['conv1', 45, 510]);
       // The first message without a reply sets the time; a later one only keeps the short wait after it.
-      expect(armed?.sql).toContain('WHEN reply_due_at IS NULL OR reply_due_at <= now() THEN now() + make_interval(secs => $3)');
-      expect(armed?.sql).toContain('ELSE greatest(reply_due_at, now() + make_interval(secs => $2))');
+      // A message that arrives while the reply is being written (no timer, the turn holds the conversation) is a
+      // later one too: it doesn't draw the delay again.
+      const sql = armed?.sql.replace(/\s+/g, ' ');
+      expect(sql).toContain('WHEN reply_due_at IS NULL AND (processing_until IS NULL OR processing_until <= now()) THEN now() + make_interval(secs => $3)');
+      expect(sql).toContain('ELSE greatest(COALESCE(reply_due_at, now()), now() + make_interval(secs => $2))');
 
       // Only an active agency store: a learning draft, a shop and a range that doesn't hold wait the short delay.
       const plain = 'SET reply_due_at = now() + make_interval';
@@ -669,6 +673,11 @@ describe('InstagramService: hybrid mode, replies wait for the team (stage 6)', (
     const stopped = setup({ ...HYBRID, nextStep: { do: 'send', draftId: 'd1' }, pausedFromCheck: 1 });
     await stopped.answer();
     expect(stopped.replyDrafts.delivered).toHaveBeenCalledWith('t1', 'd1', 'paused');
+
+    // The pause landed after the first message had gone: the card mustn't say nothing was sent.
+    const partly = setup({ ...HYBRID, nextStep: { do: 'send', draftId: 'd1' }, pausedFromCheck: 2 });
+    await partly.answer();
+    expect(partly.replyDrafts.delivered).toHaveBeenCalledWith('t1', 'd1', 'partly');
   });
 
   it('sends nothing when the runner settled the draft itself, and retries when the conversation is busy', async () => {
@@ -697,6 +706,26 @@ describe('InstagramService: hybrid mode, replies wait for the team (stage 6)', (
     const handed = setup({ ...HYBRID, nextStep: { do: 'revise', draftId: 'd0' }, run: runResult({ status: 'handed_off', messages: [] }) });
     await handed.answer();
     expect(handed.replyDrafts.reworkEnded).toHaveBeenCalledWith('t1', 'd0', 'handoff');
+  });
+
+  it("closes a draft whose rework was turned down, so it doesn't wait for a turn that never runs", async () => {
+    const cases: Array<[string, string]> = [
+      ['human_in_control', 'manager'],
+      ['paused', 'paused'],
+      ['subscription_inactive', 'mode'],
+    ];
+    for (const [skipReason, reason] of cases) {
+      const t = setup({ ...HYBRID, nextStep: { do: 'revise', draftId: 'd0' }, run: runResult({ status: 'skipped', skipReason: skipReason as never, messages: [] }) });
+      await t.answer();
+      expect(t.replyDrafts.cancel).toHaveBeenCalledWith('t1', 'd0', reason);
+    }
+    // The draft is already gone, or an ordinary turn was skipped: nothing to close.
+    const gone = setup({ ...HYBRID, nextStep: { do: 'revise', draftId: 'd0' }, run: runResult({ status: 'skipped', skipReason: 'draft_gone', messages: [] }) });
+    await gone.answer();
+    const plain = setup({ ...HYBRID, run: runResult({ status: 'skipped', skipReason: 'human_in_control', messages: [] }) });
+    await plain.answer();
+    expect(gone.replyDrafts.cancel).not.toHaveBeenCalled();
+    expect(plain.replyDrafts.cancel).not.toHaveBeenCalled();
   });
 
   it("never sends unapproved for a profile that can't hold replies, whatever the store's mode says", async () => {

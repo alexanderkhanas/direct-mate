@@ -55,6 +55,9 @@ function setup(opts: {
   stuck?: Array<Record<string, unknown>>;
   undelivered?: Array<Record<string, unknown>>;
   outside?: Array<{ tenant_id: string; operating_mode: string }>;
+  /** What the draft's row reads once its card is posted: a draft that closed while the card was on its way. */
+  afterPost?: Record<string, unknown>;
+  rearmed?: number;
 } = {}) {
   const queries: Array<{ sql: string; params: unknown[] }> = [];
   const returning = (rows: Array<Record<string, unknown>> | Record<string, unknown> | null | undefined) => {
@@ -70,6 +73,10 @@ function setup(opts: {
     if (s.startsWith('WITH open AS')) return returning(opts.open ?? []);
     if (s.startsWith('INSERT INTO reply_drafts')) return [{ id: ID, round: params[9], send_not_before: null }];
     if (s.startsWith('WITH RECURSIVE chain')) return opts.chain ?? [];
+    if (s.startsWith('UPDATE reply_drafts d SET telegram_messages = d.telegram_messages ||')) return returning(opts.afterPost ?? row());
+    if (s.startsWith('UPDATE conversations c SET reply_due_at = now() WHERE c.reply_due_at IS NULL')) {
+      return returning(Array.from({ length: opts.rearmed ?? 0 }, (_, i) => ({ id: `c${i}` })));
+    }
     if (s.startsWith("UPDATE reply_drafts d SET status = 'sending'")) return returning(opts.claimed);
     if (s.startsWith('UPDATE reply_drafts d SET status = $3')) return returning(opts.delivered === undefined ? row({ status: params[2] }) : opts.delivered);
     if (s.startsWith("UPDATE reply_drafts d SET status = 'replaced', close_reason = 'no_reply'")) return returning(row({ status: 'replaced' }));
@@ -156,7 +163,17 @@ describe('ReplyDraftsService: keeping a held reply', () => {
       [{ text: '🚫 Не надсилати', data: `rd:x:${ID}` }],
     ]);
     // Where the card went, so a tap, a reply and an edit can find it.
-    expect(t.find('UPDATE reply_drafts SET telegram_messages = telegram_messages ||')[0].params).toEqual([ID, JSON.stringify([{ chatId: '111', messageId: 800 }])]);
+    expect(t.find('UPDATE reply_drafts d SET telegram_messages = d.telegram_messages ||')[0].params).toEqual([ID, JSON.stringify([{ chatId: '111', messageId: 800 }])]);
+    // Still waiting: the card keeps its buttons.
+    expect(t.telegram.editMessages).not.toHaveBeenCalled();
+  });
+
+  it('rewrites a card that arrived after its draft closed, so it never offers buttons for a dead draft', async () => {
+    const t = setup({ afterPost: { ...row({ status: 'stale' }), close_reason: 'contact_wrote' } });
+    await t.service.create(INPUT);
+    await flush();
+    expect(t.cardLine()).toBe('↩️ Клієнт написав ще: готую нову чернетку.');
+    expect(t.telegram.editMessages.mock.calls[0][2]).toBeUndefined();
   });
 
   it('replaces the draft a rework is for: the next variant, under the old card, at the time first promised', async () => {
@@ -244,6 +261,17 @@ describe('ReplyDraftsService: what a conversation needs next', () => {
     expect(answered.cardLine()).toContain('Команда відповіла на питання AI-агента');
   });
 
+  it("knows a team answer the draft doesn't carry by the questions it passes on, not by when it was drafted", async () => {
+    const t = setup({ next: state({}) });
+    await t.service.next(T, CONV);
+    const sql = t.find('SELECT d.id, d.status, d.send_not_before')[0].sql;
+    // An answer may land while the turn that drafted the reply was still running: it is older than the draft and
+    // still not in it.
+    expect(sql).toContain("q.status = 'answered' AND q.relayed_at IS NULL AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(");
+    expect(sql).toContain("WHERE r ->> 'id' = q.id::text");
+    expect(sql).not.toContain('q.answered_at > d.created_at');
+  });
+
   it('starts nothing while a send is under way', async () => {
     const step = await setup({ next: state({ status: 'sending' }) }).service.next(T, CONV);
     expect(step.do).toBe('wait');
@@ -298,6 +326,8 @@ describe('ReplyDraftsService: the taps', () => {
     const timer = t.find('UPDATE conversations c SET reply_due_at = NULL')[0];
     expect(timer.params).toEqual([CONV, new Date('2026-12-10T12:00:00Z')]);
     expect(timer.sql).toContain("m.role = 'user' AND m.created_at > $2::timestamptz");
+    // Nor when the team's answer still waits to be passed on: that turn must run.
+    expect(timer.sql).toContain("q.status = 'answered' AND q.relayed_at IS NULL");
     expect(t.cardLine()).toBe('🚫 Не надіслано (Оля). AI-агент відповість, коли клієнт напише знову.');
   });
 
@@ -363,10 +393,21 @@ describe('ReplyDraftsService: a draft closes', () => {
     await t.service.contactWrote(T, CONV);
     await flush();
     const update = t.find('UPDATE reply_drafts d SET status = $')[0];
-    expect(update.sql).toContain("d.conversation_id = $1 AND d.tenant_id = $2 AND d.status IN ('pending', 'approved')");
+    // By the contact: a message after the idle cut-off opens a new conversation, and the draft in the old one goes too.
+    expect(update.sql).toContain("d.tenant_id = $2 AND d.status IN ('pending', 'approved') AND d.customer_id = (SELECT c.customer_id FROM conversations c WHERE c.id = $1 AND c.tenant_id = $2)");
     expect(update.sql).toContain('outcome = NULL');
     expect(update.params).toEqual([CONV, T, 'stale', 'contact_wrote']);
     expect(t.cardLine()).toBe('↩️ Клієнт написав ще: готую нову чернетку.');
+  });
+
+  it("is closed when its rework's turn was turned down, so it doesn't wait for a rework that never comes", async () => {
+    const t = setup();
+    await t.service.cancel(T, ID, 'manager');
+    await flush();
+    const update = t.find('UPDATE reply_drafts d SET status = $')[0];
+    expect(update.sql).toContain("d.id = $1 AND d.tenant_id = $2 AND d.status IN ('pending', 'approved', 'rework')");
+    expect(update.params).toEqual([ID, T, 'cancelled', 'manager']);
+    expect(t.cardLine()).toBe('👤 Менеджер відповів у Direct: чернетку скасовано.');
   });
 
   it('is dropped when a manager writes in the Direct, a rework too', async () => {
@@ -412,6 +453,11 @@ describe('ReplyDraftsService: a draft closes', () => {
     const manager = setup();
     await manager.service.delivered(T, ID, 'manager');
     expect(manager.cardLine()).toBe('👤 Менеджер відповів у Direct: чернетку скасовано.');
+    // The pause caught it mid-send: the card doesn't claim nothing went.
+    const partly = setup();
+    await partly.service.delivered(T, ID, 'partly');
+    expect(partly.find('UPDATE reply_drafts d SET status = $3')[0].params).toEqual([ID, T, 'sent', 'partly']);
+    expect(partly.cardLine()).toBe('⏸ AI-агент на паузі: клієнт отримав лише частину цієї відповіді. Решту не надіслано.');
     // A draft that isn't being sent (closed meanwhile) is left as it is.
     const closed = setup({ delivered: null });
     await closed.service.delivered(T, ID, 'sent');
@@ -454,6 +500,15 @@ describe('ReplyDraftsService: the 10-minute check', () => {
     const lines = t.telegram.editMessages.mock.calls.map((_, i) => t.cardLine(i));
     expect(lines).toEqual(['⌛ Не надіслано: минуло 24 години, Instagram уже не дасть написати клієнту.', '⚠️ Не вдалося надіслати. Напишіть клієнту в Direct.']);
     expect(t.telegram.postToTenant).toHaveBeenCalledWith(T, expect.stringContaining('📝 Чернетка відповіді'), expect.any(Array));
+  });
+
+  it('sets the timer again for a draft whose rework or send lost it (a restart mid-turn)', async () => {
+    const t = setup({ rearmed: 2 });
+    await t.service.tick();
+    const rearm = t.find('UPDATE conversations c SET reply_due_at = now() WHERE c.reply_due_at IS NULL')[0];
+    expect(rearm.sql).toContain('(c.processing_until IS NULL OR c.processing_until < now())');
+    expect(rearm.sql).toContain("d.updated_at < now() - interval '2 minutes'");
+    expect(rearm.sql).toContain("d.status = 'rework' OR (d.status = 'approved' AND (d.send_not_before IS NULL OR d.send_not_before <= now()))");
   });
 
   it('cancels what a store holds once it is no longer in hybrid mode', async () => {

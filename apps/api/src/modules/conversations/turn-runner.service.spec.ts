@@ -81,6 +81,8 @@ function setup(opts: {
   chats?: string[];
   /** «/stop» arrived while the turn was running: the store reads as paused when the runner asks again. */
   stoppedMidTurn?: boolean;
+  /** The store's mode when the runner asks again before committing (a switch while the turn ran). Default active. */
+  modeNow?: string;
   /**
    * Hybrid mode: what keeping a draft returns (`created: null`: the rework's draft is gone), what a rework is given
    * (`revision: null`: no such draft), and the approved draft `sendDraft` claims (none: it is gone).
@@ -102,7 +104,9 @@ function setup(opts: {
       }
       if (sql.includes('FROM messages') && sql.includes('role')) return opts.botReplied ? [{}] : [];
       if (sql.includes('FROM customers')) return [{ full_name: 'Іван', username: null }];
-      if (sql.includes('SELECT operating_mode FROM store_configs')) return [{ operating_mode: opts.stoppedMidTurn ? 'paused' : 'active' }];
+      if (sql.includes('SELECT operating_mode FROM store_configs')) {
+        return [{ operating_mode: opts.stoppedMidTurn ? 'paused' : (opts.modeNow ?? 'active') }];
+      }
       return [];
     }),
     getRepository: jest.fn(),
@@ -1327,7 +1331,47 @@ describe('TurnRunner: hybrid mode, a reply held for approval (stage 6)', () => {
     const after = setup({ settings: AGENCY, drafts: { created: null } });
     expect(await after.run('live', held({ revise: { draftId: 'd0' } }))).toMatchObject({ status: 'skipped', skipReason: 'draft_gone' });
     expect(after.saved).toEqual([]);
-    expect(after.traces.persistAgentTurn).toHaveBeenCalledWith(expect.objectContaining({ error: 'draft_gone' }));
+    // Nothing was kept, so the trace shows no reply.
+    expect(after.traces.persistAgentTurn).toHaveBeenCalledWith(expect.objectContaining({ error: 'draft_gone', messages: [] }));
+  });
+
+  it('holds any live turn of a store in hybrid mode, whoever called it and whenever the store switched', async () => {
+    // The manual reply API, or a turn that began while the store was still active: no `hold` was asked for.
+    const t = setup({ settings: { ...AGENCY, operatingMode: 'active' }, modeNow: 'hybrid' });
+    const result = await t.run('live');
+    expect(result).toMatchObject({ status: 'drafted', messages: [] });
+    expect(t.saved).toEqual([]);
+    expect(t.replyDrafts.create).toHaveBeenCalled();
+    // The owner's test chat and the simulator (demo) answer directly unless they ask to be held.
+    const demo = setup({ settings: AGENCY, modeNow: 'hybrid' });
+    expect((await demo.run('demo')).status).toBe('replied');
+    expect(demo.replyDrafts.create).not.toHaveBeenCalled();
+  });
+
+  it("never answers live for a store in hybrid mode whose profile can't hold a reply", async () => {
+    const shop = setup({ settings: { profile: 'shop', operatingMode: 'hybrid' } });
+    expect(await shop.run('live')).toMatchObject({ status: 'skipped', skipReason: 'profile_not_live', messages: [] });
+    expect(shop.agent.runTurn).not.toHaveBeenCalled();
+  });
+
+  it("sends the team what the contact added to their brief at once: the turn that reworks the draft wouldn't stage it again", async () => {
+    const UPDATE: StagedEffect = { type: 'lead_update', briefId: 'b1', changes: { answers: { budget: '20 тис' } } as never };
+    const t = setup({
+      settings: AGENCY,
+      botReplied: true,
+      agent: agentResult({ reply: 'Дякуємо, передали команді.', effects: [UPDATE, SUBMIT] }),
+    });
+    const result = await t.run('live', held());
+    expect(result.status).toBe('drafted');
+    expect(t.telegram.notifyLeadUpdate).toHaveBeenCalledTimes(1);
+    const input = t.replyDrafts.create.mock.calls[0][0];
+    // The approved draft mustn't send the addition a second time; the lead itself still waits for the approval.
+    expect((input.outcome as { agentResult: AgentTurnResult }).agentResult.effects).toEqual([SUBMIT]);
+    expect(input.extras).toEqual(['Разом із відповіддю команда отримає заявку.', 'Доповнення до заявки команда вже отримала.']);
+    expect(t.leads.submit).not.toHaveBeenCalled();
+    // Demo returns the addition instead of sending it.
+    const demo = setup({ settings: AGENCY, botReplied: true, agent: agentResult({ reply: 'Дякуємо!', effects: [UPDATE] }) });
+    expect((await demo.run('demo', held())).committed.leadUpdate).toBe('ADDITION');
   });
 });
 
@@ -1394,6 +1438,18 @@ describe('TurnRunner.sendDraft: an approved draft goes out (stage 6)', () => {
       expect(t.saved).toEqual([]);
       expect(t.leads.submit).not.toHaveBeenCalled();
     }
+  });
+
+  it('closes the draft unsent when the plan lapsed or the conversation ended since it was drafted', async () => {
+    const unpaid = setup({ settings: AGENCY, subscriptionActive: false, drafts: { claimed: claimed() } });
+    expect(await unpaid.sendDraft()).toMatchObject({ status: 'skipped', skipReason: 'subscription_inactive' });
+    expect(unpaid.replyDrafts.delivered).toHaveBeenCalledWith('t1', 'd1', 'mode');
+    // The contact came back after the idle cut-off and writes in a new conversation.
+    const ended = setup({ settings: AGENCY, status: ConversationStatus.Closed, drafts: { claimed: claimed() } });
+    expect(await ended.sendDraft()).toMatchObject({ status: 'skipped', skipReason: 'draft_gone' });
+    expect(ended.replyDrafts.delivered).toHaveBeenCalledWith('t1', 'd1', 'mode');
+    expect(unpaid.saved).toEqual([]);
+    expect(ended.saved).toEqual([]);
   });
 
   it('closes the draft paused when «/stop» arrived after it was claimed', async () => {

@@ -58,6 +58,7 @@ describe('the draft card', () => {
     expect(last({ is: 'cancelled', reason: 'mode' })).toBe('ℹ️ Режим роботи змінено: чернетку скасовано.');
     expect(last({ is: 'expired' })).toContain('минуло 24 години');
     expect(last({ is: 'failed' })).toBe('⚠️ Не вдалося надіслати. Напишіть клієнту в Direct.');
+    expect(last({ is: 'partly' })).toBe('⏸ AI-агент на паузі: клієнт отримав лише частину цієї відповіді. Решту не надіслано.');
   });
 
   it('keeps all three buttons while it waits, «Не надсилати» until an approved reply goes, and none after', () => {
@@ -93,7 +94,7 @@ describe('what goes with a reply', () => {
       'Перед відповіддю піде вітальний рядок.',
       'Окремим повідомленням: «Що входить у TikTok:» і далі за списком.',
       'Разом із відповіддю команда отримає заявку.',
-      'Разом із відповіддю команда отримає доповнення до заявки.',
+      'Доповнення до заявки команда вже отримала.',
       'Разом із відповіддю команда отримає повідомлення: «Клієнт погодив монтаж.».',
     ]);
     expect(extraLines({ welcomeLine: false, serviceTexts: [], lead: false, leadUpdate: false, teamNote: null, answers: [] })).toEqual([]);

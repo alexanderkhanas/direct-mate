@@ -26,6 +26,8 @@ export type CardState =
   /** `at`: when it will go («14:32»); null: it is going now. */
   | { is: 'approved'; by: string | null; at: string | null }
   | { is: 'sent'; by: string | null; at: string }
+  /** The store was paused mid-send: part of the reply reached the contact. */
+  | { is: 'partly' }
   | { is: 'rework'; by: string | null; feedback: string }
   | { is: 'replaced' }
   /** The rework ended without a reply to approve. */
@@ -73,6 +75,8 @@ function stateLine(state: CardState): string {
       return state.at ? `✅ Схвалено${who(state.by)} · надішлю о ${state.at}` : `✅ Схвалено${who(state.by)} · надсилаю`;
     case 'sent':
       return `✅ Надіслано о ${state.at}${state.by ? ` · схвалено: ${state.by}` : ''}`;
+    case 'partly':
+      return '⏸ AI-агент на паузі: клієнт отримав лише частину цієї відповіді. Решту не надіслано.';
     case 'rework':
       return `✏️ Переробляю за відгуком${who(state.by)}: «${oneLine(state.feedback, 300)}»`;
     case 'replaced':
@@ -133,7 +137,8 @@ export function extraLines(with_: {
   if (with_.welcomeLine) lines.push('Перед відповіддю піде вітальний рядок.');
   for (const text of with_.serviceTexts) lines.push(`Окремим повідомленням: «${oneLine(text.split('\n')[0] ?? '', 80)}» і далі за списком.`);
   if (with_.lead) lines.push('Разом із відповіддю команда отримає заявку.');
-  if (with_.leadUpdate) lines.push('Разом із відповіддю команда отримає доповнення до заявки.');
+  // Sent when the draft was made: the brief already holds it, whatever becomes of this reply.
+  if (with_.leadUpdate) lines.push('Доповнення до заявки команда вже отримала.');
   if (with_.teamNote) lines.push(`Разом із відповіддю команда отримає повідомлення: «${oneLine(with_.teamNote, 300)}».`);
   return lines;
 }

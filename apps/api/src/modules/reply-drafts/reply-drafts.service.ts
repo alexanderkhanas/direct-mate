@@ -41,6 +41,15 @@ const NEWER_INBOUND = `EXISTS (SELECT 1 FROM messages m
 const LAST_SAID = `(SELECT max(m.created_at) FROM messages m WHERE m.conversation_id = d.conversation_id AND m.role = 'user')`;
 const TAP = /^rd:([arx]):([0-9a-f-]{36})$/i;
 
+/** What the card of a draft that closed without anyone's tap should say; null for one still open, or closed by a tap. */
+function closedState(status: string, reason: string | null): CardState | null {
+  if (status === 'stale') return { is: 'stale', reason: reason === 'team_answered' ? 'team_answered' : 'contact_wrote' };
+  if (status === 'cancelled') return { is: 'cancelled', reason: reason === 'manager' ? 'manager' : reason === 'paused' ? 'paused' : 'mode' };
+  if (status === 'replaced') return { is: 'replaced' };
+  if (status === 'expired') return { is: 'expired' };
+  return null;
+}
+
 /** What the turn runner hands over to keep: the card's content and what it needs to commit the reply later. */
 export interface DraftInput {
   tenantId: string;
@@ -279,13 +288,19 @@ export class ReplyDraftsService implements OnModuleInit {
   }
 
   /**
-   * How the send of a claimed draft ended: `sent`; `failed` (Instagram refused it, or committing it failed: the
-   * conversation went to a manager); `paused` (the store was paused before or while it went); `manager` (a manager
-   * took the chat before anything was committed); `mode` (the store may no longer send: its permission or profile).
+   * How the send of a claimed draft ended: `sent`; `partly` (the store was paused after part of it had gone out);
+   * `failed` (Instagram refused it, or committing it failed: the conversation went to a manager); `paused` (the store
+   * was paused before anything went); `manager` (a manager took the chat before anything was committed); `mode` (the
+   * store may no longer send: its permission, profile or subscription, or the conversation ended).
    */
-  async delivered(tenantId: string, draftId: string, how: 'sent' | 'failed' | 'paused' | 'manager' | 'mode'): Promise<void> {
-    const status = how === 'sent' ? 'sent' : how === 'failed' ? 'failed' : 'cancelled';
-    const reason = status === 'cancelled' ? how : null;
+  async delivered(
+    tenantId: string,
+    draftId: string,
+    how: 'sent' | 'partly' | 'failed' | 'paused' | 'manager' | 'mode',
+  ): Promise<void> {
+    // `partly`: the store was paused mid-send, after part of the reply had reached the contact.
+    const status = how === 'sent' || how === 'partly' ? 'sent' : how === 'failed' ? 'failed' : 'cancelled';
+    const reason = status === 'cancelled' ? how : how === 'partly' ? 'partly' : null;
     const [row] = returnedRows<DraftRow>(
       await this.dataSource.query(
         `UPDATE reply_drafts d
@@ -300,9 +315,11 @@ export class ReplyDraftsService implements OnModuleInit {
     const state: CardState =
       how === 'sent'
         ? { is: 'sent', by: row.approved_by, at: clockTime(new Date(), await this.timezone(tenantId)) }
-        : how === 'failed'
-          ? { is: 'failed' }
-          : { is: 'cancelled', reason: how };
+        : how === 'partly'
+          ? { is: 'partly' }
+          : how === 'failed'
+            ? { is: 'failed' }
+            : { is: 'cancelled', reason: how };
     await this.show(row, state);
   }
 
@@ -337,7 +354,10 @@ export class ReplyDraftsService implements OnModuleInit {
               ${NEWER_INBOUND} AS newer,
               EXISTS (SELECT 1 FROM team_questions q
                        WHERE q.conversation_id = d.conversation_id AND q.status = 'answered' AND q.relayed_at IS NULL
-                         AND q.answered_at > d.created_at) AS answered
+                         AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(
+                                           CASE WHEN jsonb_typeof(d.outcome -> 'relaying') = 'array'
+                                                THEN d.outcome -> 'relaying' ELSE '[]'::jsonb END) r
+                                          WHERE r ->> 'id' = q.id::text)) AS answered
          FROM reply_drafts d
         WHERE d.conversation_id = $1 AND d.tenant_id = $2 AND d.status IN ${OPEN}
         ORDER BY d.created_at DESC LIMIT 1`,
@@ -348,6 +368,8 @@ export class ReplyDraftsService implements OnModuleInit {
     if (draft.status === 'sending') return { do: 'wait', until: new Date(Date.now() + 5000) };
     // A rework reads the whole conversation again, the new messages and answers with it.
     if (draft.status === 'rework') return { do: 'revise', draftId: draft.id };
+    // The contact wrote after it, or the team answered a question whose answer it doesn't carry (by the questions
+    // the draft passes on, not by time: an answer may land while the turn that drafted it was still running).
     if (draft.newer || draft.answered) {
       await this.close(tenantId, draft.id, 'stale', draft.newer ? 'contact_wrote' : 'team_answered');
       return { do: 'run' };
@@ -369,13 +391,31 @@ export class ReplyDraftsService implements OnModuleInit {
     return row ?? null;
   }
 
-  /** The contact wrote again: a draft waiting or approved no longer answers them. The next turn drafts a new one. */
+  /**
+   * The contact wrote again: a draft waiting or approved no longer answers them, and the next turn drafts a new one.
+   * By the contact, not the conversation: after the idle cut-off their message opens a new conversation, and the
+   * draft left in the old one must not go out either.
+   */
   async contactWrote(tenantId: string, conversationId: string): Promise<void> {
     await this.closeOpen(
-      `d.conversation_id = $1 AND d.tenant_id = $2 AND d.status IN ('pending', 'approved')`,
+      `d.tenant_id = $2 AND d.status IN ('pending', 'approved')
+        AND d.customer_id = (SELECT c.customer_id FROM conversations c WHERE c.id = $1 AND c.tenant_id = $2)`,
       [conversationId, tenantId],
       'stale',
       'contact_wrote',
+    );
+  }
+
+  /**
+   * A draft that can't go on: the rework's turn was turned down (a manager took the chat in the admin, the store was
+   * paused, the subscription lapsed). Closed, so it doesn't wait for a rework that never comes.
+   */
+  async cancel(tenantId: string, draftId: string, reason: 'manager' | 'paused' | 'mode'): Promise<void> {
+    await this.closeOpen(
+      `d.id = $1 AND d.tenant_id = $2 AND d.status IN ('pending', 'approved', 'rework')`,
+      [draftId, tenantId],
+      'cancelled',
+      reason,
     );
   }
 
@@ -452,12 +492,15 @@ export class ReplyDraftsService implements OnModuleInit {
     if (!row) return { toast: await this.whyNot(draft.id, draft.tenant_id) };
     if (row.mode === 'live') {
       // The timer an approval or a feedback set would otherwise start a turn that drafts the same reply again. A
-      // message the contact wrote since the draft keeps its timer: that one still gets its turn.
+      // message the contact wrote since the draft keeps its timer, and so does a team answer not yet passed on: each
+      // still gets its turn.
       await this.dataSource.query(
         `UPDATE conversations c SET reply_due_at = NULL
           WHERE c.id = $1
             AND NOT EXISTS (SELECT 1 FROM messages m
-                             WHERE m.conversation_id = c.id AND m.role = 'user' AND m.created_at > $2::timestamptz)`,
+                             WHERE m.conversation_id = c.id AND m.role = 'user' AND m.created_at > $2::timestamptz)
+            AND NOT EXISTS (SELECT 1 FROM team_questions q
+                             WHERE q.conversation_id = c.id AND q.status = 'answered' AND q.relayed_at IS NULL)`,
         [row.conversation_id, row.turn_started_at],
       );
       await this.show(row, { is: 'skipped', by });
@@ -533,6 +576,7 @@ export class ReplyDraftsService implements OnModuleInit {
     await this.cancelOutsideHybrid();
     await this.expireDue();
     await this.failStuck();
+    await this.rearmLost();
     await this.repostUndelivered();
     await this.remind('reminded_at', `d.created_at < now() - make_interval(mins => ${REMIND_AFTER_MINUTES})`, () => reminderText.early);
     await this.remind(
@@ -574,6 +618,27 @@ export class ReplyDraftsService implements OnModuleInit {
       ),
     );
     for (const row of rows) if (row.mode === 'live') await this.show(row, { is: 'failed' });
+  }
+
+  /**
+   * A draft waiting for its rework, or approved and due, whose conversation has no reply timer: the one a tap set was
+   * claimed by a turn that never finished (a restart, a crash). The timer is set again, so the poller picks it up.
+   * Not while a turn holds the conversation, and only once the draft has been still for two minutes.
+   */
+  private async rearmLost(): Promise<void> {
+    const rows = returnedRows<{ id: string }>(
+      await this.dataSource.query(
+        `UPDATE conversations c SET reply_due_at = now()
+          WHERE c.reply_due_at IS NULL AND (c.processing_until IS NULL OR c.processing_until < now())
+            AND EXISTS (SELECT 1 FROM reply_drafts d
+                         WHERE d.conversation_id = c.id AND d.mode = 'live'
+                           AND d.updated_at < now() - interval '2 minutes'
+                           AND (d.status = 'rework'
+                                OR (d.status = 'approved' AND (d.send_not_before IS NULL OR d.send_not_before <= now()))))
+          RETURNING c.id`,
+      ),
+    );
+    if (rows.length > 0) this.logger.warn(`Re-armed ${rows.length} conversation(s) whose draft had lost its timer`);
   }
 
   /** A card that reached no chat (Telegram was down, or the process stopped before it went). */
@@ -685,10 +750,18 @@ export class ReplyDraftsService implements OnModuleInit {
       const sent =
         under.length > 0 ? await this.telegram.replyIn(under, text, buttons) : await this.telegram.postToTenant(tenantId, text, buttons);
       if (sent.length === 0) return;
-      await this.dataSource.query(
-        `UPDATE reply_drafts SET telegram_messages = telegram_messages || $2::jsonb, updated_at = now() WHERE id = $1`,
-        [draftId, JSON.stringify(sent)],
+      const [row] = returnedRows<DraftRow & { close_reason: string | null }>(
+        await this.dataSource.query(
+          `UPDATE reply_drafts d SET telegram_messages = d.telegram_messages || $2::jsonb, updated_at = now()
+            WHERE d.id = $1
+            RETURNING ${DRAFT_COLUMNS}, d.close_reason`,
+          [draftId, JSON.stringify(sent)],
+        ),
       );
+      // The draft closed while its card was on the way (the contact wrote, a manager answered): the card that just
+      // arrived would still offer its buttons, so it is rewritten at once.
+      const closed = row ? closedState(row.status, row.close_reason) : null;
+      if (row && closed) await this.show(row, closed);
     } catch (err) {
       this.logger.error(`Posting the card of draft ${draftId} failed: ${(err as Error).message}`);
     }

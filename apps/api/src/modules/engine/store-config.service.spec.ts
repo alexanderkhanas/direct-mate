@@ -217,7 +217,14 @@ describe('StoreConfigService: the agent profile switch', () => {
  */
 function stopSetup(
   row: Partial<StoreConfig> & { operatingMode: StoreConfig['operatingMode'] },
-  opts: { ready?: { ready: boolean; missing: string[] }; rearmed?: number; stores?: string[]; workerEnabled?: boolean; reminders?: string[] } = {},
+  opts: {
+    ready?: { ready: boolean; missing: string[] };
+    rearmed?: number;
+    stores?: string[];
+    workerEnabled?: boolean;
+    reminders?: string[];
+    permissions?: { read: boolean; reply: boolean };
+  } = {},
 ) {
   const store = {
     tenantId: 't1',
@@ -241,7 +248,7 @@ function stopSetup(
       store.stoppedAt = new Date('2026-12-10T12:00:00Z');
       return [[{ was }], 1];
     }
-    if (s.startsWith('SELECT direct_read_allowed_at')) return [{ read: true, reply: true }];
+    if (s.startsWith('SELECT direct_read_allowed_at')) return [opts.permissions ?? { read: true, reply: true }];
     if (s.startsWith('UPDATE conversations c SET reply_due_at')) {
       const n = opts.rearmed ?? 0;
       return [Array.from({ length: n }, (_, i) => ({ id: `c${i}` })), n];
@@ -314,6 +321,19 @@ describe('StoreConfigService: «/stop» and «/resume» (stage 6)', () => {
     expect(rearm.sql).toContain("c.channel = 'instagram' AND c.status = 'active' AND c.reply_due_at IS NULL");
     expect(rearm.sql).toContain("= 'user'");
     expect(rearm.sql).toContain("interval '24 hours'");
+    // And where the team answered the agent's question during the pause: that answer is still to be passed on.
+    expect(rearm.sql).toContain("q.status = 'answered' AND q.relayed_at IS NULL");
+  });
+
+  it("returns a shop to the mode it had without the first-go-live check: «/stop» can always be undone from the chat", async () => {
+    // A shop a superadmin switched on without notes: today's gate would refuse it.
+    const shop = stopSetup({ operatingMode: 'paused', stoppedFromMode: 'active', agentProfile: 'shop' }, { ready: { ready: false, missing: ['knowledge'] } });
+    expect(await shop.service.resume('t1')).toEqual({ ok: true, mode: 'active', rearmed: 0 });
+    expect(shop.readiness.check).not.toHaveBeenCalled();
+    expect(shop.store.operatingMode).toBe('active');
+    // The owner's permission is still theirs to give.
+    const noPermission = stopSetup({ operatingMode: 'paused', stoppedFromMode: 'active', agentProfile: 'shop' }, { permissions: { read: true, reply: false } });
+    expect(await noPermission.service.resume('t1')).toEqual({ ok: false, reason: 'not_ready', missing: ['reply_permission'] });
   });
 
   it('picks nothing up after a pause set in the admin (no stop time)', async () => {

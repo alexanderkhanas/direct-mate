@@ -357,12 +357,15 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
     }
     // The store answers some minutes after the contact wrote (`engagement.replyDelayMinutes`): the first message
     // still without a reply sets that time; more messages before it only keep the short wait after the last one, so
-    // someone who keeps writing doesn't push the reply back each time.
+    // someone who keeps writing doesn't push the reply back each time. A message that arrives while the reply is
+    // being written (no timer, the turn holds the conversation) is a later one too: that turn is dropped and run
+    // again, and the reply shouldn't wait the whole delay a second time.
     await this.dataSource.query(
       `UPDATE conversations
           SET reply_due_at = CASE
-                WHEN reply_due_at IS NULL OR reply_due_at <= now() THEN now() + make_interval(secs => $3)
-                ELSE greatest(reply_due_at, now() + make_interval(secs => $2))
+                WHEN reply_due_at IS NULL AND (processing_until IS NULL OR processing_until <= now())
+                  THEN now() + make_interval(secs => $3)
+                ELSE greatest(COALESCE(reply_due_at, now()), now() + make_interval(secs => $2))
               END
         WHERE id = $1`,
       [conversation.id, wait, Math.max(drawn, wait)],
@@ -642,10 +645,16 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
     if (conversation.reply_rerun) {
       await this.dataSource.query(`UPDATE conversations SET reply_rerun = false WHERE id = $1`, [conversation.id]);
     }
+    if (step.do !== 'revise') return;
     // A rework that ended without a reply to approve: its card says what the agent did instead.
-    if (step.do === 'revise' && (result.status === 'silent' || result.status === 'handed_off')) {
+    if (result.status === 'silent' || result.status === 'handed_off') {
       const into = result.status === 'handed_off' ? 'handoff' : result.silentReason === 'waiting_for_team' ? 'question' : 'silence';
       await this.replyDrafts.reworkEnded(tenantId, step.draftId, into);
+    } else if (result.status === 'skipped' && result.skipReason !== 'draft_gone') {
+      // The turn was turned down (a manager took the chat in the admin, the store was paused, the plan lapsed): the
+      // draft would wait for a rework that never comes, so it is closed and its card says why.
+      const reason = result.skipReason === 'human_in_control' ? 'manager' : result.skipReason === 'paused' ? 'paused' : 'mode';
+      await this.replyDrafts.cancel(tenantId, step.draftId, reason);
     }
   }
 
@@ -663,9 +672,10 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
    *
    * The store's mode is asked before every message that goes to Meta: «/stop» in its Telegram chat ends the send
    * there. What hadn't gone out is marked failed, so the agent's history doesn't claim it, and nobody is alarmed:
-   * the team stopped it. Returns how it ended.
+   * the team stopped it. Returns how it ended: `stopped` before anything reached the contact, `partly` after some of
+   * it had.
    */
-  private async deliver(conversation: DueConversation, result: TurnRunResult): Promise<'sent' | 'failed' | 'stopped'> {
+  private async deliver(conversation: DueConversation, result: TurnRunResult): Promise<'sent' | 'failed' | 'stopped' | 'partly'> {
     const connection = conversation.channel_account_id
       ? await this.integrationsService.findByExternalAccountId(conversation.channel_account_id, ConnectionType.Instagram)
       : null;
@@ -711,7 +721,7 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
             await this.dataSource.query(`UPDATE messages SET delivery_status = 'sent' WHERE id = $1`, [message.messageId]);
           }
           await this.markFailed(result.messages.slice(partSent ? i + 1 : i).flatMap((m) => (m.messageId ? [m.messageId] : [])));
-          return 'stopped';
+          return i > 0 || partSent ? 'partly' : 'stopped';
         }
         this.logger.error(`Sending to Instagram failed for conversation ${conversation.id}: ${(err as Error).message}`);
         await this.markFailed(result.messages.slice(i).flatMap((m) => (m.messageId ? [m.messageId] : [])));

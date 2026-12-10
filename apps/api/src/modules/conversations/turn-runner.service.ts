@@ -288,6 +288,11 @@ export class TurnRunner {
         return this.skipped(runner ? 'profile_not_live' : 'profile_unavailable', traceId);
       }
       if (live && settings.operatingMode === 'paused' && !input.ignorePause) return this.skipped('paused', traceId);
+      // Hybrid mode sends nothing without the team's approval: a profile that can't hold a reply never answers live.
+      if (input.mode === 'live' && settings.operatingMode === 'hybrid' && !runner?.approval) {
+        this.logger.warn(`Live turn skipped for tenant ${input.tenantId}: hybrid mode, which profile «${settings.profile}» can't run`);
+        return this.skipped('profile_not_live', traceId);
+      }
       // The owner's permissions, checked here whoever calls: nothing is sent without `reply_to_customers`, and
       // learning mode doesn't read the Direct without `read_messages`. Demo mode (test chat, simulator) needs neither.
       if (input.mode === 'live' && !settings.directReply) return this.skipped('no_permission', traceId);
@@ -600,8 +605,11 @@ export class TurnRunner {
     },
   ): Promise<TurnRunResult> {
     let { reply, handoff } = outcome;
+    // The store's mode as it is now, not as the turn loaded it: a pause or a switch to hybrid mode reaches a turn
+    // already running.
+    const modeNow = input.mode === 'live' ? await this.modeNow(input.tenantId) : null;
     // «/stop» in the store's Telegram chat while the turn was running: nothing is committed and nothing goes out.
-    if (input.mode === 'live' && !input.ignorePause && (await this.pausedNow(input.tenantId))) {
+    if (modeNow === 'paused' && !input.ignorePause) {
       this.logger.warn(`Turn ${traceId} dropped: the store was paused while it ran`);
       await this.writeTrace(
         input,
@@ -623,7 +631,9 @@ export class TurnRunner {
       return this.silentFailure(input, conversation, history, startedAt, traceId, outcome, handoff!);
     }
     // Hybrid mode: a reply for the contact is kept for the team's approval, and nothing is committed until then.
-    const held = !!input.hold && input.mode !== 'dry_run';
+    // The channel asks for it (`hold`); the runner also holds any live turn of a store in hybrid mode, whoever called
+    // it (the manual reply API, a turn that began before the store switched), so nothing can go out unapproved.
+    const held = !outcome.fromDraft && input.mode !== 'dry_run' && (!!input.hold || modeNow === 'hybrid');
     if (held && !handoff && reply && outcome.agentResult) {
       return this.holdDraft(input, conversation, settings, history, startedAt, traceId, { ...outcome, reply, agentResult: outcome.agentResult });
     }
@@ -774,27 +784,7 @@ export class TurnRunner {
       return this.silentFailure(input, conversation, history, startedAt, traceId, outcome, handoff);
     }
     // What a lead added to a brief already with the team: one addition per brief per turn. Live sends it; demo returns it.
-    if (input.mode !== 'dry_run') {
-      const byBrief = new Map<string, LeadChanges[]>();
-      for (const effect of effects) {
-        if (effect.type === 'lead_update') byBrief.set(effect.briefId, [...(byBrief.get(effect.briefId) ?? []), effect.changes]);
-      }
-      for (const [briefId, changes] of byBrief) {
-        // The brief's kind: a job seeker's city is «Місто», not a store question with the same key.
-        const kind = (await this.leads.byId(input.tenantId, briefId).catch(() => null))?.kind;
-        const params = leadUpdateParams(changes, this.agencyConfig(settings), {
-          tenantId: input.tenantId,
-          conversationId: conversation.id,
-          customerName: await this.contactName(conversation.id),
-          kind,
-        });
-        if (input.mode === 'live') {
-          void this.telegram.notifyLeadUpdate(params).catch((err) => this.logger.error(`Lead update for ${briefId} failed: ${err}`));
-        } else {
-          committed.leadUpdate = this.telegram.leadUpdateMessage(params);
-        }
-      }
-    }
+    if (input.mode !== 'dry_run') await this.commitLeadUpdates(input, conversation, settings, effects, committed);
     // A handoff the profile keeps silent (the agency's `complaint`, stage 3e): nothing goes to the contact, not the
     // agent's text, the welcome line, «що входить» or the announce line; a person answers. It is escalated, notified
     // and traced like any other handoff.
@@ -919,9 +909,45 @@ export class TurnRunner {
   }
 
   /**
+   * «➕ Доповнення до заявки»: what `update_brief` added this turn to a brief already with the team, one addition per
+   * brief. Live sends it to the team; demo returns it in `committed.leadUpdate`.
+   */
+  private async commitLeadUpdates(
+    input: TurnRunInput,
+    conversation: ConversationRow,
+    settings: AgentStoreSettings | null,
+    effects: StagedEffect[],
+    committed: TurnRunResult['committed'],
+  ): Promise<void> {
+    const byBrief = new Map<string, LeadChanges[]>();
+    for (const effect of effects) {
+      if (effect.type === 'lead_update') byBrief.set(effect.briefId, [...(byBrief.get(effect.briefId) ?? []), effect.changes]);
+    }
+    for (const [briefId, changes] of byBrief) {
+      // The brief's kind: a job seeker's city is «Місто», not a store question with the same key.
+      const kind = (await this.leads.byId(input.tenantId, briefId).catch(() => null))?.kind;
+      const params = leadUpdateParams(changes, this.agencyConfig(settings), {
+        tenantId: input.tenantId,
+        conversationId: conversation.id,
+        customerName: await this.contactName(conversation.id),
+        kind,
+      });
+      if (input.mode === 'live') {
+        void this.telegram.notifyLeadUpdate(params).catch((err) => this.logger.error(`Lead update for ${briefId} failed: ${err}`));
+      } else {
+        committed.leadUpdate = this.telegram.leadUpdateMessage(params);
+      }
+    }
+  }
+
+  /**
    * Hybrid mode: the reply is handed to `ReplyDraftsService`, which shows it to the team, and nothing is committed:
    * no message saved, no lead or note to the team sent. The trace is the turn's own (decision `draft`, the reply as
    * drafted). A rework whose draft the team dropped meanwhile keeps nothing.
+   *
+   * One thing does go at once: what the contact added to a brief already with the team (`lead_update`). `update_brief`
+   * saved it when the tool ran, so the turn that reworks or replaces this draft sees no change and stages none: kept
+   * only in the draft, the addition would be lost with it. It is information for the team, not words for the contact.
    */
   private async holdDraft(
     input: TurnRunInput,
@@ -939,7 +965,15 @@ export class TurnRunner {
       relaying?: Array<{ id: string; number: number }>;
     },
   ): Promise<TurnRunResult> {
-    const { reply, agentResult } = outcome;
+    const { reply } = outcome;
+    const committed: TurnRunResult['committed'] = { orderId: null, paymentDetailsSent: false };
+    await this.commitLeadUpdates(input, conversation, settings, outcome.agentResult.effects, committed);
+    const leadUpdated = outcome.agentResult.effects.some((e) => e.type === 'lead_update');
+    // Stored without the additions just sent, so the approved draft doesn't send them again.
+    const agentResult: AgentTurnResult = {
+      ...outcome.agentResult,
+      effects: outcome.agentResult.effects.filter((e) => e.type !== 'lead_update'),
+    };
     const effects = agentResult.effects;
     const welcome = outcome.firstReply ? this.welcomeLine(settings) : null;
     const serviceTexts = effects.flatMap((e) => (e.type === 'send_text' ? [e.text] : []));
@@ -966,7 +1000,7 @@ export class TurnRunner {
         welcomeLine: !!welcome,
         serviceTexts,
         lead: effects.some((e) => e.type === 'submit_lead'),
-        leadUpdate: effects.some((e) => e.type === 'lead_update'),
+        leadUpdate: leadUpdated,
         teamNote,
         answers: stored.relaying.map((q) => q.number),
       }),
@@ -980,16 +1014,18 @@ export class TurnRunner {
       { kind: 'reply' as const, text: reply },
       ...serviceTexts.map((text) => ({ kind: 'service_details' as const, text })),
     ];
-    await this.writeTrace(input, conversation, history, startedAt, traceId, agentResult, preview, null, null, draft ? null : 'draft_gone', {
+    // The trace keeps the agent's own result (the addition to the brief with it). A rework whose draft is gone shows
+    // no reply: none was kept.
+    await this.writeTrace(input, conversation, history, startedAt, traceId, outcome.agentResult, draft ? preview : [], null, null, draft ? null : 'draft_gone', {
       engagement: outcome.engagement,
       ...(draft && { draft: { id: draft.id, round: draft.round } }),
     });
-    if (!draft) return this.skipped('draft_gone', traceId);
+    if (!draft) return { ...this.skipped('draft_gone', traceId), committed };
     return {
       status: 'drafted',
       messages: [],
       handoff: null,
-      committed: { orderId: null, paymentDetailsSent: false },
+      committed,
       agent: agentResult,
       traceId,
       draft,
@@ -1021,7 +1057,9 @@ export class TurnRunner {
       if (!claimed) return this.skipped('draft_gone', traceId);
       turn = { tenantId: input.tenantId, conversationId: input.conversationId, mode: claimed.mode, source: input.source };
       if (claimed.mode === 'live') {
-        const refused = this.refusesToSend(settings, conversation);
+        const refused =
+          this.refusesToSend(settings, conversation) ??
+          ((await this.subscriptions.isActive(input.tenantId)) ? null : ({ how: 'mode', skip: 'subscription_inactive' } as const));
         if (refused) {
           await this.replyDrafts.delivered(input.tenantId, claimed.id, refused.how);
           return this.skipped(refused.skip, traceId);
@@ -1082,16 +1120,18 @@ export class TurnRunner {
     if (settings.operatingMode === 'paused') return { how: 'paused', skip: 'paused' };
     if (!settings.directReply) return { how: 'mode', skip: 'no_permission' };
     if (conversation.status === ConversationStatus.HumanInControl) return { how: 'manager', skip: 'human_in_control' };
+    // The conversation ended (the contact came back after the idle cut-off and writes in a new one).
+    if (conversation.status === ConversationStatus.Closed) return { how: 'mode', skip: 'draft_gone' };
     return null;
   }
 
   /** The store's mode as it is now, not as the turn loaded it: «/stop» takes effect on a turn already running. */
-  private async pausedNow(tenantId: string): Promise<boolean> {
+  private async modeNow(tenantId: string): Promise<string | null> {
     const [row]: Array<{ operating_mode: string }> = await this.dataSource.query(
       `SELECT operating_mode FROM store_configs WHERE tenant_id = $1`,
       [tenantId],
     );
-    return row?.operating_mode === 'paused';
+    return row?.operating_mode ?? null;
   }
 
   private skipped(skipReason: TurnRunResult['skipReason'], traceId: string): TurnRunResult {

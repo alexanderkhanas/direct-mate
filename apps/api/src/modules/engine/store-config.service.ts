@@ -200,8 +200,8 @@ export class StoreConfigService implements OnModuleInit {
   }
 
   /**
-   * «/resume»: back to the mode the store had, through `applyMode`, so the store must still be ready and still hold
-   * the owner's permission. After «/stop», the conversations whose contact wrote since are answered.
+   * «/resume»: back to the mode the store had, through `applyMode`: the owner's permission is still required, and an
+   * agency store must still be ready. After «/stop», the conversations whose contact wrote since are answered.
    */
   async resume(tenantId: string): Promise<ResumeResult> {
     const config = await this.configRepo.findOne({ where: { tenantId } });
@@ -210,7 +210,11 @@ export class StoreConfigService implements OnModuleInit {
     const mode = config.stoppedFromMode;
     if (!mode) return { ok: false, reason: 'no_mode' };
     const since = config.stoppedAt;
-    const change = await this.applyMode(config, mode);
+    // Back to the mode it had isn't going live for the first time: a shop a superadmin switched on isn't asked for
+    // its catalog and notes again, or a «/stop» there couldn't be undone from the chat. The owner's permission is
+    // still required, and so is readiness for a profile that must be ready (the agency: its drafts and lead cards
+    // need the Telegram chat, its replies valid settings).
+    const change = await this.applyMode(config, mode, { skipGate: true });
     if (!change.ok) return { ok: false, reason: 'not_ready', missing: change.missing };
     await this.configRepo.save(config);
     const rearmed = since ? await this.rearmSince(tenantId, since) : 0;
@@ -221,18 +225,25 @@ export class StoreConfigService implements OnModuleInit {
   /**
    * Conversations left without a reply by the pause: active Instagram ones whose last message is the contact's,
    * written since two hours before the stop (a reply the stop cut off was to an earlier message) and under 24 hours
-   * ago (Instagram's window). Their reply timer is set to now.
+   * ago (Instagram's window), and those where the team answered the agent's question and the answer wasn't passed on
+   * (the agent's own message may be the last one there). Their reply timer is set to now.
    */
   private async rearmSince(tenantId: string, since: Date): Promise<number> {
     const rows = returnedRows<{ id: string }>(
       await this.configRepo.manager.query(
         `UPDATE conversations c SET reply_due_at = now()
           WHERE c.tenant_id = $1 AND c.channel = 'instagram' AND c.status = 'active' AND c.reply_due_at IS NULL
-            AND (SELECT m.role FROM messages m
-                  WHERE m.conversation_id = c.id AND m.delivery_status IS DISTINCT FROM 'failed'
-                  ORDER BY m.created_at DESC LIMIT 1) = 'user'
             AND (SELECT max(m.created_at) FROM messages m WHERE m.conversation_id = c.id AND m.role = 'user')
-                > greatest($2::timestamptz - interval '2 hours', now() - interval '24 hours')
+                > now() - interval '24 hours'
+            AND (
+              ((SELECT m.role FROM messages m
+                 WHERE m.conversation_id = c.id AND m.delivery_status IS DISTINCT FROM 'failed'
+                 ORDER BY m.created_at DESC LIMIT 1) = 'user'
+               AND (SELECT max(m.created_at) FROM messages m WHERE m.conversation_id = c.id AND m.role = 'user')
+                   > $2::timestamptz - interval '2 hours')
+              OR EXISTS (SELECT 1 FROM team_questions q
+                          WHERE q.conversation_id = c.id AND q.status = 'answered' AND q.relayed_at IS NULL)
+            )
           RETURNING c.id`,
         [tenantId, since],
       ),
