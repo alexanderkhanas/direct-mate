@@ -1,6 +1,9 @@
 import { parseCommand, TelegramService } from './telegram.service';
 
-function setup(chatIds: string[] = ['111'], opts: { messageIds?: boolean; token?: boolean; failFor?: string } = {}) {
+function setup(
+  chatIds: string[] = ['111'],
+  opts: { messageIds?: boolean; token?: boolean; failFor?: string; menu?: boolean; stores?: Array<{ tenant_id: string; agent_profile: string | null }> } = {},
+) {
   const calls: Array<{ method: string; body: unknown }> = [];
   let nextId = 500;
   global.fetch = jest.fn(async (url: string, init: RequestInit) => {
@@ -14,11 +17,16 @@ function setup(chatIds: string[] = ['111'], opts: { messageIds?: boolean; token?
     const answer = opts.messageIds ? JSON.stringify({ ok: true, result: { message_id: nextId++ } }) : '';
     return { ok: true, status: 200, text: async () => answer };
   }) as never;
-  const values: Record<string, string> = { 'telegram.botUsername': 'DirectMateBot', ...(opts.token !== false && { 'telegram.botToken': 'token' }) };
+  const values: Record<string, unknown> = {
+    'telegram.botUsername': 'DirectMateBot',
+    'teamQuestions.workerEnabled': opts.menu ?? true,
+    ...(opts.token !== false && { 'telegram.botToken': 'token' }),
+  };
   const config = { get: (key: string) => values[key] };
-  const storeConfigs = { findOne: async () => ({ handoffConfig: { telegramChatIds: chatIds } }) };
+  const storeQuery = jest.fn(async (_sql: string, _params: unknown[]) => opts.stores ?? []);
+  const storeConfigs = { findOne: async () => ({ handoffConfig: { telegramChatIds: chatIds } }), manager: { query: storeQuery } };
   const service = new TelegramService(config as never, {} as never, storeConfigs as never);
-  return { service, calls };
+  return { service, calls, storeQuery };
 }
 
 const realFetch = global.fetch;
@@ -56,7 +64,7 @@ describe('TelegramService: questions with buttons', () => {
       message: { message_id: 7, chat: { id: 111 }, caption: 'У сторіс саме цей товар?', photo: [{}] },
     });
 
-    expect(handler).toHaveBeenCalledWith('cl:l1:y', '111');
+    expect(handler).toHaveBeenCalledWith('cl:l1:y', '111', { messageId: 7, by: null });
     expect(calls).toEqual([
       { method: 'answerCallbackQuery', body: { callback_query_id: 'q1', text: '✅ Підтверджено.' } },
       { method: 'editMessageCaption', body: { chat_id: '111', message_id: 7, caption: 'У сторіс саме цей товар?\n\n✅ Підтверджено.' } },
@@ -356,5 +364,141 @@ describe('TelegramService: commands (stage 3c)', () => {
     await tokenless.service.setCommands([{ command: 'answer', description: 'x' }]);
     expect(tokenless.calls).toEqual([]);
     expect(tokenless.service.configured()).toBe(false);
+  });
+});
+
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+describe('TelegramService: cards with buttons, edits and replies (stage 6)', () => {
+  const rows = [
+    [
+      { text: '✅ Надіслати', data: 'rd:a:1' },
+      { text: '✏️ Переробити', data: 'rd:r:1' },
+    ],
+    [{ text: '🚫 Не надсилати', data: 'rd:x:1' }],
+  ];
+
+  it('posts a message with rows of buttons to every chat of the store and returns the message ids', async () => {
+    const { service, calls } = setup(['111', '222'], { messageIds: true });
+    const sent = await service.postToTenant('t1', 'Чернетка', rows);
+    expect(sent.map((m) => m.chatId).sort()).toEqual(['111', '222']);
+    expect(calls[0].body).toMatchObject({
+      text: 'Чернетка',
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '✅ Надіслати', callback_data: 'rd:a:1' }, { text: '✏️ Переробити', callback_data: 'rd:r:1' }],
+          [{ text: '🚫 Не надсилати', callback_data: 'rd:x:1' }],
+        ],
+      },
+    });
+    const plain = setup(['111'], { messageIds: true });
+    await plain.service.postToTenant('t1', 'Питання');
+    expect(plain.calls[0].body).toEqual({ chat_id: '111', text: 'Питання' });
+  });
+
+  it('rewrites messages it sent, with new buttons or none, and never throws', async () => {
+    const { service, calls } = setup();
+    await service.editMessages([{ chatId: '111', messageId: 7 }, { chatId: '222', messageId: 9 }], '✅ Схвалено', [rows[1][0]]);
+    expect(calls).toEqual([
+      { method: 'editMessageText', body: { chat_id: '111', message_id: 7, text: '✅ Схвалено', reply_markup: { inline_keyboard: [[{ text: '🚫 Не надсилати', callback_data: 'rd:x:1' }]] } } },
+      { method: 'editMessageText', body: { chat_id: '222', message_id: 9, text: '✅ Схвалено', reply_markup: { inline_keyboard: [[{ text: '🚫 Не надсилати', callback_data: 'rd:x:1' }]] } } },
+    ]);
+    const gone = setup(['111'], { failFor: '111' });
+    await expect(gone.service.editMessages([{ chatId: '111', messageId: 7 }], 'x')).resolves.toBeUndefined();
+    expect(gone.calls[0].body).toEqual({ chat_id: '111', message_id: 7, text: 'x' });
+  });
+
+  it('tells a tap handler which message was tapped and by whom', async () => {
+    const { service } = setup();
+    const handler = jest.fn(async () => null);
+    service.onCallback('rd', handler);
+    await service.handleCallback({ id: 'q1', data: 'rd:a:1', from: { id: 5, first_name: 'Оля', username: 'olya' }, message: { message_id: 7, chat: { id: 111 }, text: 'Чернетка' } });
+    await service.handleCallback({ id: 'q2', data: 'rd:a:1', from: { id: 6, username: 'max' }, message: { message_id: 7, chat: { id: 111 }, text: 'Чернетка' } });
+    expect(handler).toHaveBeenNthCalledWith(1, 'rd:a:1', '111', { messageId: 7, by: 'Оля' });
+    expect(handler).toHaveBeenNthCalledWith(2, 'rd:a:1', '111', { messageId: 7, by: '@max' });
+  });
+
+  it('lets a handler answer with a toast alone, leaving the message and its buttons', async () => {
+    const { service, calls } = setup();
+    service.onCallback('rd', async () => ({ toast: 'Напишіть у відповідь на чернетку, що змінити' }));
+    await service.handleCallback({ id: 'q1', data: 'rd:r:1', message: { message_id: 7, chat: { id: 111 }, text: 'Чернетка' } });
+    expect(calls).toEqual([{ method: 'answerCallbackQuery', body: { callback_query_id: 'q1', text: 'Напишіть у відповідь на чернетку, що змінити' } }]);
+  });
+
+  it('lets a handler rewrite the message with other buttons', async () => {
+    const { service, calls } = setup();
+    service.onCallback('rd', async () => ({ toast: 'Схвалено', text: '✅ Схвалено · надішлю о 14:32', buttons: [rows[1][0]] }));
+    await service.handleCallback({ id: 'q1', data: 'rd:a:1', message: { message_id: 7, chat: { id: 111 }, text: 'Чернетка' } });
+    expect(calls[1]).toEqual({
+      method: 'editMessageText',
+      body: { chat_id: '111', message_id: 7, text: '✅ Схвалено · надішлю о 14:32', reply_markup: { inline_keyboard: [[{ text: '🚫 Не надсилати', callback_data: 'rd:x:1' }]] } },
+    });
+  });
+
+  it('passes a plain reply to the handler that knows the replied-to message, and answers as a reply', async () => {
+    const { service, calls } = setup();
+    const others = jest.fn(async () => null);
+    const drafts = jest.fn(async () => ({ answer: '✏️ Переробляю' }));
+    const never = jest.fn(async () => ({ answer: 'не має дійти' }));
+    service.onReply(others);
+    service.onReply(drafts);
+    service.onReply(never);
+    const handled = await service.handleReply({
+      message_id: 42,
+      chat: { id: 111 },
+      from: { id: 5, first_name: 'Оля' },
+      text: '  коротше, і без ціни ',
+      reply_to_message: { message_id: 7 },
+    });
+    expect(handled).toBe(true);
+    expect(drafts).toHaveBeenCalledWith({ chatId: '111', messageId: 42, replyToMessageId: 7, text: 'коротше, і без ціни', by: 'Оля' });
+    expect(never).not.toHaveBeenCalled();
+    expect(calls).toEqual([
+      { method: 'sendMessage', body: { chat_id: '111', text: '✏️ Переробляю', reply_parameters: { message_id: 42, allow_sending_without_reply: true } } },
+    ]);
+  });
+
+  it('reads nothing that is not a reply, and stays quiet when no handler knows the message or has nothing to say', async () => {
+    const { service, calls } = setup();
+    const handler = jest.fn(async () => null);
+    service.onReply(handler);
+    expect(await service.handleReply({ message_id: 1, chat: { id: 111 }, text: 'просто розмова' })).toBe(false);
+    expect(await service.handleReply({ message_id: 2, chat: { id: 111 }, text: '   ', reply_to_message: { message_id: 7 } })).toBe(false);
+    expect(handler).not.toHaveBeenCalled();
+    expect(await service.handleReply({ message_id: 3, chat: { id: 111 }, text: 'Оль, глянь', reply_to_message: { message_id: 7 } })).toBe(false);
+    const silent = setup();
+    silent.service.onReply(async () => ({ answer: null }));
+    expect(await silent.service.handleReply({ message_id: 3, chat: { id: 111 }, text: 'ок', reply_to_message: { message_id: 7 } })).toBe(true);
+    expect([...calls, ...silent.calls]).toEqual([]);
+  });
+
+  it('finds every store a chat is connected to, with its agent profile', async () => {
+    const { service, storeQuery } = setup(['111'], { stores: [{ tenant_id: 't1', agent_profile: 'agency' }, { tenant_id: 't2', agent_profile: null }] });
+    expect(await service.tenantsOfChat('111')).toEqual([
+      { tenantId: 't1', agentProfile: 'agency' },
+      { tenantId: 't2', agentProfile: 'shop' },
+    ]);
+    expect(storeQuery.mock.calls[0][1]).toEqual(['111']);
+    expect(storeQuery.mock.calls[0][0]).toContain("(handoff_config -> 'telegramChatIds') @> jsonb_build_array($1::text)");
+  });
+
+  it('registers at startup the menu of every command that has a description, never from the CLI scripts', async () => {
+    const { service, calls } = setup();
+    service.onCommand('answer', async () => null, 'Відповісти на питання AI-агента');
+    service.onCommand('stop', async () => null, 'Поставити AI-агента на паузу');
+    service.onCommand('hidden', async () => null);
+    service.onApplicationBootstrap();
+    await flush();
+    await flush();
+    expect(calls.map((c) => c.method)).toEqual(['setMyCommands', 'setMyCommands']);
+    expect((calls[0].body as { commands: unknown }).commands).toEqual([
+      { command: 'answer', description: 'Відповісти на питання AI-агента' },
+      { command: 'stop', description: 'Поставити AI-агента на паузу' },
+    ]);
+    const cli = setup(['111'], { menu: false });
+    cli.service.onCommand('answer', async () => null, 'x');
+    cli.service.onApplicationBootstrap();
+    await flush();
+    expect(cli.calls).toEqual([]);
   });
 });

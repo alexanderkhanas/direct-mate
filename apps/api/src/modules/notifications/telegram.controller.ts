@@ -79,8 +79,11 @@ export class TelegramController {
         }
       } else if (text.startsWith('/')) {
         // A command another module registered (`onCommand`): the team's «/answer …» to the AI agent's question.
-        // Plain talk in a group is never read.
         await this.telegramService.handleCommand(message);
+      } else if (message.reply_to_message) {
+        // A plain reply to a message, for the module that sent it (`onReply`): the team's words on a drafted reply.
+        // Plain talk that replies to nothing is never read.
+        await this.telegramService.handleReply(message);
       }
     }
 

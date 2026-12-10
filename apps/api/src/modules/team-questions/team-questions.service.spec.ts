@@ -167,7 +167,6 @@ function setup(opts: Options = {}) {
       return (opts.contactFacts ?? []).map((text) => ({ text, kept_at: '2026-12-03T09:00:00.000Z' }));
     }
     if (s.startsWith('SELECT id, number FROM team_questions')) return [{ id: 'q3', number: 3 }];
-    if (s.startsWith('SELECT tenant_id, agent_profile FROM store_configs')) return opts.stores ?? [{ tenant_id: T, agent_profile: 'agency' }];
     if (s.startsWith('SELECT id, tenant_id FROM team_questions')) return opts.replied ? [opts.replied] : [];
     if (s.includes("q.status = 'open' AND q.mode = $2")) return opts.open ?? [];
     if (s.includes('WHERE q.id = $1 AND q.tenant_id = $2')) return opts.byId ? [opts.byId] : [];
@@ -197,7 +196,9 @@ function setup(opts: Options = {}) {
   const dataSource = { query, transaction: jest.fn(async (work: (m: { query: typeof query }) => unknown) => work({ query })) };
   const telegram = {
     onCommand: jest.fn(),
-    setCommands: jest.fn(async () => undefined),
+    tenantsOfChat: jest.fn(async (_chatId: string) =>
+      (opts.stores ?? [{ tenant_id: T, agent_profile: 'agency' }]).map((r) => ({ tenantId: r.tenant_id, agentProfile: r.agent_profile })),
+    ),
     configured: jest.fn(() => opts.configured ?? true),
     postToTenant: jest.fn(async (_tenantId: string, _text: string) => [{ chatId: '111', messageId: 777 }]),
     replyIn: jest.fn(async (_messages: unknown[], _text: string) => [{ chatId: '111', messageId: 888 }]),
@@ -438,15 +439,10 @@ describe('questionText', () => {
 });
 
 describe('TeamQuestionsService: the command', () => {
-  it('registers /answer with Telegram, and the menu at startup only when the worker runs', () => {
+  it('registers /answer with Telegram, with its line for the menu', () => {
     const t = setup();
     t.service.onModuleInit();
-    expect(t.telegram.onCommand).toHaveBeenCalledWith('answer', expect.any(Function));
-    t.service.onApplicationBootstrap();
-    expect(t.telegram.setCommands).toHaveBeenCalledWith([ANSWER_COMMAND]);
-    const cli = setup({ workerEnabled: false });
-    cli.service.onApplicationBootstrap();
-    expect(cli.telegram.setCommands).not.toHaveBeenCalled();
+    expect(t.telegram.onCommand).toHaveBeenCalledWith('answer', expect.any(Function), ANSWER_COMMAND.description);
   });
 
   it('answers only a chat connected to a store whose agent asks its team', async () => {
@@ -456,7 +452,7 @@ describe('TeamQuestionsService: the command', () => {
     const shop = setup({ stores: [{ tenant_id: T, agent_profile: 'shop' }] });
     expect(await shop.service.answerCommand({ name: 'answer', chatId: '111', messageId: 1, text: 'так', replyToMessageId: null })).toBeNull();
     expect(shop.reader.read).not.toHaveBeenCalled();
-    expect(none.find('SELECT tenant_id, agent_profile FROM store_configs')[0].params).toEqual(['999']);
+    expect(none.telegram.tenantsOfChat).toHaveBeenCalledWith('999');
   });
 
   it('pins the store and the question by the replied message; a chat of several stores must reply', async () => {

@@ -19,6 +19,9 @@ type OperatingMode = 'learning' | 'active' | 'paused';
 interface StoreConfigData {
   operatingMode: OperatingMode;
   learningStartedAt: string | null;
+  /** Set by «/stop» in the store's Telegram chat: when, and the mode it interrupted. */
+  stoppedAt?: string | null;
+  stoppedFromMode?: Exclude<OperatingMode, 'paused'> | null;
 }
 
 /**
@@ -86,6 +89,14 @@ export function OperatingModeSection({ agency = false }: { agency?: boolean }) {
         <p className="text-xs text-gray-400 mt-3">
           {t('operating_mode.learning_since', {
             date: new Date(config.learningStartedAt).toLocaleDateString(),
+          })}
+        </p>
+      )}
+      {currentMode === 'paused' && config?.stoppedAt && config.stoppedFromMode && (
+        <p className="text-xs text-amber-700 mt-3">
+          {t('operating_mode.stopped_from_telegram', {
+            date: new Date(config.stoppedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }),
+            mode: t(`operating_mode.${config.stoppedFromMode}`),
           })}
         </p>
       )}

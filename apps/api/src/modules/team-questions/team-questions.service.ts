@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnApplicationBootstrap, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { DataSource } from 'typeorm';
@@ -276,7 +276,7 @@ function readerQuestion(q: QuestionRow): ReaderQuestion {
  * - Only profiles with the runner flag `teamQuestions` (the agency) ever get here.
  */
 @Injectable()
-export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstrap {
+export class TeamQuestionsService implements OnModuleInit {
   private readonly logger = new Logger(TeamQuestionsService.name);
   /** An in-memory guard against overlapping checks: production is a single replica. */
   private checking = false;
@@ -288,14 +288,9 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
     private readonly config: ConfigService,
   ) {}
 
+  /** «/answer», with its line in the bot's menu (`TelegramService` registers the menu at startup). */
   onModuleInit(): void {
-    this.telegram.onCommand(ANSWER_COMMAND.command, (command) => this.answerCommand(command));
-  }
-
-  /** Telegram suggests «/answer» from the menu: registered once at startup, never by the CLI scripts. */
-  onApplicationBootstrap(): void {
-    if (!this.config.get<boolean>('teamQuestions.workerEnabled')) return;
-    void this.telegram.setCommands([ANSWER_COMMAND]).catch(() => undefined);
+    this.telegram.onCommand(ANSWER_COMMAND.command, (command) => this.answerCommand(command), ANSWER_COMMAND.description);
   }
 
   // ─── The agent and the runner ──────────────────────────────────
@@ -1031,12 +1026,8 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
 
   /** Stores whose Telegram chats include this one and whose agent asks its team. */
   private async storesOfChat(chatId: string): Promise<string[]> {
-    const rows: Array<{ tenant_id: string; agent_profile: string }> = await this.dataSource.query(
-      `SELECT tenant_id, agent_profile FROM store_configs
-        WHERE (handoff_config -> 'telegramChatIds') @> jsonb_build_array($1::text) OR handoff_config ->> 'telegramChatId' = $1::text`,
-      [chatId],
-    );
-    return rows.filter((r) => profileRunner(r.agent_profile)?.teamQuestions).map((r) => r.tenant_id);
+    const stores = await this.telegram.tenantsOfChat(chatId);
+    return stores.filter((s) => profileRunner(s.agentProfile)?.teamQuestions).map((s) => s.tenantId);
   }
 
   private async questionByMessage(tenantIds: string[], message: SentTelegramMessage): Promise<{ id: string; tenant_id: string } | null> {

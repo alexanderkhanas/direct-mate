@@ -1,14 +1,17 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { StoreConfig } from './entities/store-config.entity';
 import { OnboardingReadiness } from '../onboarding/onboarding-readiness.service';
 import { OnboardingService } from '../onboarding/onboarding.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
-import { TelegramService } from '../notifications/telegram.service';
+import { TelegramCommand, TelegramService } from '../notifications/telegram.service';
 import { profileRunner } from '../agent/profiles/agent-profile';
 import { agencyConfigState } from '../agent/profiles/agency/agency-config';
 import { returnedRows } from '../../common/db';
+import { forStore, RESUME_COMMAND, STOP_COMMAND, STOP_REMINDER_HOURS, stopText } from './store-stop-text';
 
 export const OPERATING_MODES = ['learning', 'active', 'paused'] as const;
 export type OperatingMode = (typeof OPERATING_MODES)[number];
@@ -26,6 +29,16 @@ export interface AgentProfileState {
   counts: { conversations: number; leads: number; products: number };
 }
 
+/** What «/stop» did: paused the store, or found it paused already (`resumable`: it knows the mode to return to). */
+export type StopResult = { stopped: true; was: OperatingMode } | { stopped: false; resumable: boolean };
+
+/** What «/resume» did, or why it didn't. `rearmed`: conversations whose contact wrote during the pause. */
+export type ResumeResult =
+  | { ok: true; mode: OperatingMode; rearmed: number }
+  | { ok: false; reason: 'not_paused'; mode: OperatingMode }
+  | { ok: false; reason: 'no_mode' }
+  | { ok: false; reason: 'not_ready'; missing: string[] };
+
 /** What a profile switch did, or why it didn't happen. `paused`: the store was active and its new agent can't be. */
 export type ProfileChange =
   | { ok: true; changed: boolean; paused: boolean; state: AgentProfileState }
@@ -37,8 +50,10 @@ export type ProfileChange =
  * for the rules, used by the admin's config endpoint and by the Claude connector.
  */
 @Injectable()
-export class StoreConfigService {
+export class StoreConfigService implements OnModuleInit {
   private readonly logger = new Logger(StoreConfigService.name);
+  /** Called once a store is paused by «/stop» (a module with work in flight for it cancels that work). */
+  private readonly stopListeners: Array<(tenantId: string) => Promise<void>> = [];
 
   constructor(
     @InjectRepository(StoreConfig) private readonly configRepo: Repository<StoreConfig>,
@@ -46,7 +61,14 @@ export class StoreConfigService {
     private readonly telegram: TelegramService,
     private readonly onboarding: OnboardingService,
     private readonly subscriptions: SubscriptionsService,
+    private readonly config: ConfigService,
   ) {}
+
+  /** «/stop» and «/resume» in a store's Telegram chat, with their lines in the bot's menu. */
+  onModuleInit(): void {
+    this.telegram.onCommand(STOP_COMMAND.command, (command) => this.stopCommand(command), STOP_COMMAND.description);
+    this.telegram.onCommand(RESUME_COMMAND.command, (command) => this.resumeCommand(command), RESUME_COMMAND.description);
+  }
 
   /**
    * Put the new mode on a config that the caller then saves. Turning the bot
@@ -78,6 +100,15 @@ export class StoreConfigService {
       const readiness = await this.readiness.check(config.tenantId, profile);
       if (!readiness.ready) return { ok: false, missing: readiness.missing };
     }
+    // A pause remembers the mode it interrupts, for «/resume»; any other change forgets it. `stopped_at` is only
+    // «/stop»'s (`stop`), so a mode set here always clears it.
+    if (mode === 'paused') {
+      if (config.operatingMode !== 'paused') config.stoppedFromMode = config.operatingMode ?? null;
+    } else {
+      config.stoppedFromMode = null;
+    }
+    config.stoppedAt = null;
+    config.stopRemindedAt = null;
     config.operatingMode = mode;
     if (mode === 'learning' && !config.learningStartedAt) {
       config.learningStartedAt = new Date();
@@ -119,6 +150,155 @@ export class StoreConfigService {
     await this.configRepo.save(config);
     await this.afterModeSaved(tenantId, mode, change.wentLive);
     return change;
+  }
+
+  /**
+   * «/stop» from the store's Telegram chat: paused at once, in one UPDATE that remembers the mode it had. The turn
+   * runner re-reads the mode before it commits a turn and the Instagram send before each part, so nothing more goes
+   * out, even from a reply already on its way.
+   */
+  async stop(tenantId: string): Promise<StopResult> {
+    const [row] = returnedRows<{ was: OperatingMode }>(
+      await this.configRepo.manager.query(
+        `WITH prev AS (SELECT operating_mode FROM store_configs WHERE tenant_id = $1 FOR UPDATE)
+         UPDATE store_configs sc
+            SET operating_mode = 'paused', stopped_from_mode = prev.operating_mode, stopped_at = now(),
+                stop_reminded_at = NULL, updated_at = now()
+           FROM prev
+          WHERE sc.tenant_id = $1 AND prev.operating_mode <> 'paused'
+          RETURNING prev.operating_mode AS was`,
+        [tenantId],
+      ),
+    );
+    if (!row) {
+      const config = await this.configRepo.findOne({ where: { tenantId } });
+      return { stopped: false, resumable: !!config?.stoppedFromMode };
+    }
+    this.logger.log(`Tenant ${tenantId} paused by /stop (was ${row.was})`);
+    for (const listener of this.stopListeners) {
+      await listener(tenantId).catch((err) => this.logger.warn(`A stop listener failed: ${(err as Error).message}`));
+    }
+    return { stopped: true, was: row.was };
+  }
+
+  /** Work to cancel when a store is paused by «/stop». Registered at startup (onModuleInit). */
+  onStop(listener: (tenantId: string) => Promise<void>): void {
+    this.stopListeners.push(listener);
+  }
+
+  /**
+   * «/resume»: back to the mode the store had, through `applyMode`, so the store must still be ready and still hold
+   * the owner's permission. After «/stop», the conversations whose contact wrote since are answered.
+   */
+  async resume(tenantId: string): Promise<ResumeResult> {
+    const config = await this.configRepo.findOne({ where: { tenantId } });
+    if (!config) return { ok: false, reason: 'no_mode' };
+    if (config.operatingMode !== 'paused') return { ok: false, reason: 'not_paused', mode: config.operatingMode };
+    const mode = config.stoppedFromMode;
+    if (!mode) return { ok: false, reason: 'no_mode' };
+    const since = config.stoppedAt;
+    const change = await this.applyMode(config, mode);
+    if (!change.ok) return { ok: false, reason: 'not_ready', missing: change.missing };
+    await this.configRepo.save(config);
+    const rearmed = since ? await this.rearmSince(tenantId, since) : 0;
+    this.logger.log(`Tenant ${tenantId} resumed by /resume (${mode}, ${rearmed} conversations picked up)`);
+    return { ok: true, mode, rearmed };
+  }
+
+  /**
+   * Conversations left without a reply by the pause: active Instagram ones whose last message is the contact's,
+   * written since two hours before the stop (a reply the stop cut off was to an earlier message) and under 24 hours
+   * ago (Instagram's window). Their reply timer is set to now.
+   */
+  private async rearmSince(tenantId: string, since: Date): Promise<number> {
+    const rows = returnedRows<{ id: string }>(
+      await this.configRepo.manager.query(
+        `UPDATE conversations c SET reply_due_at = now()
+          WHERE c.tenant_id = $1 AND c.channel = 'instagram' AND c.status = 'active' AND c.reply_due_at IS NULL
+            AND (SELECT m.role FROM messages m
+                  WHERE m.conversation_id = c.id AND m.delivery_status IS DISTINCT FROM 'failed'
+                  ORDER BY m.created_at DESC LIMIT 1) = 'user'
+            AND (SELECT max(m.created_at) FROM messages m WHERE m.conversation_id = c.id AND m.role = 'user')
+                > greatest($2::timestamptz - interval '2 hours', now() - interval '24 hours')
+          RETURNING c.id`,
+        [tenantId, since],
+      ),
+    );
+    return rows.length;
+  }
+
+  /** «/stop» in a chat: every store the chat is connected to is paused. A chat no store connected gets no answer. */
+  private async stopCommand(command: TelegramCommand): Promise<string | null> {
+    const stores = await this.storesOfChat(command.chatId);
+    if (stores.length === 0) return null;
+    const lines: string[] = [];
+    for (const store of stores) {
+      const result = await this.stop(store.tenantId);
+      const text = result.stopped
+        ? stopText.stopped
+        : result.resumable
+          ? stopText.alreadyPaused
+          : stopText.pausedInSettings(this.settingsLink());
+      lines.push(forStore(store.name, text, stores.length > 1));
+    }
+    return lines.join('\n\n');
+  }
+
+  /** «/resume» in a chat: every store the chat is connected to goes back to the mode it had. */
+  private async resumeCommand(command: TelegramCommand): Promise<string | null> {
+    const stores = await this.storesOfChat(command.chatId);
+    if (stores.length === 0) return null;
+    const lines: string[] = [];
+    for (const store of stores) {
+      const result = await this.resume(store.tenantId);
+      const text = result.ok
+        ? stopText.resumed(result.mode, result.rearmed)
+        : result.reason === 'not_paused'
+          ? stopText.notPaused(result.mode)
+          : result.reason === 'no_mode'
+            ? stopText.pausedInSettings(this.settingsLink())
+            : stopText.notReady(result.missing, this.settingsLink());
+      lines.push(forStore(store.name, text, stores.length > 1));
+    }
+    return lines.join('\n\n');
+  }
+
+  private async storesOfChat(chatId: string): Promise<Array<{ tenantId: string; name: string | null }>> {
+    const stores = await this.telegram.tenantsOfChat(chatId);
+    if (stores.length === 0) return [];
+    const names: Array<{ id: string; name: string }> = await this.configRepo.manager.query(
+      `SELECT id, name FROM tenants WHERE id = ANY($1::uuid[])`,
+      [stores.map((s) => s.tenantId)],
+    );
+    return stores.map((s) => ({ tenantId: s.tenantId, name: names.find((n) => n.id === s.tenantId)?.name ?? null }));
+  }
+
+  private settingsLink(): string | null {
+    const admin = (this.config.get<string>('admin.baseUrl') ?? '').replace(/\/$/, '');
+    return admin ? `${admin}/settings` : null;
+  }
+
+  /**
+   * One reminder to the team that the store is still paused, two hours after «/stop»: a forgotten pause means no lead
+   * gets an answer. Claimed in one UPDATE; off with the other Telegram workers (the CLI scripts).
+   */
+  @Cron(CronExpression.EVERY_10_MINUTES)
+  async remindStopped(): Promise<void> {
+    if (!this.config.get<boolean>('teamQuestions.workerEnabled')) return;
+    try {
+      const rows = returnedRows<{ tenant_id: string }>(
+        await this.configRepo.manager.query(
+          `UPDATE store_configs SET stop_reminded_at = now()
+            WHERE operating_mode = 'paused' AND stopped_at IS NOT NULL AND stop_reminded_at IS NULL
+              AND stopped_at < now() - make_interval(hours => $1)
+            RETURNING tenant_id`,
+          [STOP_REMINDER_HOURS],
+        ),
+      );
+      for (const row of rows) await this.telegram.postToTenant(row.tenant_id, stopText.reminder);
+    } catch (err) {
+      this.logger.warn(`The «still paused» reminder failed: ${(err as Error).message}`);
+    }
   }
 
   /** Who gives size advice. The rest of `flow_config.sizing` (e.g. `askMeasurementsFirst`) stays. */

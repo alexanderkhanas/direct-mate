@@ -31,6 +31,7 @@ function setup(mode: string, missing: string[] = [], perms: { read?: boolean; re
     telegram as never,
     onboarding as never,
     subscriptions as never,
+    {} as never,
   );
   const controller = new StoreConfigController(repo as never, storeConfig);
   return { controller, repo, readiness, telegram, subscriptions };
@@ -111,7 +112,7 @@ function agencyStore(agentProfile: string, agency: unknown = structuredClone(DEM
     save: jest.fn(async (row) => row),
     manager: { query: jest.fn() },
   };
-  const storeConfig = new StoreConfigService(repo as never, {} as never, {} as never, {} as never, {} as never);
+  const storeConfig = new StoreConfigService(repo as never, {} as never, {} as never, {} as never, {} as never, {} as never);
   return { controller: new StoreConfigController(repo as never, storeConfig), repo, config };
 }
 

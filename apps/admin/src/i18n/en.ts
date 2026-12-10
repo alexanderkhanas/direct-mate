@@ -489,6 +489,7 @@ export const en = {
     go_live: 'Go Live',
     go_live_confirm: 'Switch to active mode and enable automatic replies?',
     learning_since: 'Learning since {date}',
+    stopped_from_telegram: 'Paused from Telegram with /stop, {date}. Before the pause: “{mode}”. To switch it back on, pick a mode here or write /resume in the chat.',
     saved: 'Saved',
     not_ready: 'To turn the AI agent on, first:',
     requirement_instagram: 'connect Instagram',

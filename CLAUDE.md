@@ -324,6 +324,17 @@ in (XXL ≡ 2XL), so one table may hold two size systems (trousers 42–58 and j
   elsewhere in a message can slip through, so the owner reviews the examples before «Застосувати». Notes facts feed
   the notes draft, which the owner saves. Consent off stops a running read and clears everything drawn from it.
 
+### Pausing from Telegram: `/stop` and `/resume`
+Any store with a connected chat (`StoreConfigService`, copy in `engine/store-stop-text.ts`). `/stop` sets the store to
+`paused` in one UPDATE and remembers the mode it had (`store_configs.stopped_from_mode`, `stopped_at`). It reaches work
+already under way: the runner re-reads the mode before `finish()` commits a live turn (dropped, traced with error
+`paused`), and the Instagram send asks before every message it posts (`SendContext.proceed`): what hadn't gone out is
+marked failed, with no handoff. `/resume` returns to that mode through `applyMode` (readiness and the owner's
+permission checked again) and re-arms the active Instagram conversations whose contact wrote during the pause (the last
+message theirs, under 24 h old). A pause set in Settings remembers its mode too, so `/resume` lifts it. One reminder two
+hours after `/stop`. Both commands are in the bot's menu with `/answer` (built by `TelegramService` from the commands
+registered with a description).
+
 ### Demo widget, simulator, manual API
 `modules/demo/` (debounce buffer, rate limiter, daily budget per model), `modules/testing/` (admin
 Simulator page, Live DM console with photo upload), `POST /conversation/reply` (manual). The widget itself is in
@@ -677,7 +688,7 @@ INSTAGRAM_DEBOUNCE_MS, INSTAGRAM_COMMENT_GATE_MODEL
 ENGAGEMENT_SCREEN_MODEL (the agency agent's engagement screen, rule 7; defaults to INSTAGRAM_COMMENT_GATE_MODEL)
 TEAM_ANSWER_MODEL (reads the agency team's «/answer …» in Telegram, stage 3c; defaults to AGENT_MODEL)
 CONTACT_BACKGROUND_MODEL (reads an agency contact's earlier conversation into a background, stage 5a; defaults to AGENT_MODEL)
-TEAM_QUESTIONS_WORKER_ENABLED (the 10-minute check of the agency's open questions to its team, and the bot's command menu at startup; default on, the CLI scripts turn it off)
+TEAM_QUESTIONS_WORKER_ENABLED (the 10-minute check of the agency's open questions to its team, the «still paused» reminder after /stop, and the bot's command menu at startup; default on, the CLI scripts turn it off)
 ATTRIBUTES_MODEL, ATTRIBUTES_REASONING_EFFORT, ATTRIBUTES_WORKER_ENABLED
 HISTORY_IMPORT_WORKER_ENABLED (the Instagram history import cron; default on, the CLI scripts turn it off)
 CONTENT_FETCH_WORKER_ENABLED (the Instagram content fetch cron: stories, posts, reels; default on, the CLI scripts turn it off)

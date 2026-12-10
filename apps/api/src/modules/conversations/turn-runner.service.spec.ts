@@ -79,6 +79,8 @@ function setup(opts: {
   };
   /** The store's Telegram chats. */
   chats?: string[];
+  /** «/stop» arrived while the turn was running: the store reads as paused when the runner asks again. */
+  stoppedMidTurn?: boolean;
 } = {}) {
   const queries: string[] = [];
   const dataSource = {
@@ -91,6 +93,7 @@ function setup(opts: {
       }
       if (sql.includes('FROM messages') && sql.includes('role')) return opts.botReplied ? [{}] : [];
       if (sql.includes('FROM customers')) return [{ full_name: 'Іван', username: null }];
+      if (sql.includes('SELECT operating_mode FROM store_configs')) return [{ operating_mode: opts.stoppedMidTurn ? 'paused' : 'active' }];
       return [];
     }),
     getRepository: jest.fn(),
@@ -308,6 +311,20 @@ describe('TurnRunner', () => {
     expect((await setup({ settings: { operatingMode: 'paused' } }).run()).skipReason).toBe('paused');
     expect((await setup({ status: ConversationStatus.HumanInControl }).run()).skipReason).toBe('human_in_control');
     expect((await setup({ status: ConversationStatus.HumanInControl }).run('dry_run')).status).toBe('replied');
+  });
+
+  it('drops a turn that was running when the store was paused («/stop»): nothing saved, committed or sent', async () => {
+    const t = setup({ stoppedMidTurn: true });
+    const result = await t.run('live');
+    expect(result).toMatchObject({ status: 'skipped', skipReason: 'paused', messages: [] });
+    expect(t.agent.runTurn).toHaveBeenCalled();
+    expect(t.saved).toEqual([]);
+    expect(t.telegram.notifyHandoff).not.toHaveBeenCalled();
+    // The model call was made: its trace is kept, marked with why nothing came of it.
+    expect(t.traces.persistAgentTurn).toHaveBeenCalledWith(expect.objectContaining({ error: 'paused', messages: [] }));
+    // The owner's test chat and the simulator never ask: a paused store can still be tried.
+    expect((await setup({ stoppedMidTurn: true }).run('demo')).status).toBe('replied');
+    expect((await setup({ stoppedMidTurn: true }).run('live', { ignorePause: true })).status).toBe('replied');
   });
 
   it("sends nothing live without the owner's reply permission, and drafts nothing in learning mode without the read one", async () => {

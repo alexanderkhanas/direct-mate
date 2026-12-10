@@ -1,6 +1,7 @@
 import { createHmac } from 'crypto';
 import { ConversationStatus, MessageRole } from '@direct-mate/shared';
 import { InstagramService } from './instagram.service';
+import { SendStoppedError } from './instagram-sender.service';
 import type { IgAccount } from './instagram-sender.service';
 import type { TurnRunResult } from '../../conversations/turn-runner.service';
 
@@ -39,10 +40,15 @@ function setup(opts: {
   loginMethod?: 'instagram' | 'unified';
   profile?: string;
   agencyConfig?: unknown;
+  /** «/stop» lands during the send: the store reads as paused from this check on (1 = before the first message). */
+  pausedFromCheck?: number;
+  /** A text stopped part-way had this many parts out already. */
+  partsOutWhenStopped?: number;
 } = {}) {
   const queries: Array<{ sql: string; params: unknown[] }> = [];
   const savedMids = new Set<string>();
   const ownMids = new Set(opts.ownMids ?? []);
+  let modeChecks = 0;
 
   const dataSource = {
     query: jest.fn(async (sql: string, params: unknown[] = []) => {
@@ -50,6 +56,10 @@ function setup(opts: {
       if (sql.includes('SELECT external_user_id FROM customers')) return [{ external_user_id: CUSTOMER }];
       if (sql.includes('SELECT full_name, username FROM customers')) return [{ full_name: 'Іван', username: 'ivan' }];
       if (sql.includes('SELECT text FROM messages')) return (opts.recentBotTexts ?? []).map((text) => ({ text }));
+      if (sql.includes('SELECT operating_mode FROM store_configs')) {
+        modeChecks += 1;
+        return [{ operating_mode: opts.pausedFromCheck && modeChecks >= opts.pausedFromCheck ? 'paused' : 'active' }];
+      }
       return [];
     }),
   };
@@ -71,7 +81,11 @@ function setup(opts: {
     release: jest.fn(),
   };
   const sender = {
-    sendText: jest.fn(async (_account: IgAccount, _to: unknown, text: string) => {
+    sendText: jest.fn(async (_account: IgAccount, _to: unknown, text: string, ctx?: { proceed?: () => Promise<boolean> }) => {
+      // As the real sender: asked before each part, and stopped with the ids that had gone out.
+      if (opts.pausedFromCheck && ctx?.proceed && !(await ctx.proceed())) {
+        throw new SendStoppedError(Array.from({ length: opts.partsOutWhenStopped ?? 0 }, (_, i) => `mid-part-${i}`));
+      }
       if (opts.sendFails && !text.startsWith('Вітаю')) throw new Error('Meta 500');
       return [`mid-${text.length}`];
     }),
@@ -392,6 +406,32 @@ describe('InstagramService answering', () => {
     expect(failed?.params[0]).toEqual(['m-reply']);
     expect(t.conversations.escalate).toHaveBeenCalledWith('conv1', 'send_failed');
     expect(t.telegram.notifyHandoff).toHaveBeenCalledWith(expect.objectContaining({ reason: 'send_failed' }));
+  });
+
+  it('sends nothing once the store is paused («/stop»): the messages are marked failed and nobody is alarmed', async () => {
+    const t = setup({ pausedFromCheck: 1 });
+    await t.answer();
+    expect(t.sender.sendText).toHaveBeenCalledTimes(1);
+    const failed = t.queries.find((q) => q.sql.includes("delivery_status = 'failed'"));
+    expect(failed?.params[0]).toEqual(['m-welcome', 'm-reply']);
+    expect(t.queries.some((q) => q.sql.includes("delivery_status = 'sent'"))).toBe(false);
+    expect(t.conversations.escalate).not.toHaveBeenCalled();
+    expect(t.telegram.notifyHandoff).not.toHaveBeenCalled();
+  });
+
+  it('stops a reply already on its way: what went out stays sent, the rest is marked failed', async () => {
+    const t = setup({ pausedFromCheck: 2 });
+    await t.answer();
+    const sent = t.queries.filter((q) => q.sql.includes("delivery_status = 'sent'")).map((q) => q.params[0]);
+    expect(sent).toEqual(['m-welcome']);
+    expect(t.queries.find((q) => q.sql.includes("delivery_status = 'failed'"))?.params[0]).toEqual(['m-reply']);
+    expect(t.telegram.notifyHandoff).not.toHaveBeenCalled();
+
+    // A split text the contact got the start of stays in the history as sent.
+    const part = setup({ pausedFromCheck: 2, partsOutWhenStopped: 1 });
+    await part.answer();
+    expect(part.queries.filter((q) => q.sql.includes("delivery_status = 'sent'")).map((q) => q.params[0])).toEqual(['m-welcome', 'm-reply']);
+    expect(part.queries.some((q) => q.sql.includes("delivery_status = 'failed'"))).toBe(false);
   });
 
   it("sends from an Instagram Login connection on graph.instagram.com, a Unified one on graph.facebook.com", async () => {

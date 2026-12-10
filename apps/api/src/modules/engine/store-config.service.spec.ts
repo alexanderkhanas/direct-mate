@@ -6,7 +6,7 @@ import { DEMO_AGENCY_CONFIG } from '../../scripts/seed/knowledge/demo-agency';
 function setup(readiness: { ready: boolean; missing: string[] } = { ready: true, missing: [] }) {
   const configRepo = { manager: { query: jest.fn(async () => [{ read: true, reply: true }]) } };
   const check = { check: jest.fn(async (_tenantId: string, _profile?: string) => readiness) };
-  const service = new StoreConfigService(configRepo as never, check as never, {} as never, {} as never, {} as never);
+  const service = new StoreConfigService(configRepo as never, check as never, {} as never, {} as never, {} as never, {} as never);
   const config = (agentProfile: string | undefined, operatingMode: StoreConfig['operatingMode'] = 'paused') =>
     ({ tenantId: 't1', agentProfile, operatingMode, learningStartedAt: null, learningNotifiedAt: null }) as StoreConfig;
   return { service, config, readiness: check };
@@ -87,7 +87,7 @@ function switchSetup(
     save: jest.fn(async (r) => r),
   };
   const readiness = { check: jest.fn(async (_tenantId: string, _profile?: string) => ready) };
-  const service = new StoreConfigService(configRepo as never, readiness as never, {} as never, {} as never, {} as never);
+  const service = new StoreConfigService(configRepo as never, readiness as never, {} as never, {} as never, {} as never, {} as never);
   return { service, statements, configRepo, readiness };
 }
 
@@ -168,5 +168,181 @@ describe('StoreConfigService: the agent profile switch', () => {
     configRepo.findOne.mockResolvedValueOnce(null as never);
     await service.setAgentProfile('t1', 'agency', 'admin@dm');
     expect(configRepo.save).toHaveBeenCalledWith({ tenantId: 't1' });
+  });
+});
+
+/**
+ * «/stop» and «/resume» against a fake store row: the UPDATEs move it as the SQL would. `chats`: the stores the
+ * Telegram chat is connected to.
+ */
+function stopSetup(
+  row: Partial<StoreConfig> & { operatingMode: StoreConfig['operatingMode'] },
+  opts: { ready?: { ready: boolean; missing: string[] }; rearmed?: number; stores?: string[]; workerEnabled?: boolean; reminders?: string[] } = {},
+) {
+  const store = {
+    tenantId: 't1',
+    agentProfile: 'agency',
+    stoppedFromMode: null,
+    stoppedAt: null,
+    stopRemindedAt: null,
+    learningStartedAt: null,
+    learningNotifiedAt: null,
+    ...row,
+  } as StoreConfig;
+  const statements: Array<{ sql: string; params: unknown[] }> = [];
+  const query = jest.fn(async (sql: string, params: unknown[] = []) => {
+    const s = sql.replace(/\s+/g, ' ').trim();
+    statements.push({ sql: s, params });
+    if (s.includes("SET operating_mode = 'paused', stopped_from_mode = prev.operating_mode")) {
+      if (store.operatingMode === 'paused') return [[], 0];
+      const was = store.operatingMode;
+      store.stoppedFromMode = was as StoreConfig['stoppedFromMode'];
+      store.operatingMode = 'paused';
+      store.stoppedAt = new Date('2026-12-10T12:00:00Z');
+      return [[{ was }], 1];
+    }
+    if (s.startsWith('SELECT direct_read_allowed_at')) return [{ read: true, reply: true }];
+    if (s.startsWith('UPDATE conversations c SET reply_due_at')) {
+      const n = opts.rearmed ?? 0;
+      return [Array.from({ length: n }, (_, i) => ({ id: `c${i}` })), n];
+    }
+    if (s.startsWith('SELECT id, name FROM tenants')) return (params[0] as string[]).map((id) => ({ id, name: `Store ${id}` }));
+    if (s.startsWith('UPDATE store_configs SET stop_reminded_at')) {
+      const rows = (opts.reminders ?? []).map((tenant_id) => ({ tenant_id }));
+      return [rows, rows.length];
+    }
+    return [];
+  });
+  const configRepo = { manager: { query }, findOne: jest.fn(async () => store), save: jest.fn(async (r) => r) };
+  const readiness = { check: jest.fn(async () => opts.ready ?? { ready: true, missing: [] }) };
+  const commands = new Map<string, (c: { chatId: string }) => Promise<string | null>>();
+  const telegram = {
+    onCommand: jest.fn((name: string, handler: (c: { chatId: string }) => Promise<string | null>, _description?: string) => {
+      commands.set(name, handler);
+    }),
+    tenantsOfChat: jest.fn(async (_chatId: string) => (opts.stores ?? ['t1']).map((tenantId) => ({ tenantId, agentProfile: 'agency' }))),
+    postToTenant: jest.fn(async (_tenantId: string, _text: string) => []),
+  };
+  const values: Record<string, unknown> = { 'admin.baseUrl': 'https://platform.directmate.app/', 'teamQuestions.workerEnabled': opts.workerEnabled ?? true };
+  const service = new StoreConfigService(
+    configRepo as never,
+    readiness as never,
+    telegram as never,
+    {} as never,
+    {} as never,
+    { get: (key: string) => values[key] } as never,
+  );
+  service.onModuleInit();
+  const run = (name: string, chatId = '111') => commands.get(name)!({ chatId });
+  return { service, store, statements, configRepo, readiness, telegram, run };
+}
+
+describe('StoreConfigService: «/stop» and «/resume» (stage 6)', () => {
+  it('registers both commands with their lines for the bot menu', () => {
+    const { telegram } = stopSetup({ operatingMode: 'active' });
+    expect(telegram.onCommand).toHaveBeenCalledWith('stop', expect.any(Function), 'Поставити AI-агента на паузу');
+    expect(telegram.onCommand).toHaveBeenCalledWith('resume', expect.any(Function), 'Увімкнути AI-агента після паузи');
+  });
+
+  it('pauses the store in one UPDATE that remembers its mode, and tells whoever listens', async () => {
+    const t = stopSetup({ operatingMode: 'active' });
+    const listener = jest.fn(async () => undefined);
+    t.service.onStop(listener);
+    expect(await t.service.stop('t1')).toEqual({ stopped: true, was: 'active' });
+    expect(t.store).toMatchObject({ operatingMode: 'paused', stoppedFromMode: 'active' });
+    expect(t.statements[0].sql).toContain("WHERE sc.tenant_id = $1 AND prev.operating_mode <> 'paused'");
+    expect(t.statements[0].sql).toContain('stopped_at = now()');
+    expect(listener).toHaveBeenCalledWith('t1');
+  });
+
+  it('says a paused store is paused already, and whether it knows the mode to return to', async () => {
+    const remembered = stopSetup({ operatingMode: 'paused', stoppedFromMode: 'learning' });
+    expect(await remembered.service.stop('t1')).toEqual({ stopped: false, resumable: true });
+    const listener = jest.fn(async () => undefined);
+    const never = stopSetup({ operatingMode: 'paused' });
+    never.service.onStop(listener);
+    expect(await never.service.stop('t1')).toEqual({ stopped: false, resumable: false });
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('resumes to the mode it had, through the readiness and permission checks, and picks up who wrote meanwhile', async () => {
+    const t = stopSetup({ operatingMode: 'paused', stoppedFromMode: 'active', stoppedAt: new Date('2026-12-10T12:00:00Z') }, { rearmed: 2 });
+    expect(await t.service.resume('t1')).toEqual({ ok: true, mode: 'active', rearmed: 2 });
+    expect(t.readiness.check).toHaveBeenCalledWith('t1', 'agency');
+    expect(t.store).toMatchObject({ operatingMode: 'active', stoppedFromMode: null, stoppedAt: null, stopRemindedAt: null });
+    expect(t.configRepo.save).toHaveBeenCalledWith(t.store);
+    const rearm = t.statements.find((s) => s.sql.startsWith('UPDATE conversations c SET reply_due_at'))!;
+    expect(rearm.params).toEqual(['t1', new Date('2026-12-10T12:00:00Z')]);
+    expect(rearm.sql).toContain("c.channel = 'instagram' AND c.status = 'active' AND c.reply_due_at IS NULL");
+    expect(rearm.sql).toContain("= 'user'");
+    expect(rearm.sql).toContain("interval '24 hours'");
+  });
+
+  it('picks nothing up after a pause set in the admin (no stop time)', async () => {
+    const t = stopSetup({ operatingMode: 'paused', stoppedFromMode: 'learning' });
+    expect(await t.service.resume('t1')).toEqual({ ok: true, mode: 'learning', rearmed: 0 });
+    expect(t.statements.some((s) => s.sql.startsWith('UPDATE conversations'))).toBe(false);
+  });
+
+  it("stays paused when the store is no longer ready, isn't paused, or has no mode to return to", async () => {
+    const notReady = stopSetup({ operatingMode: 'paused', stoppedFromMode: 'active' }, { ready: { ready: false, missing: ['telegram'] } });
+    expect(await notReady.service.resume('t1')).toEqual({ ok: false, reason: 'not_ready', missing: ['telegram'] });
+    expect(notReady.store.operatingMode).toBe('paused');
+    expect(notReady.configRepo.save).not.toHaveBeenCalled();
+    expect(await stopSetup({ operatingMode: 'learning' }).service.resume('t1')).toEqual({ ok: false, reason: 'not_paused', mode: 'learning' });
+    expect(await stopSetup({ operatingMode: 'paused' }).service.resume('t1')).toEqual({ ok: false, reason: 'no_mode' });
+  });
+
+  it('remembers the mode a pause in the admin interrupts, and forgets it on any other change', async () => {
+    const { service, store } = stopSetup({ operatingMode: 'active' });
+    expect(await service.applyMode(store, 'paused')).toEqual({ ok: true, wentLive: false });
+    expect(store).toMatchObject({ operatingMode: 'paused', stoppedFromMode: 'active', stoppedAt: null });
+    await service.applyMode(store, 'paused');
+    expect(store.stoppedFromMode).toBe('active');
+    await service.applyMode(store, 'learning');
+    expect(store).toMatchObject({ operatingMode: 'learning', stoppedFromMode: null });
+  });
+
+  it('answers the commands in a connected chat, in the team\'s words, and stays quiet in any other chat', async () => {
+    const t = stopSetup({ operatingMode: 'active' }, { rearmed: 3 });
+    expect(await t.run('stop')).toBe('⏸ AI-агент на паузі: нічого не надсилає клієнтам, поки ви його не ввімкнете.\nУвімкнути: /resume');
+    expect(await t.run('stop')).toBe('⏸ AI-агент уже на паузі.\nУвімкнути: /resume');
+    t.store.stoppedAt = new Date('2026-12-10T12:00:00Z');
+    expect(await t.run('resume')).toBe(
+      '▶️ AI-агент знову працює (активний режим).\nКлієнтів, які писали під час паузи: 3. AI-агент зараз візьметься за них.',
+    );
+    expect(await t.run('resume')).toBe('▶️ AI-агент не на паузі: він працює (активний режим).');
+    const stranger = stopSetup({ operatingMode: 'active' }, { stores: [] });
+    expect(await stranger.run('stop')).toBeNull();
+    expect(await stranger.run('resume')).toBeNull();
+    expect(stranger.store.operatingMode).toBe('active');
+  });
+
+  it('says why a store could not be switched back on, and where a pause without a mode is lifted', async () => {
+    const notReady = stopSetup({ operatingMode: 'paused', stoppedFromMode: 'active' }, { ready: { ready: false, missing: ['telegram', 'agency_config'] } });
+    expect(await notReady.run('resume')).toBe(
+      '⚠️ Не вдалося ввімкнути AI-агента: Telegram не підключено; налаштування агенції не заповнені.\nВін лишається на паузі. Налаштування: https://platform.directmate.app/settings',
+    );
+    const noMode = stopSetup({ operatingMode: 'paused' });
+    expect(await noMode.run('resume')).toBe('⏸ AI-агент уже на паузі. Увімкнути його можна в налаштуваннях: https://platform.directmate.app/settings');
+  });
+
+  it('names each store in a chat connected to several', async () => {
+    const t = stopSetup({ operatingMode: 'active' }, { stores: ['t1', 't2'] });
+    const answer = await t.run('stop');
+    expect(answer).toContain('Store t1\n⏸ AI-агент на паузі');
+    expect(answer).toContain('\n\nStore t2\n⏸ AI-агент уже на паузі');
+  });
+
+  it('reminds the team once that the store is still paused, and never from the CLI scripts', async () => {
+    const t = stopSetup({ operatingMode: 'paused' }, { reminders: ['t1'] });
+    await t.service.remindStopped();
+    const claim = t.statements.find((s) => s.sql.startsWith('UPDATE store_configs SET stop_reminded_at'))!;
+    expect(claim.sql).toContain("operating_mode = 'paused' AND stopped_at IS NOT NULL AND stop_reminded_at IS NULL");
+    expect(claim.params).toEqual([2]);
+    expect(t.telegram.postToTenant).toHaveBeenCalledWith('t1', '⏸ AI-агент на паузі вже 2 години й нікому не відповідає.\nУвімкнути: /resume');
+    const cli = stopSetup({ operatingMode: 'paused' }, { reminders: ['t1'], workerEnabled: false });
+    await cli.service.remindStopped();
+    expect(cli.telegram.postToTenant).not.toHaveBeenCalled();
   });
 });

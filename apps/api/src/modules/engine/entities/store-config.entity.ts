@@ -60,6 +60,18 @@ export class StoreConfig {
   @Column({ type: 'text', default: 'shop' })
   agentProfile!: string;
 
+  /** The mode the store had when it was paused, for «/resume» (stage 6). Cleared by any later mode change. */
+  @Column({ name: 'stopped_from_mode', type: 'varchar', length: 20, nullable: true })
+  stoppedFromMode!: 'learning' | 'active' | null;
+
+  /** When «/stop» in the store's Telegram chat paused it; null for a pause set in the admin. */
+  @Column({ name: 'stopped_at', type: 'timestamptz', nullable: true })
+  stoppedAt!: Date | null;
+
+  /** The one «still paused» reminder after «/stop». */
+  @Column({ name: 'stop_reminded_at', type: 'timestamptz', nullable: true })
+  stopRemindedAt!: Date | null;
+
   @Column({ name: 'learning_started_at', type: 'timestamptz', nullable: true })
   learningStartedAt!: Date | null;
 

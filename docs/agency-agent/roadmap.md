@@ -16,9 +16,10 @@ The design is in [design.md](design.md). It is built in five stages, one session
 | 3d. No AI announcement | A store may stop the agent announcing itself as an AI; it never claims to be a person | built 5 Dec 2026, unit tests pass; awaiting the owner's run of the five new scenarios |
 | 3e. Current clients | The agent answers clients already in work instead of staying silent | built 5 Dec 2026, unit tests pass; awaiting the owner's run of the new and changed scenarios |
 | 3f. The silent check | The agent asks the team without telling the contact, and replies once with the answer | built 6 Dec 2026, unit tests pass; awaiting the owner's run of the changed scenarios and the agency pack |
-| 4. Calendar | Calls booked into real slots | not started |
+| 4. Calendar | Calls booked into real slots | not started; not needed for TapTap (10 Dec 2026: calls stay as they are) |
 | 5a. The Direct before the agent | Every earlier conversation read once and kept as a summary the screen and the agent use; a contact outside the batch read when they first write; a draft of the agency's settings from the same read | built 6 Dec 2026 (both steps), unit tests pass; awaiting the owner's run of the four new scenarios and a real read in production |
 | 5. Go-live kit | Waiting leads answered after a check; the learning-mode report | not started |
+| 6. Hybrid mode | Every reply goes to the team's Telegram first: sent on approval, reworked from their feedback, or stopped; replies after 2–15 minutes; no prices for clients | planning, 10 Dec 2026 (TapTap launches in it) |
 
 ## How to start a stage
 1. Open a fresh session (or brief a sub-agent). Read [design.md](design.md), this file and [code-map.md](code-map.md), which says where the shop agent's code is and what it assumes.
@@ -220,6 +221,7 @@ The owner judged it good enough to move on; these wait for a later pass with one
 - **Then, for a tenant:** they connect their calendar. That is a new data processor to agree with them first.
 - **May swap with stage 5:** without a calendar the agent collects a preferred time for the card.
 - **May become a booking link (6 Dec 2026):** an agency may prefer a booking product it already uses (Calendly or similar) to our own calendar integration. Then this stage is a link in the call settings that the agent sends when the lead is ready; decided with the tenant before it starts.
+- **Not for TapTap (10 Dec 2026, the call):** no calendar and no booking link. Calls stay as they are: the agent asks when suits them and for a Telegram nick or phone, the brief goes to the team, and the team confirms the time.
 
 ### 5a. What happened before the agent joined
 - **Plan:** [stage-5a-plan.md](stage-5a-plan.md), approved 6 Dec 2026. The owner's limit: an existing conversation may be read but not saved; only what the agent needs about it is kept (new conversations are saved as before). Built as a pipeline (the agency's version of the setup's history import), started by hand, rather than a one-off per tenant. Design §3.7 rule 5, without its mute.
@@ -253,6 +255,31 @@ The owner judged it good enough to move on; these wait for a later pass with one
 - **Scope:** `reply_drafts`, drafting on switch to active, the «Чекають відповіді» review page, sending an approved draft through `finish()`; `npm run agency:report` (§3.11). Rule 5 and the summary of earlier conversations were built in 5a.
 - **Done when:** a catch-up run on `demo-agency` drafts, sends an approved draft and refuses a stale one.
 - **Then, for a tenant:** the catch-up review is the reliability check; after it the store goes active.
+- **With stage 6 (10 Dec 2026):** the catch-up's drafts may go through hybrid mode's approval in Telegram instead of a page of their own; decided when this stage is planned.
+
+### 6. Hybrid mode
+- **Why:** on the call of 10 Dec 2026 TapTap agreed to launch in hybrid mode, which doesn't exist yet. It is approve-before-send (design §7), moved up.
+- **Plan:** [stage-6-plan.md](stage-6-plan.md), approved 10 Dec 2026 in four commits. Decided before it: feedback is a plain reply to the draft card; an approved reply still waits out the 2–15 minutes; no prices is done per service in «Ціни», with no code; `/stop` is a command of its own that pauses the whole store in any mode, not a button on a draft.
+- **As built, commit 1 (10 Dec 2026): the Telegram plumbing, `/stop` and `/resume`.**
+  - **`/stop`** in a chat the store connected (any store, shops too; `StoreConfigService.stop`): one UPDATE sets `paused` and remembers the mode (`store_configs.stopped_from_mode`, `stopped_at`; migration `1782700000000-StoreStop`). It reaches work already under way: the runner re-reads the mode before `finish()` commits a live turn (`pausedNow`: the turn is dropped, traced with error `paused`), and the Instagram send asks before every message it posts (`SendContext.proceed`, `SendStoppedError`): what hadn't gone out is marked failed, a text the contact got the start of stays sent, and nobody is alarmed. `onStop` lets another module cancel its own work (the drafts, commit 3).
+  - **`/resume`** goes back through `applyMode`, so readiness and the owner's permission are checked again, and after a `/stop` re-arms the active Instagram conversations whose last message is the contact's, written since two hours before the stop and under 24 hours ago. A pause set in the admin remembers its mode too (`applyMode`), so `/resume` lifts it, picking nothing up. One reminder two hours after `/stop` (`remindStopped`, the 10-minute cron, off with `TEAM_QUESTIONS_WORKER_ENABLED`). The copy is in `engine/store-stop-text.ts`.
+  - **Telegram** (`TelegramService`): `postToTenant` and `replyIn` take buttons, in rows; `editMessages`; a tap handler also gets the message id and who tapped, and may answer with a toast alone or rewrite the message (`TapOutcome`); `onReply` and `handleReply` route a plain message written as a reply to the module that sent the replied-to message (a message that replies to nothing is still never read); `tenantsOfChat`; the bot's menu is built from the commands registered with a description (`/answer`, `/stop`, `/resume`).
+  - **Admin:** under the mode selector, «Зупинено з Telegram командою /stop…» with the time and the mode before the pause.
+  - **Checked:** unit tests (the commands and their words, the one UPDATE, resume through the readiness check, the mode remembered and forgotten, the reminder, the menu, replies, taps, edits; the runner's dropped turn; the send stopped before, between and inside messages). The migration up, down and up; the stop, reminder and re-arm SQL against the local database, rolled back.
+  - **Not verified:** a real `/stop` and `/resume` in a Telegram group (after the deploy).
+- **What the owner described:** a message comes in, the agent builds its reply and our Telegram bot posts it to the team with «Надіслати» and «Переробити». Feedback in plain words reworks the reply, which is posted again for another review. Only an approved reply goes to the client.
+- **To decide in the plan:**
+  - a third operating mode beside learning and active, or a setting of active;
+  - what a draft carries besides text («що входить», a brief, a message or a question to the team) and when that is committed: on approval, or at once;
+  - one draft per conversation; the contact writing again replaces it; a manager writing in the Direct voids it; a draft not approved within Instagram's 24 hours expires;
+  - how the feedback is given (a reply to the draft, or a command like `/answer`), and that only the store's chats count;
+  - its relation to the silent check (3f), to the reminders and to stage 5's catch-up.
+- **Decided on the same call, for TapTap's launch:**
+  1. **No prices for clients:** prices depend on the client. Today a service's «Ціни» may hold no amount («рахуємо після брифу») and the agent then names none, but a service with empty «Ціни» is a draft the agent doesn't see. TapTap's 12 services hold price texts from the Direct draft, which the agent would quote. To decide: a store switch («Не називати ціни»: the agent says the team calculates the price after the brief, any amount in a reply fails the guard, a service is ready with its summary alone), or each service's «Ціни» rewritten without amounts.
+  2. **Replies after 2 to 15 minutes,** so it doesn't feel like a chatbot. Today `engagement.replyDelaySeconds` is one fixed delay (5–300 s), and each new message pushes it again. Needs a range in minutes, drawn at random per reply, and a rule for a contact who keeps writing, so the wait doesn't restart with every message. In hybrid mode: whether an approved reply goes at once or not before its delay.
+  3. **A stop button in Telegram:** the team takes the conversation and nothing more goes out, even a reply already being sent (the rest of a split text, its images). Today a manager's message in the Direct pauses the agent for 6 hours, but a reply already built still goes, and there is no button. In hybrid mode it is the third option on every draft. In active mode: where the button lives.
+  4. **The agent must not mention it is an AI.** What the owner saw on `agency-demo` was the welcome line, our fixed AI-assistant line: TapTap's settings (copied to the test store) have «Як AI-агент представляється» on, and each reset of the test store made the contact new, so the line went out again. None of the model's own replies mentioned it. Not a bug: switch it off in Знання й тон (3d). The floor stays: asked sincerely «ви бот?», the agent says it is the agency's AI assistant and offers the team. TapTap to confirm that's acceptable; in hybrid mode they see such a reply before it goes.
+  5. **Calls without a calendar:** as now (stage 4).
 
 ## Rolling a tenant out
 1. **We prefill their store** in the admin: services, questions, «що входить» texts and replies, with placeholder prices marked to check. No questionnaire.
@@ -261,5 +288,7 @@ The owner judged it good enough to move on; these wait for a later pass with one
 4. **Learning mode** for one to two weeks: drafts only. `agency:report` compares each decision (answer or silent, with the reason) with what a manager did afterwards. Where the store has the personal-data scrub on, draft texts must be reviewed before it clears them.
 5. **Go-live:** the catch-up page shows what the agent would send to waiting leads; each draft is approved or skipped by hand. Then the agent answers on its own.
 
+TapTap (10 Dec 2026): no calendar; after learning, hybrid mode (stage 6), and active only once the team trusts its drafts.
+
 ## Decided for later
-See design §7: reminders inside the 24-hour window, content linked to services, an agency funnel, approve-before-send as a standing mode. (Asking the team when context is missing was built in 3c.)
+See design §7: reminders inside the 24-hour window, content linked to services, an agency funnel. (Asking the team when context is missing was built in 3c; approve-before-send became stage 6, hybrid mode.)

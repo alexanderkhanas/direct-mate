@@ -1,4 +1,4 @@
-import { IG_TEXT_LIMIT_BYTES, InstagramSender, splitForInstagram } from './instagram-sender.service';
+import { IG_TEXT_LIMIT_BYTES, InstagramSender, SendStoppedError, splitForInstagram } from './instagram-sender.service';
 
 const bytes = (s: string) => Buffer.byteLength(s, 'utf8');
 
@@ -48,6 +48,29 @@ describe('InstagramSender.sendImages', () => {
   }
 
   afterEach(() => jest.restoreAllMocks());
+
+  it('asks before every message it posts, and stops where the caller says so, with what had gone out', async () => {
+    const stopped = setup([]);
+    await expect(stopped.sender.sendText(account, to, 'Привіт', { ...ctx, proceed: async () => false })).rejects.toBeInstanceOf(SendStoppedError);
+    await expect(stopped.sender.sendImages(account, to, ['/uploads/a.jpg'], { ...ctx, proceed: async () => false })).rejects.toBeInstanceOf(SendStoppedError);
+    expect(stopped.bodies).toEqual([]);
+    // No photos: nothing to ask about, nothing sent.
+    expect(await stopped.sender.sendImages(account, to, [], { ...ctx, proceed: async () => false })).toEqual([]);
+
+    // A split text stopped after its first part.
+    const split = setup(['mid-1', 'mid-2']);
+    let asked = 0;
+    const error = await split.sender
+      .sendText(account, to, 'я'.repeat(700), { ...ctx, proceed: async () => ++asked < 2 })
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(SendStoppedError);
+    expect((error as SendStoppedError).sent).toEqual(['mid-1']);
+    expect(split.bodies).toHaveLength(1);
+
+    // Without `proceed` a send is never stopped.
+    const free = setup(['mid-1', 'mid-2']);
+    expect(await free.sender.sendText(account, to, 'я'.repeat(700), ctx)).toEqual(['mid-1', 'mid-2']);
+  });
 
   it("sends on the account's own host: graph.instagram.com for an Instagram Login connection", async () => {
     const urls: string[] = [];

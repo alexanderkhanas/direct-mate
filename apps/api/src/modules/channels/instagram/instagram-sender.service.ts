@@ -41,6 +41,18 @@ export interface SendContext {
   conversationId: string | null;
   /** The saved message row it was sent for, so a quote-reply to it can be resolved. */
   messageId?: string | null;
+  /**
+   * Asked before every message that goes to Meta (each photo, each part of a split text): false stops the send there
+   * with `SendStoppedError` («/stop» in the store's Telegram chat). Absent: the send is never stopped.
+   */
+  proceed?: () => Promise<boolean>;
+}
+
+/** A send its caller stopped part-way (`SendContext.proceed`); `sent` holds the ids that had gone out before it. */
+export class SendStoppedError extends Error {
+  constructor(readonly sent: string[] = []) {
+    super('The send was stopped');
+  }
 }
 
 /**
@@ -69,6 +81,7 @@ export class InstagramSender {
   async sendText(account: IgAccount, recipient: IgRecipient, text: string, ctx: SendContext): Promise<string[]> {
     const mids: string[] = [];
     for (const chunk of splitForInstagram(text)) {
+      if (ctx.proceed && !(await ctx.proceed())) throw new SendStoppedError(mids);
       const mid = await withRetry(() => this.post(account, recipient, { text: chunk }, ctx), {
         label: `ig-text-${'id' in recipient ? recipient.id : recipient.comment_id}`,
         maxAttempts: 3,
@@ -84,10 +97,12 @@ export class InstagramSender {
    * Instagram app sends several. One photo goes as a single attachment. When
    * Meta refuses the album, the photos go one by one; a refusal of the album
    * form itself (not of one file) keeps them one by one until restart. Best
-   * effort, never throws: returns the ids of what was delivered.
+   * effort: returns the ids of what was delivered, and throws only `SendStoppedError`, when the caller's
+   * `ctx.proceed` stops the send.
    */
   async sendImages(account: IgAccount, recipient: IgRecipient, imageUrls: string[], ctx: SendContext): Promise<string[]> {
     const urls = imageUrls.slice(0, IG_ALBUM_MAX_IMAGES);
+    if (urls.length > 0 && ctx.proceed && !(await ctx.proceed())) throw new SendStoppedError();
     if (urls.length > 1 && !this.albumsRefused) {
       try {
         const attachments = urls.map((url) => ({ type: 'image', payload: { url: this.publicUrl(url) } }));
@@ -103,7 +118,8 @@ export class InstagramSender {
       }
     }
     const mids: string[] = [];
-    for (const url of urls) {
+    for (const [n, url] of urls.entries()) {
+      if (n > 0 && ctx.proceed && !(await ctx.proceed())) throw new SendStoppedError(mids);
       const mid = await this.sendImage(account, recipient, url, ctx).catch((err) => {
         this.logger.warn(`Photo not delivered: ${(err as Error).message}`);
         return null;

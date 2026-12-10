@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { MoreThan, IsNull, Repository } from 'typeorm';
@@ -40,25 +40,49 @@ interface HandoffParams {
   summary?: string;
 }
 
+/** Who tapped a button or wrote a message, as Telegram names them. */
+export interface TelegramUser {
+  id: number;
+  first_name?: string;
+  last_name?: string;
+  username?: string;
+}
+
 /** A tap on an inline button, as Telegram sends it. */
 export interface TelegramCallbackQuery {
   id: string;
   data?: string;
+  from?: TelegramUser;
   message?: { message_id: number; chat: { id: number | string }; text?: string; caption?: string; photo?: unknown[] };
 }
-
-/**
- * Handles taps whose `callback_data` starts with its prefix («cl:…»). Returns
- * the line to append to the message (its buttons go), or null to leave the
- * message as it is (a tap from a chat it doesn't belong to, a stale button).
- */
-export type CallbackHandler = (data: string, chatId: string) => Promise<string | null>;
 
 /** An inline button: its label and the `callback_data` a tap sends back («<prefix>:…», at most 64 bytes). */
 export interface TelegramButton {
   text: string;
   data: string;
 }
+
+/** One row of buttons, or several rows. */
+export type TelegramButtons = TelegramButton[] | TelegramButton[][];
+
+/** What a tap handler may need beyond the data and the chat: the message the button is under, and who tapped. */
+export interface TelegramTap {
+  messageId: number | null;
+  /** The person's first name, else «@username»; null when Telegram didn't say. */
+  by: string | null;
+}
+
+/**
+ * What a tap does to its message:
+ * - a string: shown as the tap's toast and appended to the message, whose buttons go;
+ * - `{ toast, text, buttons? }`: the toast, and the message rewritten as `text` with these buttons (none: they go);
+ * - `{ toast }`: only the toast, the message and its buttons stay;
+ * - null: nothing (a tap from a chat it doesn't belong to, a stale button).
+ */
+export type TapOutcome = string | null | { toast: string; text?: string; buttons?: TelegramButtons };
+
+/** Handles taps whose `callback_data` starts with its prefix («cl:…»). */
+export type CallbackHandler = (data: string, chatId: string, tap: TelegramTap) => Promise<TapOutcome>;
 
 /** A question for a store's owner: text, an optional picture we hold, one row of buttons. */
 export interface OwnerQuestion {
@@ -68,9 +92,17 @@ export interface OwnerQuestion {
   buttons: TelegramButton[];
 }
 
-/** One row of inline buttons, as the Bot API takes them. */
-function inlineKeyboard(buttons: TelegramButton[]): { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> } {
-  return { inline_keyboard: [buttons.map((b) => ({ text: b.text, callback_data: b.data }))] };
+/** Rows of inline buttons, as the Bot API takes them. */
+function inlineKeyboard(buttons: TelegramButtons): { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> } {
+  const rows = (Array.isArray(buttons[0]) ? buttons : [buttons]) as TelegramButton[][];
+  return { inline_keyboard: rows.map((row) => row.map((b) => ({ text: b.text, callback_data: b.data }))) };
+}
+
+/** How the bot names a person in its own messages: the first name, else the username. */
+export function telegramName(user: TelegramUser | undefined): string | null {
+  const first = user?.first_name?.trim();
+  if (first) return first.slice(0, 40);
+  return user?.username ? `@${user.username}` : null;
 }
 
 /** A message the bot sent: where, and its id, so a reply to it can be matched later. */
@@ -79,10 +111,11 @@ export interface SentTelegramMessage {
   messageId: number;
 }
 
-/** A message from a chat, as the webhook delivers it (the fields a command needs). */
+/** A message from a chat, as the webhook delivers it (the fields a command or a reply needs). */
 export interface TelegramIncomingMessage {
   message_id: number;
   chat?: { id: number | string };
+  from?: TelegramUser;
   text?: string;
   reply_to_message?: { message_id: number };
 }
@@ -105,6 +138,23 @@ export interface TelegramCommand {
  * or null to stay quiet (a chat the command isn't for).
  */
 export type CommandHandler = (command: TelegramCommand) => Promise<string | null>;
+
+/** A plain message a chat wrote as a reply to another message (never a command). */
+export interface TelegramReply {
+  chatId: string;
+  /** The reply's own message: the bot's answer replies to it. */
+  messageId: number;
+  /** The message it replies to: a handler looks it up among the messages it sent. */
+  replyToMessageId: number;
+  text: string;
+  by: string | null;
+}
+
+/**
+ * Handles a reply registered with `onReply`. Null: the replied-to message isn't this handler's, the next one is asked.
+ * Otherwise it is handled, and `answer` (if any) is sent back as a reply.
+ */
+export type ReplyHandler = (reply: TelegramReply) => Promise<{ answer: string | null } | null>;
 
 /**
  * «/answer так» → `{ name: 'answer', text: 'так' }`; «/answer@DirectMateBot так» too. Null for a plain message, and for
@@ -161,10 +211,13 @@ function messageIdOf(raw: string): number | null {
 }
 
 @Injectable()
-export class TelegramService {
+export class TelegramService implements OnApplicationBootstrap {
   private readonly logger = new Logger(TelegramService.name);
   private readonly callbackHandlers = new Map<string, CallbackHandler>();
   private readonly commandHandlers = new Map<string, CommandHandler>();
+  private readonly replyHandlers: ReplyHandler[] = [];
+  /** The commands Telegram suggests as one types «/», with what each does. */
+  private readonly commandMenu = new Map<string, string>();
 
   constructor(
     private readonly config: ConfigService,
@@ -289,7 +342,7 @@ export class TelegramService {
     chatId: string,
     text: string,
     parseMode?: 'HTML',
-    buttons?: TelegramButton[],
+    buttons?: TelegramButtons,
     replyTo?: number,
   ): Promise<number | null> {
     const botToken = this.config.get<string>('telegram.botToken');
@@ -318,15 +371,16 @@ export class TelegramService {
 
   /**
    * Plain text to every chat the store connected, each retried on its own (as `sendToAll`), returning the messages
-   * that went out, so a reply to one can be matched later. Never throws.
+   * that went out, so a reply to one can be matched later. `buttons`: under the message, their taps answered by an
+   * `onCallback` handler. Never throws.
    */
-  async postToTenant(tenantId: string, text: string): Promise<SentTelegramMessage[]> {
+  async postToTenant(tenantId: string, text: string, buttons?: TelegramButtons): Promise<SentTelegramMessage[]> {
     const chatIds = await this.getChatIds(tenantId);
     const sent: SentTelegramMessage[] = [];
     await Promise.all(
       chatIds.map(async (chatId) => {
         try {
-          const messageId = await withRetry(() => this.post(chatId, text), {
+          const messageId = await withRetry(() => this.post(chatId, text, undefined, buttons), {
             label: `telegram-${chatId}`,
             maxAttempts: 3,
             baseDelayMs: 1000,
@@ -341,11 +395,11 @@ export class TelegramService {
   }
 
   /** Plain text as a reply to each of these messages, in its own chat. Returns the replies that went out. Never throws. */
-  async replyIn(messages: SentTelegramMessage[], text: string): Promise<SentTelegramMessage[]> {
+  async replyIn(messages: SentTelegramMessage[], text: string, buttons?: TelegramButtons): Promise<SentTelegramMessage[]> {
     const sent: SentTelegramMessage[] = [];
     for (const message of messages) {
       try {
-        const messageId = await this.post(message.chatId, text, undefined, undefined, message.messageId);
+        const messageId = await this.post(message.chatId, text, undefined, buttons, message.messageId);
         if (messageId != null) sent.push({ chatId: message.chatId, messageId });
       } catch (err) {
         this.logger.error(`Telegram reply in ${message.chatId} failed: ${(err as Error).message}`);
@@ -355,11 +409,85 @@ export class TelegramService {
   }
 
   /**
-   * Another module answers a command: «/<name> …» (or «/<name>@<bot> …») sent in any chat. Registered at startup
-   * (onModuleInit), like `onCallback`; the handler decides whether the chat may use it.
+   * Rewrite messages the bot sent (the same text in each chat), with these buttons or none. A message that is gone, or
+   * already reads the same, is skipped. Never throws.
    */
-  onCommand(name: string, handler: CommandHandler): void {
+  async editMessages(messages: SentTelegramMessage[], text: string, buttons?: TelegramButtons): Promise<void> {
+    await Promise.all(
+      messages.map((message) =>
+        this.call('editMessageText', {
+          chat_id: message.chatId,
+          message_id: message.messageId,
+          text: text.slice(0, 4096),
+          ...(buttons?.length && { reply_markup: inlineKeyboard(buttons) }),
+        }).catch((err) => this.logger.warn(`Editing a message in ${message.chatId} failed: ${(err as Error).message}`)),
+      ),
+    );
+  }
+
+  /** Every store whose Telegram chats include this one, with its agent profile. */
+  async tenantsOfChat(chatId: string): Promise<Array<{ tenantId: string; agentProfile: string }>> {
+    const rows: Array<{ tenant_id: string; agent_profile: string | null }> = await this.storeConfigRepo.manager.query(
+      `SELECT tenant_id, agent_profile FROM store_configs
+        WHERE (handoff_config -> 'telegramChatIds') @> jsonb_build_array($1::text) OR handoff_config ->> 'telegramChatId' = $1::text`,
+      [chatId],
+    );
+    return rows.map((r) => ({ tenantId: r.tenant_id, agentProfile: r.agent_profile ?? 'shop' }));
+  }
+
+  /**
+   * Another module answers a command: «/<name> …» (or «/<name>@<bot> …») sent in any chat. Registered at startup
+   * (onModuleInit), like `onCallback`; the handler decides whether the chat may use it. With a `description` the
+   * command is in the bot's menu.
+   */
+  onCommand(name: string, handler: CommandHandler, description?: string): void {
     this.commandHandlers.set(name.toLowerCase(), handler);
+    if (description) this.commandMenu.set(name.toLowerCase(), description);
+  }
+
+  /** The bot's menu, registered once at startup, never by the CLI scripts (they turn the flag off). */
+  onApplicationBootstrap(): void {
+    if (!this.config.get<boolean>('teamQuestions.workerEnabled')) return;
+    void this.setCommands([...this.commandMenu].map(([command, description]) => ({ command, description }))).catch(() => undefined);
+  }
+
+  /**
+   * Another module reads plain replies to the messages it sent (the team's words on a drafted reply). Registered at
+   * startup. Only a message written as a reply reaches a handler; anything else a chat says is never read.
+   */
+  onReply(handler: ReplyHandler): void {
+    this.replyHandlers.push(handler);
+  }
+
+  /**
+   * A plain message from the webhook that replies to another message. The first handler that knows the replied-to
+   * message takes it; its answer, if any, goes back as a reply. True when one did.
+   */
+  async handleReply(message: TelegramIncomingMessage): Promise<boolean> {
+    const replyTo = message.reply_to_message?.message_id;
+    if (typeof message.text !== 'string' || !message.text.trim() || message.chat?.id == null || replyTo == null) return false;
+    const chatId = String(message.chat.id);
+    const reply: TelegramReply = {
+      chatId,
+      messageId: message.message_id,
+      replyToMessageId: replyTo,
+      text: message.text.trim(),
+      by: telegramName(message.from),
+    };
+    for (const handler of this.replyHandlers) {
+      const outcome = await handler(reply).catch((err) => {
+        this.logger.error(`Telegram reply handler failed in ${chatId}: ${(err as Error).message}`);
+        return { answer: COMMAND_FAILED };
+      });
+      if (!outcome) continue;
+      if (outcome.answer) {
+        await this.post(chatId, outcome.answer.slice(0, 4096), undefined, undefined, message.message_id).catch((err) =>
+          this.logger.warn(`Answering a reply in ${chatId} failed: ${(err as Error).message}`),
+        );
+      }
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -413,22 +541,33 @@ export class TelegramService {
     this.callbackHandlers.set(prefix, handler);
   }
 
-  /** A button tap from the webhook: the handler decides; the message then shows the outcome without its buttons. */
+  /**
+   * A button tap from the webhook: the handler decides (`TapOutcome`). A plain line is appended to the message, whose
+   * buttons go; a handler may instead rewrite the message, or answer with the toast alone.
+   */
   async handleCallback(query: TelegramCallbackQuery): Promise<void> {
     const data = query.data ?? '';
     const chatId = query.message ? String(query.message.chat.id) : null;
     const handler = this.callbackHandlers.get(data.split(':')[0]);
-    let outcome: string | null = null;
+    let outcome: TapOutcome = null;
     if (handler && chatId) {
-      outcome = await handler(data, chatId).catch((err) => {
+      const tap: TelegramTap = { messageId: query.message?.message_id ?? null, by: telegramName(query.from) };
+      outcome = await handler(data, chatId, tap).catch((err) => {
         this.logger.error(`Telegram callback ${data} failed: ${(err as Error).message}`);
         return null;
       });
     }
-    await this.call('answerCallbackQuery', { callback_query_id: query.id, ...(outcome && { text: outcome.slice(0, 190) }) }).catch(
+    const toast = typeof outcome === 'string' ? outcome : (outcome?.toast ?? null);
+    await this.call('answerCallbackQuery', { callback_query_id: query.id, ...(toast && { text: toast.slice(0, 190) }) }).catch(
       (err) => this.logger.warn(`answerCallbackQuery failed: ${(err as Error).message}`),
     );
     if (!outcome || !query.message || !chatId) return;
+    if (typeof outcome !== 'string') {
+      if (outcome.text !== undefined) {
+        await this.editMessages([{ chatId, messageId: query.message.message_id }], outcome.text, outcome.buttons);
+      }
+      return;
+    }
     const before = query.message.caption ?? query.message.text ?? '';
     const text = `${before}\n\n${outcome}`;
     // Editing without reply_markup removes the buttons.
@@ -507,7 +646,7 @@ export class TelegramService {
    * the turn that triggered it. `buttons`: one row under the message, whose
    * taps an `onCallback` handler answers.
    */
-  private async sendToAll(tenantId: string, message: string, buttons?: TelegramButton[]): Promise<void> {
+  private async sendToAll(tenantId: string, message: string, buttons?: TelegramButtons): Promise<void> {
     const chatIds = await this.getChatIds(tenantId);
     await Promise.all(
       chatIds.map((id) =>

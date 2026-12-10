@@ -489,6 +489,7 @@ export const uk = {
     go_live: 'Go Live',
     go_live_confirm: 'Перейти в активний режим та увімкнути автоматичні відповіді?',
     learning_since: 'Навчання з {date}',
+    stopped_from_telegram: 'Зупинено з Telegram командою /stop, {date}. До паузи: «{mode}». Щоб увімкнути, оберіть режим тут або напишіть /resume у чаті.',
     saved: 'Збережено',
     not_ready: 'Щоб увімкнути AI-агента, спершу:',
     requirement_instagram: 'підключіть Instagram',

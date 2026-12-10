@@ -339,4 +339,4 @@ Reuses the primitives of `grounding.guard.ts`.
 - Automatic reminders inside the 24-hour window, and a team digest of quiet leads.
 - Linking stories and reels to services the way content links to products.
 - An agency analytics funnel; rescheduling or cancelling a call by the agent.
-- Approve-before-send as a standing operating mode (the catch-up queue is its first use).
+- Approve-before-send as a standing operating mode (the catch-up queue is its first use). **Moved up as stage 6, hybrid mode (10 Dec 2026):** TapTap launches with every reply approved, reworked or stopped by the team in Telegram (roadmap «6»).

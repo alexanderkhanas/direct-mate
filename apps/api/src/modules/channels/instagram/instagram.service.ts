@@ -24,7 +24,7 @@ import { CryptoService } from '../../../common/crypto.service';
 import { returnedRows } from '../../../common/db';
 import { igAccountOf } from '../../integrations/ig-account';
 import { InstagramCommentService } from './instagram-comment.service';
-import { InstagramSender, splitForInstagram } from './instagram-sender.service';
+import { InstagramSender, SendStoppedError, splitForInstagram } from './instagram-sender.service';
 
 interface MetaAttachment {
   type: string;
@@ -537,8 +537,12 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
    * Send the runner's messages in order. Photos are best-effort and go before
    * the text they illustrate, several as one album; a text that fails after retries stops the rest,
    * is marked failed, and hands the conversation to a manager.
+   *
+   * The store's mode is asked before every message that goes to Meta: «/stop» in its Telegram chat ends the send
+   * there. What hadn't gone out is marked failed, so the agent's history doesn't claim it, and nobody is alarmed:
+   * the team stopped it. Returns how it ended.
    */
-  private async deliver(conversation: DueConversation, result: TurnRunResult): Promise<void> {
+  private async deliver(conversation: DueConversation, result: TurnRunResult): Promise<'sent' | 'failed' | 'stopped'> {
     const connection = conversation.channel_account_id
       ? await this.integrationsService.findByExternalAccountId(conversation.channel_account_id, ConnectionType.Instagram)
       : null;
@@ -551,15 +555,23 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
     if (!account || !customer) {
       this.logger.error(`Cannot send to Instagram for conversation ${conversation.id}: no connection token or customer`);
       await this.markFailed(ids);
-      return;
+      return 'failed';
     }
     const recipient = { id: customer.external_user_id };
+    const proceed = () => this.sendingAllowed(conversation.tenant_id);
 
     for (const [i, message] of result.messages.entries()) {
-      const ctx = { tenantId: conversation.tenant_id, conversationId: conversation.id, messageId: message.messageId ?? null };
-      // Several photos go as one album; best effort, the text still goes.
-      await this.sender.sendImages(account, recipient, (message.imageUrls ?? []).slice(0, MAX_IMAGES_PER_MESSAGE), ctx);
+      const ctx = {
+        tenantId: conversation.tenant_id,
+        conversationId: conversation.id,
+        messageId: message.messageId ?? null,
+        proceed,
+      };
+      let inText = false;
       try {
+        // Several photos go as one album; best effort, the text still goes.
+        await this.sender.sendImages(account, recipient, (message.imageUrls ?? []).slice(0, MAX_IMAGES_PER_MESSAGE), ctx);
+        inText = true;
         const mids = await this.sender.sendText(account, recipient, message.text, ctx);
         if (message.messageId) {
           await this.dataSource.query(
@@ -568,12 +580,32 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
           );
         }
       } catch (err) {
+        if (err instanceof SendStoppedError) {
+          // A text the contact got the start of stays in the history as sent; the rest never reached them.
+          const partSent = inText && err.sent.length > 0;
+          this.logger.warn(`Sending stopped for conversation ${conversation.id}: the store was paused`);
+          if (partSent && message.messageId) {
+            await this.dataSource.query(`UPDATE messages SET delivery_status = 'sent' WHERE id = $1`, [message.messageId]);
+          }
+          await this.markFailed(result.messages.slice(partSent ? i + 1 : i).flatMap((m) => (m.messageId ? [m.messageId] : [])));
+          return 'stopped';
+        }
         this.logger.error(`Sending to Instagram failed for conversation ${conversation.id}: ${(err as Error).message}`);
         await this.markFailed(result.messages.slice(i).flatMap((m) => (m.messageId ? [m.messageId] : [])));
         if (!result.handoff) await this.handOffUndelivered(conversation, message.text);
-        return;
+        return 'failed';
       }
     }
+    return 'sent';
+  }
+
+  /** False once the store is paused: «/stop» reaches a reply already being sent. */
+  private async sendingAllowed(tenantId: string): Promise<boolean> {
+    const [row]: Array<{ operating_mode: string }> = await this.dataSource.query(
+      `SELECT operating_mode FROM store_configs WHERE tenant_id = $1`,
+      [tenantId],
+    );
+    return row?.operating_mode !== 'paused';
   }
 
   private async markFailed(messageIds: string[]): Promise<void> {

@@ -561,6 +561,24 @@ export class TurnRunner {
     },
   ): Promise<TurnRunResult> {
     let { reply, handoff } = outcome;
+    // «/stop» in the store's Telegram chat while the turn was running: nothing is committed and nothing goes out.
+    if (input.mode === 'live' && !input.ignorePause && (await this.pausedNow(input.tenantId))) {
+      this.logger.warn(`Turn ${traceId} dropped: the store was paused while it ran`);
+      await this.writeTrace(
+        input,
+        conversation,
+        history,
+        startedAt,
+        traceId,
+        outcome.agentResult ?? null,
+        [],
+        null,
+        null,
+        outcome.error ? `${outcome.error} (paused)` : 'paused',
+        { engagement: outcome.engagement },
+      );
+      return this.skipped('paused', traceId);
+    }
     // Before anything is committed: a failure before the agency agent's first reply here sends nothing at all.
     if (await this.failsSilently(input, conversation, settings, handoff)) {
       return this.silentFailure(input, conversation, history, startedAt, traceId, outcome, handoff!);
@@ -842,6 +860,15 @@ export class TurnRunner {
       traceId,
       ...engagementOf(outcome.engagement),
     };
+  }
+
+  /** The store's mode as it is now, not as the turn loaded it: «/stop» takes effect on a turn already running. */
+  private async pausedNow(tenantId: string): Promise<boolean> {
+    const [row]: Array<{ operating_mode: string }> = await this.dataSource.query(
+      `SELECT operating_mode FROM store_configs WHERE tenant_id = $1`,
+      [tenantId],
+    );
+    return row?.operating_mode === 'paused';
   }
 
   private skipped(skipReason: TurnRunResult['skipReason'], traceId: string): TurnRunResult {
