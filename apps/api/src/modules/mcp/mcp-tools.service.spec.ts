@@ -254,7 +254,7 @@ describe('McpToolsService', () => {
       storeConfig.setOperatingMode.mockResolvedValue({ ok: false, missing: ['agency_config', 'telegram'] });
       const result = await tools.goLive('t1', { mode: 'active', confirmed: true });
       expect(result.error).toMatchObject({ code: 'not_ready', details: { missing: ['agency_config', 'telegram'] } });
-      expect(result.error?.message).toContain('the agency settings (services and prices, what to find out) are missing or have errors');
+      expect(result.error?.message).toContain('the agency settings (services and prices, what to find out) are missing, have errors, or no service has both');
       expect(result.error?.message).toContain('no Telegram chat is connected, so the lead cards would reach nobody: connect_telegram');
     });
 

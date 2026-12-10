@@ -1,11 +1,14 @@
 import { DEMO_AGENCY_CONFIG } from '../../../../scripts/seed/knowledge/demo-agency';
 import {
+  agencyConfigState,
   announcesAi,
   campaignCodesIn,
   configTexts,
   findService,
+  isReadyService,
   managerPauseHoursOf,
   parseAgencyConfig,
+  readyConfig,
   replyDelayOf,
   type AgencyConfig,
 } from './agency-config';
@@ -36,10 +39,10 @@ describe('parseAgencyConfig', () => {
       issues: [{ path: '', code: 'missing', message: 'flow_config.agency is missing' }],
     });
     const config = copy();
-    config.services[1].prices = '  ';
+    config.services[1].title = '  ';
     config.links[0].url = 'http://example.com/plain';
     const errors = errorsOf(config);
-    expect(errors.some((e) => e.startsWith('services.1.prices:'))).toBe(true);
+    expect(errors.some((e) => e.startsWith('services.1.title:'))).toBe(true);
     expect(errors.some((e) => e.startsWith('links.0.url:'))).toBe(true);
   });
 
@@ -150,6 +153,18 @@ describe('agency config helpers', () => {
     expect(errorsOf(config).some((e) => e.includes('packages'))).toBe(true);
   });
 
+  it('saves a service without its prices or summary, as a draft', () => {
+    const config = copy();
+    config.services[3].prices = '  ';
+    delete config.services[4].summary;
+    delete config.services[5].prices;
+    const result = parseAgencyConfig(config);
+    if (!result.ok) throw new Error(result.errors.join('; '));
+    expect(result.config.services[3].prices).toBe('');
+    expect(result.config.services[4].summary).toBe('');
+    expect(result.config.services.map(isReadyService)).toEqual([true, true, true, false, false, false]);
+  });
+
   it("counts the services' prices among the agency's own texts", () => {
     const texts = configTexts(demo());
     expect(texts).toContain('від 16 000 грн на місяць');
@@ -221,5 +236,49 @@ describe('style.announceAi (3d)', () => {
     expect(announcesAi(withAnnounce('false'))).toBe(true);
     expect(announcesAi(copy())).toBe(true);
     expect(announcesAi(null)).toBe(true);
+  });
+});
+
+describe('draft services (no prices or summary)', () => {
+  const withDrafts = (...indexes: number[]): AgencyConfig => {
+    const config = demo();
+    for (const i of indexes) config.services[i] = { ...config.services[i], prices: '' };
+    return config;
+  };
+
+  it('leaves the config as it is when every service is ready', () => {
+    const config = demo();
+    expect(readyConfig(config)).toBe(config);
+  });
+
+  it('shows the agent only the ready services, and the questions still tied to one', () => {
+    const config = withDrafts(0, 1);
+    config.qualification = [
+      { key: 'goal', label: 'Ціль', ask: 'Яка ціль?', required: true },
+      { key: 'accounts', label: 'Акаунти', ask: 'Які акаунти?', required: false, services: ['tiktok', 'instagram'] },
+      { key: 'location', label: 'Локація', ask: 'Де знімаємо?', required: false, services: ['tiktok', 'shoot_day'] },
+    ];
+    const view = readyConfig(config);
+    expect(view.services.map((s) => s.key)).toEqual(['shoot_day', 'consultation', 'strategy', 'brand_video']);
+    expect(view.qualification.map((q) => [q.key, q.services])).toEqual([
+      ['goal', undefined],
+      ['location', ['shoot_day']],
+    ]);
+    expect(findService(view, 'tiktok')).toBeNull();
+    // A draft's prices are no price the agent may quote.
+    expect(configTexts(view).some((t) => t.includes('Пакет «Ріст»'))).toBe(false);
+    // The config itself is untouched.
+    expect(config.services).toHaveLength(6);
+  });
+
+  it('tells a config whose services are all drafts from a valid one', () => {
+    expect(agencyConfigState(null)).toBe('missing');
+    expect(agencyConfigState({ services: [] })).toBe('invalid');
+    expect(agencyConfigState(DEMO_AGENCY_CONFIG)).toBe('valid');
+    const raw = copy();
+    for (const s of raw.services) s.summary = '';
+    expect(agencyConfigState(raw)).toBe('drafts');
+    raw.services[2].summary = 'Знімальний день.';
+    expect(agencyConfigState(raw)).toBe('valid');
   });
 });

@@ -68,6 +68,7 @@ const SILENT_REASONS = [
   'unclear',
   'screen_failed',
   'failed_before_reply',
+  'no_ready_services',
 ];
 
 /** A question the agency agent put to its team (stage 3c): recorded by the test chat, never sent from it. */

@@ -74,7 +74,7 @@ function chartName(filter: ScopeFilter): string {
 /** Go-live requirements Claude can't read from the key alone: the agency agent's (stage 3a). */
 const REQUIREMENT_WORDS: Record<string, string> = {
   agency_config:
-    'the agency settings (services and prices, what to find out) are missing or have errors: the owner fixes them in DirectMate, Settings, the sections «Послуги», «Розмова» and «Контакти» (a red dot marks where)',
+    'the agency settings (services and prices, what to find out) are missing, have errors, or no service has both its prices and its summary («Ціни» and «Коротко»; one without them is a draft): the owner fixes them in DirectMate, Settings, the sections «Послуги», «Розмова» and «Контакти» (a red dot marks errors)',
   telegram: 'no Telegram chat is connected, so the lead cards would reach nobody: connect_telegram, and give the owner the link',
 };
 

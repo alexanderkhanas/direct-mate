@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { parseAgencyConfig } from '../agent/profiles/agency/agency-config';
+import { agencyConfigState } from '../agent/profiles/agency/agency-config';
 
 /**
  * What must be in place before a store's AI agent may answer customers. A shop: Instagram, a product in stock and
@@ -64,7 +64,8 @@ export class OnboardingReadiness {
       products: !!row?.products,
       knowledge: !!row?.knowledge,
       telegram: !!row?.telegram,
-      agency_config: row?.agency != null && parseAgencyConfig(row.agency).ok,
+      // Settings that parse and at least one service with its prices and summary: the others are drafts.
+      agency_config: agencyConfigState(row?.agency) === 'valid',
     };
     const requirements = REQUIREMENTS[profile ?? row?.profile ?? 'shop'] ?? REQUIREMENTS.shop;
     const missing = requirements.filter((key) => !met[key]);

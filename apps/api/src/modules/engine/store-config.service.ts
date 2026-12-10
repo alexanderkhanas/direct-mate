@@ -7,7 +7,7 @@ import { OnboardingService } from '../onboarding/onboarding.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { TelegramService } from '../notifications/telegram.service';
 import { profileRunner } from '../agent/profiles/agent-profile';
-import { parseAgencyConfig } from '../agent/profiles/agency/agency-config';
+import { agencyConfigState } from '../agent/profiles/agency/agency-config';
 import { returnedRows } from '../../common/db';
 
 export const OPERATING_MODES = ['learning', 'active', 'paused'] as const;
@@ -21,7 +21,7 @@ export interface AgentProfileState {
   agentProfile: string;
   operatingMode: OperatingMode;
   /** `flow_config.agency`: missing, or whether the agency agent could run on it. */
-  agencyConfig: 'valid' | 'invalid' | 'missing';
+  agencyConfig: 'valid' | 'invalid' | 'drafts' | 'missing';
   /** Conversations outside the owner's test chat, lead briefs, active products. */
   counts: { conversations: number; leads: number; products: number };
 }
@@ -156,7 +156,7 @@ export class StoreConfigService {
     return {
       agentProfile: row.agent_profile ?? 'shop',
       operatingMode: row.operating_mode ?? 'active',
-      agencyConfig: row.agency == null ? 'missing' : parseAgencyConfig(row.agency).ok ? 'valid' : 'invalid',
+      agencyConfig: agencyConfigState(row.agency),
       counts: { conversations: row.conversations ?? 0, leads: row.leads ?? 0, products: row.products ?? 0 },
     };
   }

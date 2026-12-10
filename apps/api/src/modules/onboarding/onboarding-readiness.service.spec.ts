@@ -35,6 +35,12 @@ describe('OnboardingReadiness', () => {
       ready: false,
       missing: ['agency_config'],
     });
+    // Settings that parse but whose services are all drafts (no prices or summary): the agent would stay silent.
+    const drafts = { ...DEMO_AGENCY_CONFIG, services: DEMO_AGENCY_CONFIG.services.map((s) => ({ ...s, summary: '' })) };
+    expect(await readiness({ profile: 'agency', telegram: true, agency: drafts }).service.check('t1')).toEqual({
+      ready: false,
+      missing: ['agency_config'],
+    });
   });
 
   it('takes the profile it is given over the stored one (a switch checks the new profile)', async () => {

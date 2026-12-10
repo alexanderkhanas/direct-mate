@@ -37,6 +37,16 @@ export function SuggestedChip() {
   );
 }
 
+/** An item saved but not finished, which the AI agent leaves out. */
+export function DraftChip() {
+  const { t } = useT();
+  return (
+    <span className="inline-flex flex-none items-center rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600">
+      {t('agency.service_draft')}
+    </span>
+  );
+}
+
 /** Under a field the draft from the Direct filled, until it is saved. */
 export function SuggestedNote({ children }: { children?: ReactNode }) {
   const { t } = useT();
@@ -122,6 +132,7 @@ export function CollapsibleItem({
   meta,
   badge,
   suggested,
+  draft,
   controls,
   error,
   children,
@@ -137,6 +148,8 @@ export function CollapsibleItem({
   badge?: ReactNode;
   /** The draft from the Direct put it in and it isn't saved yet: «Запропоновано AI» beside the title. */
   suggested?: boolean;
+  /** Not finished, so the AI agent leaves it out (a service without prices or «Коротко»): «Чернетка» beside the title. */
+  draft?: boolean;
   controls: ReactNode;
   /** The item's own error, shown folded too. */
   error?: string;
@@ -148,8 +161,16 @@ export function CollapsibleItem({
         <button type="button" aria-expanded={expanded} onClick={onToggle} className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left">
           {expanded ? <ChevronUp className="h-4 w-4 flex-none text-gray-400" /> : <ChevronDown className="h-4 w-4 flex-none text-gray-400" />}
           {index !== undefined && <span className="flex-none text-sm text-gray-400">{index + 1}.</span>}
-          <span className={cn('flex-none truncate text-sm font-medium text-gray-900', suggested ? 'max-w-[50%]' : 'max-w-[70%]')}>{title}</span>
+          <span
+            className={cn(
+              'flex-none truncate text-sm font-medium text-gray-900',
+              suggested && draft ? 'max-w-[35%]' : suggested || draft ? 'max-w-[50%]' : 'max-w-[70%]',
+            )}
+          >
+            {title}
+          </span>
           {suggested && <SuggestedChip />}
+          {draft && <DraftChip />}
           {meta && <span className="min-w-0 truncate text-xs text-gray-500">{meta}</span>}
           {badge}
         </button>

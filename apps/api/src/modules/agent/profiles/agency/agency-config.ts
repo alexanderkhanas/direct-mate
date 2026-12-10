@@ -8,10 +8,13 @@ import { BANNED_PHRASES } from '../../guards/style-guide.uk';
  * Parsed strictly, on every turn and by `PATCH /engine/config` on save (which refuses an invalid one with its
  * `issues`): an unknown key or a malformed value makes the config invalid, and an invalid config makes every turn
  * silent (`config_invalid`). Nothing falls back to a default the owner didn't write. Free-text facts (terms,
- * payment, how the work goes) stay in the store notes.
+ * payment, how the work goes) stay in the store notes. A service saved without its prices or summary is a draft:
+ * valid, but left out of what the agent sees (`readyConfig`).
  */
 
 const text = (max: number) => z.string().trim().min(1).max(max);
+/** A text the owner may leave empty for now: saved as '', and what depends on it waits until it is written. */
+const optionalText = (max: number) => z.string().trim().max(max).default('');
 const KEY = z.string().regex(/^[a-z][a-z0-9_]{1,31}$/, 'lowercase latin letters, digits and _, starting with a letter');
 const HTTPS_URL = z.string().trim().max(300).regex(/^https:\/\/\S+$/, 'an https:// link');
 const HH_MM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'HH:MM');
@@ -33,10 +36,12 @@ const service = z.strictObject({
    * Its prices as the agency states them to a client, in its own words: «від 18 000 грн на місяць», a package per
    * line, what a price is for, «рахуємо після брифу». A text, not amounts: agencies price by package, volume and
    * condition, and the agent quotes it as written. The grounding check reads its numbers like the notes'.
-   * (Structured amounts and packages until migration 1782600000000, `legacy-prices.ts`.)
+   * (Structured amounts and packages until migration 1782600000000, `legacy-prices.ts`.) May be empty: the service
+   * is then a draft (`isReadyService`).
    */
-  prices: text(PRICES_MAX),
-  summary: text(400),
+  prices: optionalText(PRICES_MAX),
+  /** What it is, in a sentence. With the prices, what makes the service ready: see `isReadyService`. */
+  summary: optionalText(400),
   /** «Що входить», sent word for word by send_service_details. */
   includesText: text(1500).optional(),
 });
@@ -221,6 +226,45 @@ export function parseAgencyConfig(raw: unknown): AgencyConfigResult {
     errors: parsed.error.issues.map((issue) => `${issue.path.map(String).join('.') || '(config)'}: ${issue.message}`),
     issues: parsed.error.issues.map(issueOf),
   };
+}
+
+/**
+ * A service the agent may offer: it has its prices and a sentence on what it is. One without either is a draft the
+ * owner saved to finish later: the agent doesn't see it (`readyConfig`), and the screen still knows its names.
+ */
+export function isReadyService(service: AgencyService): boolean {
+  return service.prices.trim().length > 0 && service.summary.trim().length > 0;
+}
+
+/**
+ * The config as the agent sees it: only the ready services, and the questions still tied to one of them (a question
+ * tied only to drafts is never asked; one for every service stays). The same object when nothing is a draft. Its
+ * `services` may be empty: the agent then stays silent (`no_ready_services`).
+ */
+export function readyConfig(config: AgencyConfig): AgencyConfig {
+  const services = config.services.filter(isReadyService);
+  if (services.length === config.services.length) return config;
+  const keys = new Set(services.map((s) => s.key));
+  return {
+    ...config,
+    services,
+    qualification: config.qualification.flatMap((q) => {
+      if (!q.services?.length) return [q];
+      const tied = q.services.filter((key) => keys.has(key));
+      return tied.length > 0 ? [{ ...q, services: tied }] : [];
+    }),
+  };
+}
+
+/**
+ * What a stored config is to the agent: `missing`, `invalid` (doesn't parse), `drafts` (parses, but every service is
+ * a draft, so the agent stays silent) or `valid`. Only `valid` lets an agency store go active.
+ */
+export function agencyConfigState(raw: unknown): 'missing' | 'invalid' | 'drafts' | 'valid' {
+  if (raw == null) return 'missing';
+  const parsed = parseAgencyConfig(raw);
+  if (!parsed.ok) return 'invalid';
+  return parsed.config.services.some(isReadyService) ? 'valid' : 'drafts';
 }
 
 /** A service by its key, title or another name customers use, ignoring case. */

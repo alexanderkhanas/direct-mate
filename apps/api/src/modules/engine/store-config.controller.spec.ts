@@ -128,13 +128,22 @@ describe('StoreConfigController and the agency settings', () => {
   it('refuses an invalid agency config with each field error, and saves nothing', async () => {
     const { controller, repo } = agencyStore('agency');
     const agency = editedDemo();
-    agency.services[1].prices = '';
+    agency.services[1].prices = 'x'.repeat(801);
     agency.hiring.formUrl = 'http://example.com/form';
     const err = await controller.updateConfig(OWNER, { flowConfig: { agency } }).catch((e) => e);
     expect(err).toBeInstanceOf(BadRequestException);
     const paths = (err.getResponse() as { details: { agency: Array<{ path: string }> } }).details.agency.map((i) => i.path);
     expect(paths).toEqual(expect.arrayContaining(['services.1.prices', 'hiring.formUrl']));
     expect(repo.save).not.toHaveBeenCalled();
+  });
+
+  it('saves a service without its prices or summary: a draft the agent leaves out', async () => {
+    const { controller } = agencyStore('agency');
+    const agency = editedDemo();
+    agency.services[6] = { title: 'Ведення Threads', prices: '', summary: '' };
+    const saved = await controller.updateConfig(OWNER, { flowConfig: { agency } });
+    const flow = saved.flowConfig as { agency: { services: unknown[] } };
+    expect(flow.agency.services[6]).toEqual({ key: 'vedennia_threads', title: 'Ведення Threads', aliases: [], prices: '', summary: '' });
   });
 
   it("replaces the agency config whole, parsed and with keys, and leaves flow_config's other keys alone", async () => {

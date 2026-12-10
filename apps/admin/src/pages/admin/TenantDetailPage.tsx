@@ -190,7 +190,8 @@ type Profile = 'shop' | 'agency';
 interface AgentProfileState {
   agentProfile: string;
   operatingMode: 'learning' | 'active' | 'paused';
-  agencyConfig: 'valid' | 'invalid' | 'missing';
+  /** `drafts`: the settings parse, but every service lacks its prices or summary, so the agent stays silent. */
+  agencyConfig: 'valid' | 'invalid' | 'drafts' | 'missing';
   counts: { conversations: number; leads: number; products: number };
   /** Only in the switch's answer. */
   changed?: boolean;
@@ -218,6 +219,7 @@ function switchConsequences(to: Profile, s: AgentProfileState): string[] {
     else lines.push('The store stays paused.');
     if (s.agencyConfig === 'missing') lines.push('There are no agency settings yet: the agent stays silent, even in the test chat, until they are filled in and saved in Settings.');
     if (s.agencyConfig === 'invalid') lines.push('The saved agency settings have errors: the agent stays silent until they are fixed in Settings.');
+    if (s.agencyConfig === 'drafts') lines.push('Every saved service is a draft (no prices or summary): the agent stays silent until one is complete in Settings.');
     lines.push("The owner's menu loses Catalog, Content, Size charts and Orders, and gains Leads.");
   } else {
     lines.push(

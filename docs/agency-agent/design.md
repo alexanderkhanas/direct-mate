@@ -115,7 +115,7 @@ Built in stage 1 and extended in stage 2a (3 Dec 2026).
 - **`AgencyProfile`** lives in `modules/agent/profiles/agency/` (config, prompt, turn context, tools, brief helpers, guard, correction, profile). `evaluate` returns a silent outcome when `plan.silence(steps)` finds one and no handoff was called; `AgentTurnResult.silence` is set only then, so the shop's results are unchanged.
 
 ### 3.2 Agency config: `flow_config.agency`
-Parsed strictly by `parseAgencyConfig()` (zod), on save and on load. Invalid config makes every turn silent (`config_invalid`).
+Parsed strictly by `parseAgencyConfig()` (zod), on save and on load. Invalid config makes every turn silent (`config_invalid`). A service's `prices` and `summary` may be empty (since 10 Dec 2026): it is then a draft the agent doesn't see (`isReadyService`, `readyConfig`), and a config whose services are all drafts is silent too (`no_ready_services`) and can't go active.
 ```ts
 { services: [{ key, title, aliases, prices, summary, includesText? }],   // prices: one text as the agency states them (≤800)
   notOffered: [{ what, reply?, referral?: { name, url } }], cities,
@@ -144,7 +144,7 @@ Free-text facts stay in the store notes. Real prices and texts of a tenant live 
 
 ### 3.3 Admin: everything configurable
 For a store with the agency profile (`apps/admin`):
-- **Settings → «Послуги»:** list editor. Per service: name, other names customers use, the prices as one text in the agency's words (packages a line each, conditions, or «рахуємо після брифу»; amounts and packages in rows until migration 1782600000000), short summary, the «що входить» text.
+- **Settings → «Послуги»:** list editor. Per service: name, other names customers use, the prices as one text in the agency's words (packages a line each, conditions, or «рахуємо після брифу»; amounts and packages in rows until migration 1782600000000), short summary, the «що входить» text. Only the name is required: a service without prices or summary saves as «Чернетка», which the agent leaves out until both are written.
 - **Settings → «Як AI-агент веде розмову»:** qualification questions (order, required or not), what isn't offered and the partner to name, campaign keywords, links and cases.
 - **Settings → «Кандидати і підрядники»:** the form link and the two fixed replies.
 - **Settings → «Дзвінки»:** connect the calendar, who the call is with, length, days and hours, minimum notice, how far ahead, calls per day, what the agent says after booking.

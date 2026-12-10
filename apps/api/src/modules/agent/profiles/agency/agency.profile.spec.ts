@@ -97,6 +97,27 @@ describe('AgencyProfile through AgentService', () => {
     expect(model.doGenerateCalls).toHaveLength(0);
   });
 
+  it('stays silent before any model call when every service is a draft (no prices or summary)', async () => {
+    const model = new MockLanguageModelV4({ doGenerate: [text('Вітаю!')] });
+    const drafts = { ...DEMO_AGENCY_CONFIG, services: DEMO_AGENCY_CONFIG.services.map((s) => ({ ...s, prices: '' })) };
+    const { agent } = buildAgent(model, { settings: { ...AGENCY, agencyConfig: drafts } });
+    const result = await run(agent);
+    expect(result.silence).toEqual({ reason: 'no_ready_services' });
+    expect(result).toMatchObject({ reply: null, effects: [], handoff: null });
+    expect(model.doGenerateCalls).toHaveLength(0);
+  });
+
+  it('leaves a draft service out of what the model sees', async () => {
+    const model = new MockLanguageModelV4({ doGenerate: [text('Вітаю! Яка у вас ніша?')] });
+    const services = DEMO_AGENCY_CONFIG.services.map((s) => (s.key === 'tiktok' ? { ...s, summary: '' } : s));
+    const { agent } = buildAgent(model, { settings: { ...AGENCY, agencyConfig: { ...DEMO_AGENCY_CONFIG, services } } });
+    await run(agent);
+    const instructions = String((model.doGenerateCalls[0].prompt as Array<{ content: unknown }>)[0].content);
+    expect(instructions).toContain('instagram · Ведення Instagram');
+    expect(instructions).not.toContain('tiktok · Ведення TikTok');
+    expect(instructions).not.toContain('Пакет «Ріст»');
+  });
+
   it('ends the turn silent when the model calls stay_silent, with nothing sent or staged', async () => {
     const model = new MockLanguageModelV4({ doGenerate: [call('stay_silent', { reason: 'team' }), text('не має бути')] });
     const { agent } = buildAgent(model);

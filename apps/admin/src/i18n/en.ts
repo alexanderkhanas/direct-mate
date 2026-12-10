@@ -496,7 +496,7 @@ export const en = {
     requirement_knowledge: 'fill in «What the AI agent knows»',
     requirement_reply_permission: 'allow the AI agent to reply to customers (below, «Instagram permissions»)',
     requirement_read_permission: 'allow DirectMate to read your Direct (below, «Instagram permissions»)',
-    requirement_agency_config: 'fill in the agency settings without errors and save them (the «Services», «Conversation» and «Contacts» sections)',
+    requirement_agency_config: 'fill in the agency settings without errors, with at least one service that has its prices and summary, and save them (the «Services», «Conversation» and «Contacts» sections)',
     requirement_telegram: 'connect Telegram, where the lead cards go (the «Connections» page)',
     requirement_profile_not_live: "wait for an update: this AI agent can't answer customers yet",
     agency_active_note: "Before turning it on, add the team and current clients to «Who the AI agent doesn't answer» (the «Contacts» section).",

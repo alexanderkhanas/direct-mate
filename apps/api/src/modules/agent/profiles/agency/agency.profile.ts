@@ -9,7 +9,7 @@ import { checkStyle } from '../../guards/style.guard';
 import type { AgentStoreSettings } from '../../store-settings.service';
 import type { ToolScope } from '../../tools/tool-deps';
 import type { AgentProfile, SilentBeforeModel, TurnPlan } from '../agent-profile';
-import { configTexts, parseAgencyConfig } from './agency-config';
+import { configTexts, parseAgencyConfig, readyConfig } from './agency-config';
 import { agencyCorrectionMessage } from './agency-correction';
 import { buildAgencyPrompt } from './agency-prompt';
 import { buildAgencyTurnContext } from './agency-turn-context';
@@ -23,7 +23,8 @@ export const AGENCY_MANAGER_MARKER = "The next message was written by a person f
  * An SMM or video-production agency's first-line manager (docs/agency-agent): answers about services and prices,
  * qualifies a lead into a brief, hands it to the team, asks the team what it can't answer (stage 3c), and stays
  * silent when a message isn't for it. It knows what the contact's conversation before it joined showed (stage 5a). Its store's `flow_config.agency` is parsed strictly on every turn; an invalid one
- * ends the turn silent before any model call.
+ * ends the turn silent before any model call, and so does one whose services are all drafts. The agent sees only the
+ * ready services (`readyConfig`).
  */
 @Injectable()
 export class AgencyProfile implements AgentProfile {
@@ -45,7 +46,12 @@ export class AgencyProfile implements AgentProfile {
       );
       return { silentBeforeModel: { reason: 'config_invalid', detail: parsed.errors.slice(0, 10).join('; ') } };
     }
-    const config = parsed.config;
+    // A service the owner saved without its prices or summary is a draft the agent doesn't see.
+    const config = readyConfig(parsed.config);
+    if (config.services.length === 0) {
+      this.logger.warn(`Every service of tenant ${scope.tenantId} is a draft (no prices or summary), so the turn stays silent`);
+      return { silentBeforeModel: { reason: 'no_ready_services' } };
+    }
     const [brief, earlier, team, background] = await Promise.all([
       this.briefs.current(scope),
       this.briefs.earlierSubmitted(scope),
@@ -56,8 +62,9 @@ export class AgencyProfile implements AgentProfile {
     const trailingWords = trailingCustomerWords(input.history);
     const submittedBefore = brief?.status === 'submitted';
     const canAskTeam = input.canAskTeam === true;
-    // The agency's own words, for the unprompted-AI check: an «AI-відео» service on its sheet is its business (3d).
-    const agencyTexts = [settings.knowledgeDoc ?? '', ...configTexts(config)].join('\n');
+    // The agency's own words, for the unprompted-AI check: an «AI-відео» service on its sheet is its business (3d),
+    // a draft one too.
+    const agencyTexts = [settings.knowledgeDoc ?? '', ...configTexts(parsed.config)].join('\n');
 
     return {
       instructions: buildAgencyPrompt(settings, config),

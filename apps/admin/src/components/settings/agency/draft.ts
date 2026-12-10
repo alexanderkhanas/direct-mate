@@ -287,9 +287,8 @@ export function validateDraft(d: AgencyDraft): DraftError[] {
     required(`${p}.title`, s.title);
     once(`${p}.title`, s.title);
     s.aliases.forEach((alias, j) => once(`${p}.aliases.${j}`, alias));
-    required(`${p}.prices`, s.prices);
+    // Prices and «Коротко» may wait: without either the service is saved as a draft the AI agent doesn't offer.
     if (s.prices.trim().length > LEN.prices) add(`${p}.prices`, 'too_long', { n: LEN.prices });
-    required(`${p}.summary`, s.summary);
   });
 
   // «Як AI-агент веде розмову»
@@ -412,6 +411,12 @@ export function fieldPaths(d: AgencyDraft): Set<string> {
   (d.engagement?.neverAnswer ?? []).forEach((_, i) => add(`engagement.neverAnswer.${i}`));
   return paths;
 }
+
+/**
+ * A service the AI agent offers: it has its prices and «Коротко». One without either saves as a draft and the agent
+ * doesn't see it (`isReadyService` in apps/api/src/modules/agent/profiles/agency/agency-config.ts).
+ */
+export const isReadyService = (s: Pick<ServiceDraft, 'prices' | 'summary'>): boolean => !!s.prices.trim() && !!s.summary.trim();
 
 /** The first line of a text with something on it: a service's prices in its folded row. */
 export const firstLine = (text: string): string => text.split('\n').map((line) => line.trim()).find(Boolean) ?? '';

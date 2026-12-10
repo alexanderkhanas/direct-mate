@@ -75,6 +75,9 @@ const uk = {
   service_prices_hint: 'Як кажете клієнту: пакети з нового рядка, умови. AI-агент називає тільки ці ціни.',
   service_summary: 'Коротко',
   service_summary_hint: 'Одне-два речення: AI-агент спирається на них, коли розповідає про послугу.',
+  service_draft: 'Чернетка',
+  service_draft_note: 'Чернетка: AI-агент не пропонує цю послугу, доки не заповнені «Ціни» й «Коротко».',
+  services_none_ready: 'Усі послуги — чернетки, тож AI-агент мовчить. Заповніть «Ціни» й «Коротко» хоча б в одній.',
   service_includes: '«Що входить»',
   service_includes_hint: 'Надсилається слово в слово окремим повідомленням, коли клієнт питає, що входить.',
 
@@ -377,6 +380,7 @@ const uk = {
     screen_failed: 'не вдалося перевірити, чи це звернення до агенції',
     waiting_for_team: 'чекає на відповідь команди',
     failed_before_reply: 'стався збій до першої відповіді',
+    no_ready_services: 'усі послуги — чернетки, без цін чи опису',
   },
 
   // «Нотатки агенції»
@@ -498,6 +502,9 @@ const en: typeof uk = {
   service_prices_hint: 'As you tell a customer: a package per line, terms. The AI agent quotes only these prices.',
   service_summary: 'Summary',
   service_summary_hint: 'One or two sentences the AI agent relies on when describing the service.',
+  service_draft: 'Draft',
+  service_draft_note: 'Draft: the AI agent doesn’t offer this service until «Prices» and «Summary» are filled in.',
+  services_none_ready: 'Every service is a draft, so the AI agent stays silent. Fill in «Prices» and «Summary» for at least one.',
   service_includes: '«What’s included»',
   service_includes_hint: 'Sent word for word as its own message when a customer asks what is included.',
 
@@ -789,6 +796,7 @@ const en: typeof uk = {
     screen_failed: 'it couldn’t check whether this is for the agency',
     waiting_for_team: 'it is waiting for the team’s answer',
     failed_before_reply: 'something failed before its first reply',
+    no_ready_services: 'every service is a draft, without prices or a summary',
   },
 
   knowledge_desc: "The AI agent answers from the agency's services and these notes.",

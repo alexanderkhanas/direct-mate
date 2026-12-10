@@ -1,18 +1,22 @@
 import { Input } from '../../ui/Input';
 import { Textarea } from '../../ui/Textarea';
 import { useT } from '../../../i18n';
-import { LEN, MAX, emptyService, fieldId, firstLine, moved, type ServiceDraft } from './draft';
+import { LEN, MAX, emptyService, fieldId, firstLine, isReadyService, moved, type ServiceDraft } from './draft';
 import { AddButton, AgencyCard, CollapsibleItem, ErrorText, Hint, ItemControls, SuggestedNote, TagInput, useOpenItems, type CardProps } from './parts';
 
-/** «Послуги»: one collapsible item per service, with its other names, prices (one text), summary and «що входить». */
+/**
+ * «Послуги»: one collapsible item per service, with its other names, prices (one text), summary and «що входить». A
+ * service without prices or a summary saves as a draft («Чернетка»), which the AI agent doesn't offer.
+ */
 export function ServicesCard({ draft, update, err, errUnder, superadmin, suggested }: CardProps) {
   const { t } = useT();
-  // New and nameless services start open; a service with an error is open, and so is one the Direct suggested whose
-  // «Коротко» the conversations didn't give: the owner writes that sentence.
+  // New and nameless services start open, and a service with an error is open. One without prices or «Коротко» saves as
+  // a draft, marked in its row: the AI agent leaves it out until both are written.
   const items = useOpenItems(
     () => draft.services.filter((s) => !s.title.trim()).map((s) => s._cid),
-    draft.services.filter((s, i) => errUnder(`services.${i}`) || (suggested(s._cid) && !s.summary.trim())).map((s) => s._cid),
+    draft.services.filter((_, i) => errUnder(`services.${i}`)).map((s) => s._cid),
   );
+  const noneReady = draft.services.length > 0 && !draft.services.some(isReadyService);
   const set = (i: number, patch: Partial<ServiceDraft>) => update((d) => void Object.assign(d.services[i], patch));
 
   return (
@@ -28,6 +32,7 @@ export function ServicesCard({ draft, update, err, errUnder, superadmin, suggest
               onToggle={() => items.toggle(service._cid)}
               broken={!!errUnder(path)}
               suggested={!!fromDirect}
+              draft={!!service.title.trim() && !isReadyService(service)}
               title={service.title.trim() || t('agency.service_new')}
               meta={firstLine(service.prices)}
               badge={
@@ -52,6 +57,9 @@ export function ServicesCard({ draft, update, err, errUnder, superadmin, suggest
                 />
               }
             >
+              {!isReadyService(service) && (
+                <p className="rounded-md bg-gray-50 px-3 py-2 text-xs text-gray-600">{t('agency.service_draft_note')}</p>
+              )}
               <Input
                 id={fieldId(`${path}.title`)}
                 label={t('agency.service_title')}
@@ -129,6 +137,7 @@ export function ServicesCard({ draft, update, err, errUnder, superadmin, suggest
           );
         })}
         {err('services') && <ErrorText>{err('services')}</ErrorText>}
+        {noneReady && <p className="text-xs text-amber-700">{t('agency.services_none_ready')}</p>}
       </div>
       <AddButton
         label={t('agency.service_add')}
