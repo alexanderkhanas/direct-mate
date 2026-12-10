@@ -49,7 +49,7 @@ const wordsBlock = (text: string, max: number) => {
 };
 
 /** How to answer: in a group with privacy mode on, a reply to the bot's message always reaches it. */
-export const HOW_TO_ANSWER = 'Відповісти: /answer і ваш текст, у відповідь на це повідомлення.';
+export const HOW_TO_ANSWER = 'Відповісти: /answer ваш текст, у відповідь на це повідомлення';
 
 export const USAGE_TEXT =
   'Напишіть відповідь після команди: /answer ваш текст. Надішліть її у відповідь на повідомлення з питанням, щоб ' +
@@ -63,7 +63,6 @@ export const SEVERAL_STORES_TEXT =
   'Цей чат підключено до кількох магазинів. Надішліть /answer у відповідь на повідомлення з питанням.';
 export const NOTHING_OPEN_TEXT = 'Відкритих питань від AI-агента зараз немає.';
 export const NOTHING_DONE = "Нічого не надіслано й не запам'ятано.";
-export const CORRECT_HINT = "Виправити: /answer забудь №… · Показати все: /answer покажи, що пам'ятаєш";
 
 /** «Олена @olena.cafe», or «контакт без імені». */
 export function contactLabel(c: { fullName: string | null; username: string | null }): string {
@@ -71,30 +70,41 @@ export function contactLabel(c: { fullName: string | null; username: string | nu
 }
 
 /** The check is silent (stage 3f): the team knows the contact is waiting on them. */
-export const WAITING_LINE = 'Клієнт ще не отримав відповіді: AI-агент напише йому, щойно ви відповісте.';
+export const WAITING_LINE = 'Клієнт поки без відповіді: AI-агент напише йому, щойно ви відповісте.';
 
-/** «❓ Питання №12 від AI-агента»: the question, to the store's Telegram chats. */
+/**
+ * What the team is asked, first, then who asks and in what words. A reminder replies to the question's message, which
+ * Telegram shows above it, so a delivered question's reminder leaves the contact's words out.
+ */
+function questionBlock(q: QuestionCopy, withWords = true): string[] {
+  const said = withWords && q.contactWords ? inlineWords(q.contactWords, 300) : '';
+  const asked = q.question?.trim() ? cut(q.question, 500) : '';
+  return [...(asked ? [asked] : []), '', `Клієнт: ${q.contact}`, ...(said ? [`«${said}»`] : [])];
+}
+
+/** «❓ AI-агенту потрібна відповідь (№12)»: the question, to the store's Telegram chats. */
 export function questionText(q: QuestionCopy, link: string | null): string {
-  const said = q.contactWords ? inlineWords(q.contactWords, 300) : '';
   return [
-    `❓ Питання №${q.number} від AI-агента`,
-    `👤 ${q.contact}${said ? `: «${said}»` : ''}`,
-    `AI-агент питає: ${cut(q.question ?? '', 500)}`,
-    WAITING_LINE,
+    `❓ AI-агенту потрібна відповідь (№${q.number})`,
+    ...questionBlock(q),
     '',
+    WAITING_LINE,
     HOW_TO_ANSWER,
     ...(link ? [link] : []),
   ].join('\n');
 }
 
 /**
- * «⏰ №12: клієнт чекає вже годину»: once, an hour after a live question still open (stage 3f), as a reply to it. A
- * question that never reached the chats is repeated in full.
+ * «⏰ Клієнт чекає вже годину (№12)»: once, an hour after a live question still open (stage 3f), as a reply to it. A
+ * question that never reached the chats carries the contact's words too.
  */
 export function earlyReminderText(q: QuestionCopy & { delivered: boolean }, link: string | null): string {
   return [
-    `⏰ №${q.number} · ${q.contact}: клієнт чекає вже годину й поки нічого не отримав. AI-агент відповість, щойно ви напишете.`,
-    ...(q.delivered ? ['', HOW_TO_ANSWER] : ['', questionText(q, null)]),
+    `⏰ Клієнт чекає вже годину (№${q.number})`,
+    ...questionBlock(q, !q.delivered),
+    '',
+    'AI-агент відповість, щойно ви напишете.',
+    HOW_TO_ANSWER,
     ...(link ? [link] : []),
   ].join('\n');
 }
@@ -129,57 +139,71 @@ export function noticeText(n: NoticeCopy, link: string | null): string {
 }
 
 /**
- * «⏰ №12 без відповіді»: once, 4 hours before Instagram's window closes. A question that never reached the chats is
- * repeated in full.
+ * «⏰ Лишилося 4 год, щоб відповісти клієнту (№12)»: once, 4 hours before Instagram's window closes, as a reply to the
+ * question. A question that never reached the chats carries the contact's words too.
  */
 export function reminderText(q: QuestionCopy & { hoursLeft: number; delivered: boolean }, link: string | null): string {
   const hours = Math.max(1, Math.round(q.hoursLeft));
   return [
-    `⏰ №${q.number} без відповіді. Через ${hours} год AI-агент уже не зможе написати клієнту в Instagram.`,
-    ...(q.delivered ? [] : ['', questionText(q, null)]),
-    ...(q.delivered ? ['', HOW_TO_ANSWER] : []),
+    `⏰ Лишилося ${hours} год, щоб відповісти клієнту (№${q.number})`,
+    ...questionBlock(q, !q.delivered),
+    '',
+    'Потім Instagram не дасть AI-агенту написати, і чат перейде до менеджера.',
+    HOW_TO_ANSWER,
     ...(link ? [link] : []),
   ].join('\n');
 }
 
-/** «⌛ №12 закрито без відповіді»: Instagram's 24 hours passed; the chat goes to a manager. */
-export function expiredText(q: Pick<QuestionCopy, 'number' | 'contact'>, link: string | null): string {
+/** «⌛ Питання закрито без відповіді (№12)»: Instagram's 24 hours passed; the chat goes to a manager. */
+export function expiredText(q: QuestionCopy, link: string | null): string {
   return [
-    `⌛ №${q.number} закрито без відповіді: минуло 24 години після останнього повідомлення клієнта, і Instagram уже ` +
-      'не дає AI-агенту написати.',
-    `Напишіть ${q.contact} самі${link ? `: ${link}` : '.'}`,
+    `⌛ Питання закрито без відповіді (№${q.number})`,
+    ...questionBlock(q, false),
+    '',
+    'Минуло 24 години після останнього повідомлення клієнта, і Instagram уже не дає AI-агенту написати. Чат тепер ' +
+      'веде менеджер: напишіть клієнту самі.',
+    ...(link ? [link] : []),
   ].join('\n');
 }
 
-/** The bot's line for a question the team's message answered or closed. */
+/**
+ * The bot's lines for a question the team's message answered or closed: who it is about first, then what happens. The
+ * question's number is left out where the message is a reply to it, so the only «№» in a confirmation is the notes
+ * line's. `answer` is the reply the reader drew for the contact; the agent words it in its own reply.
+ */
 export const answerLines = {
-  passing: (q: Pick<QuestionCopy, 'number' | 'contact'>) => `✅ №${q.number} · ${q.contact}: передаю відповідь.`,
-  updated: (q: Pick<QuestionCopy, 'number' | 'contact'>) => `✅ №${q.number} · ${q.contact}: оновив відповідь, передаю.`,
+  passing: (q: Pick<QuestionCopy, 'contact'>, answer: string) =>
+    `✅ ${q.contact}\nAI-агент зараз передасть клієнту: «${answer}»`,
+  updated: (q: Pick<QuestionCopy, 'contact'>, answer: string) =>
+    `✅ ${q.contact}: відповідь оновлено\nAI-агент зараз передасть клієнту: «${answer}»`,
   /** The conversation is with a manager: the agent passes the answer on once the contact writes again. */
-  waiting: (q: Pick<QuestionCopy, 'number' | 'contact'>) =>
-    `✅ №${q.number} · ${q.contact}: відповідь збережено. Чат зараз веде менеджер, тож AI-агент передасть її, коли ` +
-    'клієнт напише знову.',
+  waiting: (q: Pick<QuestionCopy, 'contact'>, answer: string) =>
+    `✅ ${q.contact}: відповідь збережено\nЧат зараз веде менеджер, тож AI-агент передасть її, коли клієнт напише ` +
+    `знову: «${answer}»`,
   relayed: (q: Pick<QuestionCopy, 'number'>, link: string | null) =>
-    `ℹ️ №${q.number} уже передано клієнту. Якщо треба виправити, напишіть йому самі${link ? `: ${link}` : '.'}`,
-  taken: (q: Pick<QuestionCopy, 'number' | 'contact'>, link: string | null) =>
-    `👤 №${q.number} · ${q.contact}: чат ваш, AI-агент у ньому не відповідає.${link ? ` ${link}` : ''}`,
-  closed: (q: Pick<QuestionCopy, 'number'>) => `ℹ️ №${q.number} уже закрито: чат веде менеджер.`,
-  late: (q: Pick<QuestionCopy, 'number' | 'contact'>, link: string | null) =>
-    `⌛ №${q.number}: відповідь не надіслано. Минуло 24 години після останнього повідомлення клієнта, і Instagram ` +
-    `уже не дає AI-агенту написати. Напишіть ${q.contact} самі${link ? `: ${link}` : '.'}`,
+    `ℹ️ Відповідь на питання №${q.number} уже передано клієнту. Щоб виправити, напишіть клієнту самі${link ? `: ${link}` : '.'}`,
+  taken: (q: Pick<QuestionCopy, 'contact'>, link: string | null) =>
+    `👤 ${q.contact}: чат ваш, AI-агент у ньому не відповідає.${link ? ` ${link}` : ''}`,
+  closed: (q: Pick<QuestionCopy, 'number'>) => `ℹ️ Питання №${q.number} уже закрито: чат веде менеджер.`,
+  late: (q: Pick<QuestionCopy, 'contact'>, link: string | null) =>
+    `⌛ ${q.contact}: відповідь не надіслано. Минуло 24 години після останнього повідомлення клієнта, і Instagram ` +
+    `уже не дає AI-агенту написати. Напишіть клієнту самі${link ? `: ${link}` : '.'}`,
 };
 
 /**
- * «💾 Додав у нотатки агенції, №7: «…»» for a store-wide answer (a line in the agency's notes), «💾 Тільки для цього
- * клієнта (…), факт №7: «…»» for a lead's: the exact line kept, its number, and how to widen a lead's fact. Names aren't
- * declined, so the lead is named in brackets.
+ * «💾 Запам'ятав для всіх клієнтів: «…»» for a store-wide answer (a line in the agency's notes), «💾 Запам'ятав тільки
+ * для цього клієнта (…): «…»» for a lead's: the exact line kept, then its number with the one command it needs (forget,
+ * and widen for a lead's). Names aren't declined, so the lead is named in brackets.
  */
 export function keptLine(fact: KeptCopy): string {
-  const replaced = fact.replaced != null ? ` (замість №${fact.replaced})` : '';
-  if (fact.scope === 'store') return `💾 Додав у нотатки агенції, №${fact.number}${replaced}: «${fact.text}»`;
-  const whom = `Тільки для цього клієнта${fact.contact ? ` (${fact.contact})` : ''}`;
-  const widen = fact.widenHint ? `\nЩоб для всіх: /answer зроби №${fact.number} для всіх` : '';
-  return `💾 ${whom}, факт №${fact.number}${replaced}: «${fact.text}»${widen}`;
+  const replaced = fact.replaced != null ? `, замість №${fact.replaced}` : '';
+  const forget = `Прибрати: /answer забудь №${fact.number}`;
+  if (fact.scope === 'store') {
+    return `💾 Запам'ятав для всіх клієнтів: «${fact.text}»\nЦе рядок №${fact.number} у нотатках агенції${replaced}. ${forget}`;
+  }
+  const whom = `тільки для цього клієнта${fact.contact ? ` (${fact.contact})` : ''}`;
+  const widen = fact.widenHint ? `Для всіх клієнтів: /answer зроби №${fact.number} для всіх · ` : '';
+  return `💾 Запам'ятав ${whom}: «${fact.text}»\nЦе факт №${fact.number}${replaced}. ${widen}${forget}`;
 }
 
 /** «🗑 Прибрав із нотаток агенції №7: «…»» / «🗑 Забув факт №7: «…»». */
@@ -220,14 +244,22 @@ export function whichQuestionText(open: QuestionCopy[]): string {
 
 /** «🤔 Не зрозумів…»: the reader couldn't place the message. */
 export function unclearText(open: QuestionCopy[]): string {
+  const [only] = open;
+  const openPart =
+    open.length === 1
+      ? ['', `Відкрите питання №${only.number} · ${only.contact}:`, `«${inlineWords(only.contactWords || only.question || '', 300)}»`]
+      : open.length > 1
+        ? ['', 'Відкриті питання:', ...openLines(open)]
+        : [];
   return cutMessage(
     [
-      `🤔 Не зрозумів, що зробити з цим повідомленням. ${NOTHING_DONE}`,
-      ...(open.length > 0 ? ['', 'Відкриті питання:', ...openLines(open)] : []),
+      '🤔 Не зрозумів повідомлення, тож нічого не зробив.',
+      ...openPart,
       '',
-      'Відповісти на питання: /answer у відповідь на його повідомлення.',
-      "Запам'ятати для всіх: /answer запам'ятай для всіх: …",
-      "Показати, що пам'ятаю: /answer покажи, що пам'ятаєш",
+      'Що можна написати:',
+      '/answer ваш текст: відповідь клієнту',
+      "/answer запам'ятай для всіх: …: додати в нотатки агенції",
+      "/answer покажи, що пам'ятаєш: список запам'ятаного",
     ].join('\n'),
   );
 }

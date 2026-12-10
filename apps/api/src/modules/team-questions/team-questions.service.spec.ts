@@ -229,12 +229,14 @@ describe('TeamQuestionsService: asking', () => {
     expect(asked).toEqual({ id: 'q13', number: 13, question: 'Чи ведемо ми LinkedIn і яка ціна?', text: expect.any(String) });
     expect(asked!.text).toBe(
       [
-        '❓ Питання №13 від AI-агента',
-        '👤 Олена @olena.cafe: «Скільки коштує ведення LinkedIn?»',
-        'AI-агент питає: Чи ведемо ми LinkedIn і яка ціна?',
-        'Клієнт ще не отримав відповіді: AI-агент напише йому, щойно ви відповісте.',
+        '❓ AI-агенту потрібна відповідь (№13)',
+        'Чи ведемо ми LinkedIn і яка ціна?',
         '',
-        'Відповісти: /answer і ваш текст, у відповідь на це повідомлення.',
+        'Клієнт: Олена @olena.cafe',
+        '«Скільки коштує ведення LinkedIn?»',
+        '',
+        'Клієнт поки без відповіді: AI-агент напише йому, щойно ви відповісте.',
+        'Відповісти: /answer ваш текст, у відповідь на це повідомлення',
         'https://platform.directmate.app/conversations/c1',
       ].join('\n'),
     );
@@ -431,7 +433,7 @@ describe('questionText', () => {
       { number: 1, contact: 'Олена', question: 'Коли буде готовий монтаж?', contactWords: 'Дякуємо, чекаємо!\nДобрий день! Коли буде готовий монтаж?' },
       null,
     );
-    expect(text).toContain('👤 Олена: «Дякуємо, чекаємо! / Добрий день! Коли буде готовий монтаж?»');
+    expect(text).toContain('Клієнт: Олена\n«Дякуємо, чекаємо! / Добрий день! Коли буде готовий монтаж?»');
   });
 });
 
@@ -461,7 +463,7 @@ describe('TeamQuestionsService: the command', () => {
     const replied = setup({ replied: { id: 'q12', tenant_id: T }, byId: question() });
     const reply = await replied.service.answerCommand({ name: 'answer', chatId: '111', messageId: 9, text: 'так, від 14 000', replyToMessageId: 501 });
     expect(replied.find('SELECT id, tenant_id FROM team_questions')[0].params).toEqual([[T], JSON.stringify([{ chatId: '111', messageId: 501 }])]);
-    expect(reply).toContain('✅ №12 · Олена @olena.cafe: передаю відповідь.');
+    expect(reply).toContain('✅ Олена @olena.cafe\nAI-агент зараз передасть клієнту: «');
 
     const several = setup({ stores: [{ tenant_id: T, agent_profile: 'agency' }, { tenant_id: 't2', agent_profile: 'agency' }] });
     expect(await several.service.answerCommand({ name: 'answer', chatId: '111', messageId: 9, text: 'так', replyToMessageId: null })).toBe(
@@ -485,10 +487,11 @@ describe("TeamQuestionsService: what the team's message does", () => {
     expect(outcome.kept).toEqual([{ id: 'f21', number: 21, scope: 'store', text: 'Ведення LinkedIn — від 14 000 грн на місяць.' }]);
     expect(outcome.reply).toBe(
       [
-        '✅ №12 · Олена @olena.cafe: передаю відповідь.',
-        '💬 «Так, LinkedIn ведемо: від 14 000 грн на місяць.»',
-        '💾 Додав у нотатки агенції, №21: «Ведення LinkedIn — від 14 000 грн на місяць.»',
-        "Виправити: /answer забудь №… · Показати все: /answer покажи, що пам'ятаєш",
+        '✅ Олена @olena.cafe',
+        'AI-агент зараз передасть клієнту: «Так, LinkedIn ведемо: від 14 000 грн на місяць.»',
+        '',
+        "💾 Запам'ятав для всіх клієнтів: «Ведення LinkedIn — від 14 000 грн на місяць.»",
+        'Це рядок №21 у нотатках агенції. Прибрати: /answer забудь №21',
       ].join('\n'),
     );
     // The store-wide answer is a line in the agency's notes, written under a lock on the store's row.
@@ -532,9 +535,11 @@ describe("TeamQuestionsService: what the team's message does", () => {
     const outcome = await t.service.answerFromTeam({ tenantId: T, text: 'ні', mode: 'live' });
     expect(outcome.kept).toEqual([expect.objectContaining({ scope: 'contact' })]);
     expect(t.find('INSERT INTO team_facts')[0].params).toEqual([T, 'contact', CUST, 'Безкоштовних відео цьому клієнту не обіцяли.', 'q12', CONV]);
-    expect(outcome.reply).toContain('💾 Тільки для цього клієнта (Олена @olena.cafe), факт №21: «Безкоштовних відео цьому клієнту не обіцяли.»');
+    expect(outcome.reply).toContain(
+      "💾 Запам'ятав тільки для цього клієнта (Олена @olena.cafe): «Безкоштовних відео цьому клієнту не обіцяли.»\nЦе факт №21. Прибрати: /answer забудь №21",
+    );
     // A question about the contact: there's nothing to widen.
-    expect(outcome.reply).not.toContain('Щоб для всіх');
+    expect(outcome.reply).not.toContain('Для всіх клієнтів');
   });
 
   it('offers to widen a lead\'s fact from a question about the agency, and keeps both kinds from one answer', async () => {
@@ -549,14 +554,14 @@ describe("TeamQuestionsService: what the team's message does", () => {
     });
     const outcome = await t.service.answerFromTeam({ tenantId: T, text: 'від 14 000, але їй можна 12 000', mode: 'live' });
     expect(outcome.kept.map((k) => k.scope)).toEqual(['store', 'contact']);
-    expect(outcome.reply).toContain('Щоб для всіх: /answer зроби №22 для всіх');
+    expect(outcome.reply).toContain('Для всіх клієнтів: /answer зроби №22 для всіх · Прибрати: /answer забудь №22');
   });
 
   it('keeps for the lead a store line that still names them (the backstop)', async () => {
     const t = setup({ open: [question()], reading: reading({ keep: [{ scope: 'store', text: 'Олені зробимо LinkedIn за 12 000 грн.', replaces: null }] }) });
     const outcome = await t.service.answerFromTeam({ tenantId: T, text: 'для всіх 12 000', mode: 'live' });
     expect(outcome.kept[0].scope).toBe('contact');
-    expect(outcome.reply).not.toContain('Щоб для всіх');
+    expect(outcome.reply).not.toContain('Для всіх клієнтів');
   });
 
   it('replaces an outdated store fact with the newer one', async () => {
@@ -569,7 +574,9 @@ describe("TeamQuestionsService: what the team's message does", () => {
     const [replaced] = t.find('UPDATE team_facts SET removed_at = now(), replaced_by');
     expect(replaced.params).toEqual(['f7', T, 'f21']);
     expect(outcome.reply).toContain('Зрозумів так: Нова ціна LinkedIn.');
-    expect(outcome.reply).toContain('💾 Додав у нотатки агенції, №21 (замість №7): «Ведення LinkedIn — від 16 000 грн на місяць.»');
+    expect(outcome.reply).toContain(
+      "💾 Запам'ятав для всіх клієнтів: «Ведення LinkedIn — від 16 000 грн на місяць.»\nЦе рядок №21 у нотатках агенції, замість №7.",
+    );
     // In place of the old line.
     expect(t.notes.doc).toBe(`${TEAM_HEADING}\n- №21 · Ведення LinkedIn — від 16 000 грн на місяць.`);
   });
@@ -593,7 +600,7 @@ describe("TeamQuestionsService: what the team's message does", () => {
     const outcome = await named.service.answerFromTeam({ tenantId: T, text: "запам'ятай для @petro.shop: зйомка в пʼятницю", mode: 'live' });
     expect(named.find('SELECT id, username, full_name FROM customers')[0].params).toEqual([T, 'petro.shop']);
     expect(named.find('INSERT INTO team_facts')[0].params).toEqual([T, 'contact', 'u9', 'Зйомка в пʼятницю.', null, null]);
-    expect(outcome.reply).toContain('Тільки для цього клієнта (Петро @petro.shop)');
+    expect(outcome.reply).toContain("Запам'ятав тільки для цього клієнта (Петро @petro.shop)");
 
     const unknown = setup({
       customer: null,
@@ -665,7 +672,7 @@ describe("TeamQuestionsService: what the team's message does", () => {
     const t = setup({ open: [question()], reading: reading({ kind: 'taken', reply: null, keep: [] }) });
     const outcome = await t.service.answerFromTeam({ tenantId: T, text: 'я сам їй напишу', mode: 'live' });
     expect(outcome).toMatchObject({ action: 'taken', relayConversationId: null });
-    expect(outcome.reply).toBe('👤 №12 · Олена @olena.cafe: чат ваш, AI-агент у ньому не відповідає. https://platform.directmate.app/conversations/c1');
+    expect(outcome.reply).toBe('👤 Олена @olena.cafe: чат ваш, AI-агент у ньому не відповідає. https://platform.directmate.app/conversations/c1');
     const [toManager] = t.find('UPDATE conversations SET status = $3, needs_handoff = true');
     expect(toManager.params).toEqual([CONV, T, 'human_in_control', 'team_question_taken', 'active']);
     expect(t.find('UPDATE conversations c SET reply_due_at')).toHaveLength(0);
@@ -723,7 +730,7 @@ describe("TeamQuestionsService: what the team's message does", () => {
     const t = setup({ open: [question()], windowOpen: false });
     const outcome = await t.service.answerFromTeam({ tenantId: T, text: 'так, від 14 000', mode: 'live' });
     expect(outcome).toMatchObject({ action: 'late', relayConversationId: null });
-    expect(outcome.reply).toContain('⌛ №12: відповідь не надіслано.');
+    expect(outcome.reply).toContain('⌛ Олена @olena.cafe: відповідь не надіслано.');
     expect(t.find("UPDATE team_questions SET status = 'expired'")).toHaveLength(1);
     expect(t.find('UPDATE conversations SET status = $3, needs_handoff = true')[0].params).toContain('team_question_expired');
     expect(t.find("UPDATE team_questions SET status = 'answered'")).toHaveLength(0);
@@ -740,7 +747,7 @@ describe("TeamQuestionsService: what the team's message does", () => {
   it("doesn't send an answer twice: a question already passed on, taken or expired keeps only the facts", async () => {
     const relayed = setup({ byId: question({ status: 'answered', relayed_at: new Date() }) });
     const outcome = await relayed.service.answerFromTeam({ tenantId: T, text: 'так', mode: 'live', questionId: 'q12' });
-    expect(outcome.reply).toContain('ℹ️ №12 уже передано клієнту.');
+    expect(outcome.reply).toContain('ℹ️ Відповідь на питання №12 уже передано клієнту.');
     expect(relayed.find("UPDATE team_questions SET status = 'answered'")).toHaveLength(0);
     expect(outcome.kept).toHaveLength(1);
 
@@ -768,7 +775,7 @@ describe('TeamQuestionsService: no answer', () => {
     const [claim] = t.find('UPDATE team_questions q SET reminded_at');
     expect(claim.params).toEqual([20, 24]);
     expect(claim.sql).toContain("q.status = 'open' AND q.mode = 'live' AND q.reminded_at IS NULL");
-    expect(t.telegram.replyIn).toHaveBeenCalledWith([{ chatId: '111', messageId: 501 }], expect.stringContaining('⏰ №12 без відповіді. Через 4 год'));
+    expect(t.telegram.replyIn).toHaveBeenCalledWith([{ chatId: '111', messageId: 501 }], expect.stringContaining('⏰ Лишилося 4 год, щоб відповісти клієнту (№12)'));
     expect(t.find('UPDATE team_questions SET telegram_messages')[0].params).toEqual(['q12', JSON.stringify([{ chatId: '111', messageId: 888 }])]);
   });
 
@@ -781,19 +788,21 @@ describe('TeamQuestionsService: no answer', () => {
     expect(claim.sql).toContain('q.asked_at <= now() - make_interval(mins => $1)');
     expect(t.telegram.replyIn).toHaveBeenCalledWith(
       [{ chatId: '111', messageId: 501 }],
-      expect.stringContaining('клієнт чекає вже годину й поки нічого не отримав'),
+      expect.stringContaining('⏰ Клієнт чекає вже годину (№12)'),
     );
     expect(t.find('UPDATE team_questions SET telegram_messages')[0].params).toEqual(['q12', JSON.stringify([{ chatId: '111', messageId: 888 }])]);
-    // A question no chat got is repeated in full.
+    // It replies to the question, which Telegram shows above it: the contact's words aren't repeated.
+    expect(t.telegram.replyIn.mock.calls[0][1]).not.toContain('«');
+    // A question no chat got carries the contact's words too.
     const undelivered = setup({ earlyReminders: [question({ telegram_messages: [] })] });
     await undelivered.service.checkOpen();
-    expect(undelivered.telegram.postToTenant).toHaveBeenCalledWith(T, expect.stringContaining('❓ Питання №12 від AI-агента'));
+    expect(undelivered.telegram.postToTenant).toHaveBeenCalledWith(T, expect.stringContaining('Клієнт: Олена @olena.cafe\n«'));
   });
 
   it('repeats a question that never reached the chats in its reminder', async () => {
     const t = setup({ reminders: [{ ...question({ telegram_messages: [] }), last_said: new Date(Date.now() - 20 * 3_600_000) }] });
     await t.service.checkOpen();
-    expect(t.telegram.postToTenant).toHaveBeenCalledWith(T, expect.stringContaining('❓ Питання №12 від AI-агента'));
+    expect(t.telegram.postToTenant).toHaveBeenCalledWith(T, expect.stringContaining('Клієнт: Олена @olena.cafe\n«'));
   });
 
   it('expires at 24 hours: a live question hands the chat to a manager and tells the team; a demo one only closes', async () => {
@@ -802,14 +811,14 @@ describe('TeamQuestionsService: no answer', () => {
     expect(t.find("UPDATE team_questions q SET status = 'expired'")[0].params).toEqual([24]);
     const handed = t.find('UPDATE conversations SET status = $3, needs_handoff = true');
     expect(handed.map((q) => q.params[0])).toEqual([CONV]);
-    expect(t.telegram.replyIn).toHaveBeenCalledWith([{ chatId: '111', messageId: 501 }], expect.stringContaining('⌛ №12 закрито без відповіді'));
+    expect(t.telegram.replyIn).toHaveBeenCalledWith([{ chatId: '111', messageId: 501 }], expect.stringContaining('⌛ Питання закрито без відповіді (№12)'));
     expect(t.telegram.replyIn).toHaveBeenCalledTimes(1);
   });
 
   it('sends again a live question that reached no chat, only with a bot token', async () => {
     const t = setup({ undelivered: [question({ telegram_messages: [] })] });
     expect((await t.service.checkOpen()).resent).toBe(1);
-    expect(t.telegram.postToTenant).toHaveBeenCalledWith(T, expect.stringContaining('❓ Питання №12'));
+    expect(t.telegram.postToTenant).toHaveBeenCalledWith(T, expect.stringContaining('❓ AI-агенту потрібна відповідь (№12)'));
     const tokenless = setup({ undelivered: [question({ telegram_messages: [] })], configured: false });
     expect((await tokenless.service.checkOpen()).resent).toBe(0);
   });

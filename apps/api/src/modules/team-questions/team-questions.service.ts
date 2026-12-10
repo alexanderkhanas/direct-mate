@@ -15,7 +15,6 @@ import { appendFact, parseFactLines, removeFact, replaceFact } from './notes-fac
 import {
   answerLines,
   contactLabel,
-  CORRECT_HINT,
   earlyReminderText,
   expiredText,
   forgotLine,
@@ -589,18 +588,17 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
       if (recorded.kind === 'late') action = 'late';
       head.push(
         recorded.kind === 'passing'
-          ? answerLines.passing(copy)
+          ? answerLines.passing(copy, answer)
           : recorded.kind === 'updated'
-            ? answerLines.updated(copy)
+            ? answerLines.updated(copy, answer)
             : recorded.kind === 'waiting'
-              ? answerLines.waiting(copy)
+              ? answerLines.waiting(copy, answer)
               : recorded.kind === 'relayed'
                 ? answerLines.relayed(copy, link)
                 : recorded.kind === 'closed'
                   ? answerLines.closed(copy)
                   : answerLines.late(copy, link),
       );
-      if (recorded.kind === 'passing' || recorded.kind === 'updated' || recorded.kind === 'waiting') head.push(`💬 «${answer}»`);
     } else if (reading.kind === 'answer') {
       // Nothing is open: what it says is kept like any fact.
       head.push(NOTHING_OPEN_TEXT);
@@ -610,9 +608,11 @@ export class TeamQuestionsService implements OnModuleInit, OnApplicationBootstra
     }
 
     const { lines, kept } = await this.applyFacts(input, text, reading, { question, pinned, facts });
-    const tail = kept.length > 0 ? [CORRECT_HINT] : lines.length === 0 && reading.kind !== 'taken' ? ["💾 Нічого не запам'ятав."] : [];
+    // Each kept line carries its own command (forget, widen), so a confirmation ends with nothing more.
+    const tail = kept.length === 0 && lines.length === 0 && reading.kind !== 'taken' ? ["💾 Нічого не запам'ятав."] : [];
+    const factLines = [...lines, ...tail];
     return {
-      reply: [...head, ...lines, ...tail].join('\n'),
+      reply: [...head, ...(head.length > 0 && factLines.length > 0 ? [''] : []), ...factLines].join('\n'),
       action,
       question: question ? { id: question.id, number: question.number, conversationId: question.conversation_id } : null,
       relayConversationId,
