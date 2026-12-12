@@ -25,6 +25,12 @@ export interface LeadBriefView {
   submittedAt: Date | null;
 }
 
+/** The team's card in one chat (`TelegramService`'s `SentTelegramMessage`). */
+export interface CardMessage {
+  chatId: string;
+  messageId: number;
+}
+
 /** A change to a brief: services are added, answers merged, everything else replaced where given. */
 export interface BriefPatch {
   kind?: LeadKind;
@@ -187,6 +193,25 @@ export class LeadBriefService {
       ),
     );
     return rows.length > 0;
+  }
+
+  /** Where the team's card went, so later additions edit it (`cardMessages`). */
+  async saveCardMessages(tenantId: string, briefId: string, messages: CardMessage[]): Promise<void> {
+    if (messages.length === 0) return;
+    await this.dataSource.query(`UPDATE lead_briefs SET telegram_messages = $3::jsonb WHERE id = $1 AND tenant_id = $2`, [
+      briefId,
+      tenantId,
+      JSON.stringify(messages),
+    ]);
+  }
+
+  /** The team's card for this brief in each chat; empty for a card sent before they were kept, or never sent. */
+  async cardMessages(tenantId: string, briefId: string): Promise<CardMessage[]> {
+    const [row]: Array<{ telegram_messages: CardMessage[] | null }> = await this.dataSource.query(
+      `SELECT telegram_messages FROM lead_briefs WHERE id = $1 AND tenant_id = $2`,
+      [briefId, tenantId],
+    );
+    return Array.isArray(row?.telegram_messages) ? row.telegram_messages : [];
   }
 
   /** A service's «що входить» text went out in this conversation: it isn't sent again. */

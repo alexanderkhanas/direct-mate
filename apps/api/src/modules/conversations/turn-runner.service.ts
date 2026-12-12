@@ -9,7 +9,12 @@ import { AgentStoreSettings, AgentStoreSettingsService } from '../agent/store-se
 import { productsInReply } from '../agent/turn-products';
 import type { AgentHistoryEntry, AgentSilence, AgentTurnResult, LeadChanges, StagedEffect } from '../agent/agent.types';
 import { profileRunner } from '../agent/profiles/agent-profile';
-import { leadCardParams, leadUpdateParams, type LeadCardParams } from '../agent/profiles/agency/agency-brief';
+import {
+  leadCardParams,
+  leadUpdateParams,
+  type LeadCardParams,
+  type LeadUpdateParams,
+} from '../agent/profiles/agency/agency-brief';
 import {
   announcesAi,
   drawReplyDelaySeconds,
@@ -29,7 +34,7 @@ import { ContentLinksService } from '../channels/instagram/content-links.service
 import { ContentQuestionsService } from '../channels/instagram/content-questions.service';
 import { TeamQuestionsService } from '../team-questions/team-questions.service';
 import { ReplyDraftsService, type ClaimedDraft, type CreatedDraft } from '../reply-drafts/reply-drafts.service';
-import { extraLines } from '../reply-drafts/reply-drafts-text';
+import { clockTime, extraLines } from '../reply-drafts/reply-drafts-text';
 import { ConversationsService } from './conversations.service';
 import { ConversationTracesService } from './conversation-traces.service';
 import { HistoryBuilder } from './history.builder';
@@ -698,7 +703,12 @@ export class TurnRunner {
           if (await this.leads.claimNotify(input.tenantId, effect.briefId)) {
             // The team corrects engagement from the card: «Не лід — не відповідати» mutes the contact.
             const buttons = runner?.engagement ? [notALeadButton(conversation.customer_id)] : undefined;
-            void this.telegram.notifyLead(card, buttons).catch((err) => this.logger.error(`Telegram lead card failed: ${err}`));
+            // Its messages are kept, so what the lead adds later is edited into this card (`commitLeadUpdates`).
+            const briefId = effect.briefId;
+            void this.telegram
+              .notifyLead(card, buttons)
+              .then((sent) => this.leads.saveCardMessages(input.tenantId, briefId, sent))
+              .catch((err) => this.logger.error(`Telegram lead card failed: ${err}`));
           }
         } else if (card) {
           committed.leadCard = this.telegram.leadCardMessage(card);
@@ -933,9 +943,19 @@ export class TurnRunner {
         kind,
       });
       if (input.mode === 'live') {
-        void this.telegram.notifyLeadUpdate(params).catch((err) => this.logger.error(`Lead update for ${briefId} failed: ${err}`));
+        void this.sendLeadUpdate(input.tenantId, conversation, briefId, params, settings).catch((err) =>
+          this.logger.error(`Lead update for ${briefId} failed: ${err}`),
+        );
       } else {
-        committed.leadUpdate = this.telegram.leadUpdateMessage(params);
+        // What the team would see: the line under the card, and the card as it now reads.
+        const card = await this.leadCard(input.tenantId, briefId, settings).catch(() => null);
+        committed.leadUpdate = card
+          ? [
+              this.telegram.leadAddedLine(params),
+              '',
+              this.telegram.leadCardMessage(card, { updatedAt: this.clockNow(settings) }),
+            ].join('\n')
+          : this.telegram.leadUpdateMessage(params);
       }
     }
   }
@@ -1276,6 +1296,33 @@ export class TurnRunner {
     return [row?.full_name, row?.username && `@${row.username}`].filter(Boolean).join(' ') || 'Контакт';
   }
 
+  /**
+   * An addition to a brief already with the team: edited into its card (the whole brief again, «✏️ Оновлено о …» at
+   * the top, the same «Не лід» button) with a one-line reply under it. A card sent before its messages were kept, or one
+   * that reached no chat, gets «➕ Доповнення до заявки» on its own instead.
+   */
+  private async sendLeadUpdate(
+    tenantId: string,
+    conversation: ConversationRow,
+    briefId: string,
+    update: LeadUpdateParams,
+    settings: AgentStoreSettings | null,
+  ): Promise<void> {
+    const messages = await this.leads.cardMessages(tenantId, briefId);
+    const card = messages.length > 0 ? await this.leadCard(tenantId, briefId, settings) : null;
+    if (card) {
+      const buttons = profileRunner(settings?.profile)?.engagement ? [notALeadButton(conversation.customer_id)] : undefined;
+      const text = this.telegram.leadCardMessage(card, { updatedAt: this.clockNow(settings) });
+      if (await this.telegram.updateLeadCard(messages, text, buttons, update)) return;
+    }
+    await this.telegram.notifyLeadUpdate(update);
+  }
+
+  /** «14:32» in the store's time zone, for the team's cards. */
+  private clockNow(settings: AgentStoreSettings | null): string {
+    return clockTime(new Date(), settings?.timezone || 'Europe/Kyiv');
+  }
+
   /** The team's card for a lead brief: service titles and question labels from the store's agency config. */
   private async leadCard(
     tenantId: string,
@@ -1305,14 +1352,18 @@ export class TurnRunner {
     );
     if (!brief) return;
     const parsed = parseAgencyConfig(settings?.agencyConfig);
-    await this.telegram.notifyLeadWroteAgain({
-      tenantId: input.tenantId,
-      conversationId: conversation.id,
-      customerName: await this.contactName(conversation.id),
-      lastMessage: trailingCustomerText(history),
-      submittedAt: brief.submittedAt,
-      services: brief.services.map((key) => (parsed.ok ? findService(parsed.config, key)?.title : undefined) ?? key),
-    });
+    const card = await this.leads.cardMessages(input.tenantId, brief.id).catch(() => []);
+    await this.telegram.notifyLeadWroteAgain(
+      {
+        tenantId: input.tenantId,
+        conversationId: conversation.id,
+        customerName: await this.contactName(conversation.id),
+        lastMessage: trailingCustomerText(history),
+        submittedAt: brief.submittedAt,
+        services: brief.services.map((key) => (parsed.ok ? findService(parsed.config, key)?.title : undefined) ?? key),
+      },
+      card,
+    );
   }
 
   /** n8n order sync and the manager's new-order message. Never fails the turn. */

@@ -697,15 +697,65 @@ export class TelegramService implements OnApplicationBootstrap {
    * The agency team's card for a submitted lead brief. The runner calls it only in live mode, with «Не лід — не
    * відповідати» under it for a profile whose engagement the team corrects (`EngagementService`).
    */
-  async notifyLead(params: LeadCardParams, buttons?: TelegramButton[]): Promise<void> {
-    await this.sendToAll(params.tenantId, this.leadCardMessage(params), buttons);
+  async notifyLead(params: LeadCardParams, buttons?: TelegramButton[]): Promise<SentTelegramMessage[]> {
+    return this.postToTenant(params.tenantId, this.leadCardMessage(params), buttons ? [buttons] : undefined);
+  }
+
+  /**
+   * What a lead added, edited into their card (`card`: where it went), with a one-line reply under it so the chat
+   * pings and the tap leads to the card. `cardText`: the whole card again, as `leadCardMessage` writes it. False when
+   * no card could be edited (deleted, or its chat disconnected) or no reply went out: the caller sends the addition on
+   * its own.
+   */
+  async updateLeadCard(
+    card: SentTelegramMessage[],
+    cardText: string,
+    buttons: TelegramButton[] | undefined,
+    update: LeadUpdateParams,
+  ): Promise<boolean> {
+    const edited: SentTelegramMessage[] = [];
+    await Promise.all(
+      card.map(async (message) => {
+        try {
+          await this.call('editMessageText', {
+            chat_id: message.chatId,
+            message_id: message.messageId,
+            text: cardText.slice(0, 4096),
+            ...(buttons?.length && { reply_markup: inlineKeyboard([buttons]) }),
+          });
+          edited.push(message);
+        } catch (err) {
+          // The same text twice in a minute: the card is there and current.
+          if (/not modified/i.test((err as Error).message)) edited.push(message);
+          else this.logger.warn(`Editing the lead card in ${message.chatId} failed: ${(err as Error).message}`);
+        }
+      }),
+    );
+    // Only under a card that is there: «Картка вище оновлена» with no card above would mislead.
+    if (edited.length === 0) return false;
+    const replies = await this.replyIn(edited, this.leadAddedLine(update));
+    return replies.length > 0;
+  }
+
+  /** «✏️ Контакт доповнив заявку: Місто, Telegram. Картка вище оновлена.» Under the edited card. */
+  leadAddedLine(update: LeadUpdateParams): string {
+    const fields = [
+      ...(update.services.length > 0 ? ['послуги'] : []),
+      ...update.answers.map((a) => a.label),
+      ...(update.telegram ? ['Telegram'] : []),
+      ...(update.phone ? ['телефон'] : []),
+      ...(update.preferredCallTime ? ['час для дзвінка'] : []),
+    ];
+    return fields.length > 0
+      ? `✏️ Контакт доповнив заявку: ${cut(fields.join(', '), 300)}. Картка вище оновлена.`
+      : '✏️ Контакт доповнив заявку. Картка вище оновлена.';
   }
 
   /**
    * Plain text (no parse mode): the answers, contact and summary are the contact's words or the agent's reading of
    * them. In demo mode the runner returns this text instead of sending it.
    */
-  leadCardMessage(params: LeadCardParams): string {
+  leadCardMessage(params: LeadCardParams, opts: { updatedAt?: string } = {}): string {
     const adminBase = (this.config.get<string>('admin.baseUrl') ?? '').replace(/\/$/, '');
     const contact = [
       params.contact.telegram && `✈️ Telegram: ${params.contact.telegram}`,
@@ -713,6 +763,7 @@ export class TelegramService implements OnApplicationBootstrap {
       !params.contact.telegram && !params.contact.phone && params.contact.instagramOk && "💬 Зв'язок: тут, в Instagram",
     ].filter((line): line is string => !!line);
     return [
+      ...(opts.updatedAt ? [`✏️ Оновлено о ${opts.updatedAt}`] : []),
       LEAD_HEADERS[params.kind],
       `👤 ${[params.contact.name, params.customerName].filter(Boolean).join(' · ')}`,
       ...(params.services.length > 0 ? [`🎯 ${params.services.join(', ')}`] : []),
@@ -747,9 +798,14 @@ export class TelegramService implements OnApplicationBootstrap {
     ].join('\n');
   }
 
-  /** «Лід написав знову», once per conversation. Live only. */
-  async notifyLeadWroteAgain(params: LeadWroteAgainParams): Promise<void> {
-    await this.sendToAll(params.tenantId, this.leadWroteAgainMessage(params));
+  /**
+   * «Лід написав знову», once per conversation. Live only. `card`: their brief's card, which it answers, so the lead's
+   * story stays in one thread; on its own when there is none, or the reply reached no chat.
+   */
+  async notifyLeadWroteAgain(params: LeadWroteAgainParams, card: SentTelegramMessage[] = []): Promise<void> {
+    const text = this.leadWroteAgainMessage(params);
+    if (card.length > 0 && (await this.replyIn(card, text)).length > 0) return;
+    await this.sendToAll(params.tenantId, text);
   }
 
   leadWroteAgainMessage(params: LeadWroteAgainParams): string {

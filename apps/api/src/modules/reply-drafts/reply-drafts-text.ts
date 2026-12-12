@@ -138,7 +138,7 @@ export function extraLines(with_: {
   for (const text of with_.serviceTexts) lines.push(`Окремим повідомленням: «${oneLine(text.split('\n')[0] ?? '', 80)}» і далі за списком.`);
   if (with_.lead) lines.push('Разом із відповіддю команда отримає заявку.');
   // Sent when the draft was made: the brief already holds it, whatever becomes of this reply.
-  if (with_.leadUpdate) lines.push('Доповнення до заявки команда вже отримала.');
+  if (with_.leadUpdate) lines.push('Картку заявки вже оновлено тим, що додав контакт.');
   if (with_.teamNote) lines.push(`Разом із відповіддю команда отримає повідомлення: «${oneLine(with_.teamNote, 300)}».`);
   return lines;
 }

@@ -81,6 +81,10 @@ export class LeadBrief {
   @Column({ type: 'timestamptz', nullable: true })
   followupNotifiedAt!: Date | null;
 
+  /** The team's card in each chat, so what the lead adds later is edited into it (null: sent before, or never). */
+  @Column({ type: 'jsonb', nullable: true })
+  telegramMessages!: Array<{ chatId: string; messageId: number }> | null;
+
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;
 

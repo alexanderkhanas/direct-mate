@@ -201,6 +201,74 @@ describe('TelegramService: the agency lead card', () => {
     ]);
   });
 
+  const UPDATE = {
+    tenantId: 't1',
+    conversationId: 'c1',
+    customerName: 'Олена',
+    services: [],
+    answers: [{ label: 'Бізнес-запит', value: 'ще одна сторінка' }, { label: 'Місто', value: 'Київ' }],
+    preferredCallTime: null,
+    telegram: '@olena_cafe',
+    phone: null,
+  };
+
+  it("returns where the card went, so the lead's additions can be edited into it", async () => {
+    const { service } = setup(['111', '222'], { messageIds: true });
+    const sent = await service.notifyLead(CARD);
+    expect(sent.map((m) => m.chatId).sort()).toEqual(['111', '222']);
+    expect(sent.every((m) => typeof m.messageId === 'number')).toBe(true);
+  });
+
+  it("puts «✏️ Оновлено о …» above an edited card's header", () => {
+    const { service } = setup();
+    const lines = service.leadCardMessage(CARD, { updatedAt: '14:32' }).split('\n');
+    expect(lines.slice(0, 2)).toEqual(['✏️ Оновлено о 14:32', '📝 Нова заявка · Клієнт']);
+  });
+
+  it('names what the contact added in the line under the card', () => {
+    const { service } = setup();
+    expect(service.leadAddedLine(UPDATE)).toBe('✏️ Контакт доповнив заявку: Бізнес-запит, Місто, Telegram. Картка вище оновлена.');
+    expect(service.leadAddedLine({ ...UPDATE, answers: [], telegram: null })).toBe('✏️ Контакт доповнив заявку. Картка вище оновлена.');
+  });
+
+  it('edits the card in each chat with its button, then replies under it', async () => {
+    const { service, calls } = setup(['111'], { messageIds: true });
+    const card = [{ chatId: '111', messageId: 42 }];
+    const button = { text: 'Не лід — не відповідати', data: 'eg:m:c-1' };
+    expect(await service.updateLeadCard(card, 'NEW CARD', [button], UPDATE)).toBe(true);
+    expect(calls[0]).toEqual({
+      method: 'editMessageText',
+      body: {
+        chat_id: '111',
+        message_id: 42,
+        text: 'NEW CARD',
+        reply_markup: { inline_keyboard: [[{ text: 'Не лід — не відповідати', callback_data: 'eg:m:c-1' }]] },
+      },
+    });
+    expect(calls[1].method).toBe('sendMessage');
+    expect(calls[1].body).toMatchObject({ chat_id: '111', text: service.leadAddedLine(UPDATE) });
+    expect(JSON.stringify(calls[1].body)).toContain('42');
+  });
+
+  it('reports a card update that reached no chat, so the addition goes on its own', async () => {
+    const { service } = setup(['111'], { messageIds: true, failFor: '111' });
+    expect(await service.updateLeadCard([{ chatId: '111', messageId: 42 }], 'NEW CARD', undefined, UPDATE)).toBe(false);
+    expect(await service.updateLeadCard([], 'NEW CARD', undefined, UPDATE)).toBe(false);
+  });
+
+  it("answers the lead's card with «Лід написав знову», else sends it on its own", async () => {
+    const params = { tenantId: 't1', conversationId: 'c2', customerName: 'Олена', lastMessage: 'Привіт', submittedAt: null, services: [] };
+    const under = setup(['111'], { messageIds: true });
+    await under.service.notifyLeadWroteAgain(params, [{ chatId: '111', messageId: 42 }]);
+    expect(under.calls).toHaveLength(1);
+    expect(JSON.stringify(under.calls[0].body)).toContain('42');
+
+    const alone = setup(['111'], { messageIds: true });
+    await alone.service.notifyLeadWroteAgain(params);
+    expect(alone.calls).toHaveLength(1);
+    expect(Object.keys(alone.calls[0].body as object).sort()).toEqual(['chat_id', 'text']);
+  });
+
   it('keeps every other notice a plain message', async () => {
     const { service, calls } = setup(['111']);
     await service.notifyHandoff({ tenantId: 't1', customerName: 'Олена', reason: 'needs_person', conversationId: 'c1' });

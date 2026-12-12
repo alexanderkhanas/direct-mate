@@ -63,7 +63,9 @@ function setup(opts: {
   focusMediaId?: string | null;
   focus?: unknown;
   /** `submit`: what committing a brief returns (or throws); `followUp`: a brief whose follow-up ping is claimed. */
-  leads?: { submit?: boolean | Error; followUp?: LeadBriefView | null };
+  leads?: { submit?: boolean | Error; followUp?: LeadBriefView | null; card?: Array<{ chatId: string; messageId: number }> };
+  /** Whether editing the lead card and replying under it reached a chat. */
+  cardUpdated?: boolean;
   /** What the engagement rules decide (a profile with `engagement`); answered by the screen unless given. */
   engagement?: EngagementDecision;
   /** Rule 3's answer for the failure path: the agent has a message in the conversation. Defaults to `botReplied`. */
@@ -129,11 +131,13 @@ function setup(opts: {
   const telegram = {
     notifyHandoff: jest.fn(async (_params: Record<string, unknown>) => undefined),
     notifyNewOrder: jest.fn(async () => undefined),
-    notifyLead: jest.fn(async (_params: Record<string, unknown>) => undefined),
-    leadCardMessage: jest.fn((_params: Record<string, unknown>) => 'CARD'),
+    notifyLead: jest.fn(async (_params: Record<string, unknown>) => [{ chatId: '111', messageId: 501 }]),
+    updateLeadCard: jest.fn(async (..._args: unknown[]) => opts.cardUpdated ?? true),
+    leadAddedLine: jest.fn((_params: Record<string, unknown>) => 'ADDED'),
+    leadCardMessage: jest.fn((_params: Record<string, unknown>, _opts?: { updatedAt?: string }) => 'CARD'),
     notifyLeadUpdate: jest.fn(async (_params: Record<string, unknown>) => undefined),
     leadUpdateMessage: jest.fn((_params: Record<string, unknown>) => 'ADDITION'),
-    notifyLeadWroteAgain: jest.fn(async (_params: Record<string, unknown>) => undefined),
+    notifyLeadWroteAgain: jest.fn(async (_params: Record<string, unknown>, _card?: unknown) => undefined),
     chatIdsFor: jest.fn(async (_tenantId: string) => opts.chats ?? ['111']),
   };
   const teamQuestions = {
@@ -154,6 +158,8 @@ function setup(opts: {
       return opts.leads?.submit ?? true;
     }),
     claimNotify: jest.fn(async () => true),
+    saveCardMessages: jest.fn(async (..._args: unknown[]) => undefined),
+    cardMessages: jest.fn(async (..._args: unknown[]) => opts.leads?.card ?? []),
     byId: jest.fn(async () => BRIEF),
     recordDetailsSent: jest.fn(async () => undefined),
     claimFollowUp: jest.fn(async () => opts.leads?.followUp ?? null),
@@ -637,16 +643,18 @@ describe('TurnRunner: the agency profile', () => {
     ];
     const demo = setup({ settings: AGENCY, botReplied: true, agent: agentResult({ reply: 'Записала.', effects }) });
     const result = await demo.run('demo');
-    expect(result.committed.leadUpdate).toBe('ADDITION');
-    expect(demo.telegram.leadUpdateMessage).toHaveBeenCalledTimes(1);
-    expect(demo.telegram.leadUpdateMessage).toHaveBeenCalledWith(
+    // The line under the card, and the card as it now reads.
+    expect(result.committed.leadUpdate).toBe('ADDED\n\nCARD');
+    expect(demo.telegram.leadCardMessage).toHaveBeenCalledWith(expect.anything(), { updatedAt: expect.stringMatching(/^\d\d:\d\d$/) });
+    expect(demo.telegram.leadAddedLine).toHaveBeenCalledTimes(1);
+    expect(demo.telegram.leadAddedLine).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: 'c1', answers: [expect.objectContaining({ value: 'продажі' }), expect.objectContaining({ value: 'до 25 тисяч' })] }),
     );
     expect(demo.telegram.notifyLeadUpdate).not.toHaveBeenCalled();
 
     const dry = setup({ settings: AGENCY, botReplied: true, agent: agentResult({ reply: 'Записала.', effects }) });
     expect((await dry.run('dry_run')).committed.leadUpdate).toBeUndefined();
-    expect(dry.telegram.leadUpdateMessage).not.toHaveBeenCalled();
+    expect(dry.telegram.leadAddedLine).not.toHaveBeenCalled();
   });
 
   describe('live', () => {
@@ -663,6 +671,9 @@ describe('TurnRunner: the agency profile', () => {
         [{ text: 'Не лід — не відповідати', data: 'eg:m:u1' }],
       );
       expect(result.committed.leadCard).toBeUndefined();
+      // Where the card went is kept, so what the lead adds later is edited into it.
+      await new Promise((r) => setImmediate(r));
+      expect(t.leads.saveCardMessages).toHaveBeenCalledWith('t1', 'b1', [{ chatId: '111', messageId: 501 }]);
     });
 
     it('tells the team once when a contact whose brief went to them writes again', async () => {
@@ -672,15 +683,51 @@ describe('TurnRunner: the agency profile', () => {
       expect(t.leads.claimFollowUp).toHaveBeenCalledWith({ tenantId: 't1', conversationId: 'c1', customerId: 'u1' }, expect.any(Date));
       expect(t.telegram.notifyLeadWroteAgain).toHaveBeenCalledWith(
         expect.objectContaining({ tenantId: 't1', conversationId: 'c1', services: ['tiktok'] }),
+        [],
       );
     });
 
-    it('sends the team the addition instead of returning it', async () => {
+    it('sends the team the addition on its own when the card has no kept messages, instead of returning it', async () => {
       const effects = [{ type: 'lead_update' as const, briefId: 'b1', changes: { answers: { goal: 'продажі' } } }];
       const t = setup({ settings: AGENCY, botReplied: true, agent: agentResult({ reply: 'Записала.', effects }) });
       const result = await t.run('live');
+      await new Promise((r) => setImmediate(r));
+      expect(t.telegram.updateLeadCard).not.toHaveBeenCalled();
       expect(t.telegram.notifyLeadUpdate).toHaveBeenCalledWith(expect.objectContaining({ tenantId: 't1', conversationId: 'c1' }));
       expect(result.committed.leadUpdate).toBeUndefined();
+    });
+
+    it("edits the addition into the lead's card, with «Не лід» kept, and replies under it", async () => {
+      const card = [{ chatId: '111', messageId: 501 }];
+      const effects = [{ type: 'lead_update' as const, briefId: 'b1', changes: { answers: { goal: 'продажі' } } }];
+      const t = setup({ settings: AGENCY, botReplied: true, leads: { card }, agent: agentResult({ reply: 'Записала.', effects }) });
+      await t.run('live');
+      await new Promise((r) => setImmediate(r));
+      expect(t.leads.cardMessages).toHaveBeenCalledWith('t1', 'b1');
+      expect(t.telegram.leadCardMessage).toHaveBeenCalledWith(expect.objectContaining({ conversationId: 'c1' }), {
+        updatedAt: expect.stringMatching(/^\d\d:\d\d$/),
+      });
+      expect(t.telegram.updateLeadCard).toHaveBeenCalledWith(
+        card,
+        'CARD',
+        [{ text: 'Не лід — не відповідати', data: 'eg:m:u1' }],
+        expect.objectContaining({ answers: [expect.objectContaining({ value: 'продажі' })] }),
+      );
+      expect(t.telegram.notifyLeadUpdate).not.toHaveBeenCalled();
+
+      // The card is gone or its chat disconnected: the addition goes on its own.
+      const lost = setup({ settings: AGENCY, botReplied: true, leads: { card }, cardUpdated: false, agent: agentResult({ reply: 'Записала.', effects }) });
+      await lost.run('live');
+      await new Promise((r) => setImmediate(r));
+      expect(lost.telegram.notifyLeadUpdate).toHaveBeenCalledTimes(1);
+    });
+
+    it("answers the lead's card with «Лід написав знову» when its messages were kept", async () => {
+      const card = [{ chatId: '111', messageId: 501 }];
+      const t = setup({ settings: AGENCY, botReplied: true, leads: { followUp: BRIEF, card } });
+      await t.run('live');
+      await new Promise((r) => setImmediate(r));
+      expect(t.telegram.notifyLeadWroteAgain).toHaveBeenCalledWith(expect.objectContaining({ tenantId: 't1' }), card);
     });
 
     it('asks nothing about follow-ups for a shop', async () => {
@@ -1363,15 +1410,16 @@ describe('TurnRunner: hybrid mode, a reply held for approval (stage 6)', () => {
     });
     const result = await t.run('live', held());
     expect(result.status).toBe('drafted');
+    await new Promise((r) => setImmediate(r));
     expect(t.telegram.notifyLeadUpdate).toHaveBeenCalledTimes(1);
     const input = t.replyDrafts.create.mock.calls[0][0];
     // The approved draft mustn't send the addition a second time; the lead itself still waits for the approval.
     expect((input.outcome as { agentResult: AgentTurnResult }).agentResult.effects).toEqual([SUBMIT]);
-    expect(input.extras).toEqual(['Разом із відповіддю команда отримає заявку.', 'Доповнення до заявки команда вже отримала.']);
+    expect(input.extras).toEqual(['Разом із відповіддю команда отримає заявку.', 'Картку заявки вже оновлено тим, що додав контакт.']);
     expect(t.leads.submit).not.toHaveBeenCalled();
     // Demo returns the addition instead of sending it.
     const demo = setup({ settings: AGENCY, botReplied: true, agent: agentResult({ reply: 'Дякуємо!', effects: [UPDATE] }) });
-    expect((await demo.run('demo', held())).committed.leadUpdate).toBe('ADDITION');
+    expect((await demo.run('demo', held())).committed.leadUpdate).toBe('ADDED\n\nCARD');
   });
 });
 
