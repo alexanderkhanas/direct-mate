@@ -91,7 +91,9 @@ function setup(opts: {
    */
   drafts?: {
     created?: null;
-    revision?: { reply: string; feedback: string[]; round: number } | null;
+    revision?: { reply: string; feedback: string[]; round: number; chain?: string[] } | null;
+    /** What the team said about earlier drafts in this conversation. */
+    earlier?: string[];
     claimed?: { id: string; mode: 'live' | 'demo'; outcome: Record<string, unknown>; approvedBy: string | null; round: number; traceId: string | null };
   };
 } = {}) {
@@ -203,8 +205,11 @@ function setup(opts: {
       opts.drafts?.created === null ? null : { id: 'd1', round: input.replacesId ? 1 : 0, card: 'card' },
     ),
     revision: jest.fn(async (_tenantId: string, _draftId: string) =>
-      opts.drafts?.revision === null ? null : (opts.drafts?.revision ?? { reply: 'Перша чернетка', feedback: ['коротше'], round: 0 }),
+      opts.drafts?.revision === null
+        ? null
+        : (opts.drafts?.revision ?? { reply: 'Перша чернетка', feedback: ['коротше'], round: 0, chain: ['d0'] }),
     ),
+    earlierFeedback: jest.fn(async (_tenantId: string, _conversationId: string, _except?: string[]) => opts.drafts?.earlier ?? []),
     claimForSend: jest.fn(async (_tenantId: string, _draftId: string) => opts.drafts?.claimed ?? null),
     delivered: jest.fn(async (_tenantId: string, _draftId: string, _how: string) => undefined),
   };
@@ -1368,6 +1373,30 @@ describe('TurnRunner: hybrid mode, a reply held for approval (stage 6)', () => {
     expect(t.engagement.decide).not.toHaveBeenCalled();
     expect(t.replyDrafts.create).toHaveBeenCalledWith(expect.objectContaining({ replacesId: 'd0' }));
     expect(result).toMatchObject({ status: 'drafted', draft: { round: 1 } });
+  });
+
+  it('gives every agency turn what the team said about earlier drafts here, apart from the rework\'s own; a shop none', async () => {
+    const t = setup({ settings: AGENCY, botReplied: true, drafts: { earlier: ['без питань про стратегію'] } });
+    await t.run('live', held());
+    expect(t.replyDrafts.earlierFeedback).toHaveBeenCalledWith('t1', 'c1', []);
+    expect(t.agent.runTurn).toHaveBeenCalledWith(expect.objectContaining({ earlierTeamFeedback: ['без питань про стратегію'] }));
+
+    // A rework: the drafts of the reply being reworked carry its own feedback, so they are left out.
+    const rework = setup({
+      settings: AGENCY,
+      drafts: { earlier: ['без питань про стратегію'], revision: { reply: 'Чернетка', feedback: ['коротше'], round: 1, chain: ['d0', 'd1'] } },
+    });
+    await rework.run('live', held({ revise: { draftId: 'd1' } }));
+    expect(rework.replyDrafts.earlierFeedback).toHaveBeenCalledWith('t1', 'c1', ['d0', 'd1']);
+
+    // Nothing said earlier: nothing passed.
+    const quiet = setup({ settings: AGENCY, botReplied: true });
+    await quiet.run('live', held());
+    expect(quiet.agent.runTurn.mock.calls[0][0]).not.toHaveProperty('earlierTeamFeedback');
+
+    const shop = setup({ botReplied: true });
+    await shop.run('live');
+    expect(shop.replyDrafts.earlierFeedback).not.toHaveBeenCalled();
   });
 
   it('drops a rework whose draft is gone, before or after the agent ran', async () => {

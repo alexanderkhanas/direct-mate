@@ -37,7 +37,7 @@ export interface TurnPlan {
    * The profile's guards on one attempt's trimmed text. `steps` is every step of the turn so far, both attempts:
    * what a tool returned in the first attempt still counts in the second.
    */
-  check(text: string, steps: AgentStepRecord[]): GuardFindings;
+  check(text: string, steps: AgentStepRecord[]): GuardFindings | Promise<GuardFindings>;
   /** The system message for the one regeneration, from the failed attempt's report (moderation's finding included). */
   correction(report: AttemptReport): string;
   /** The model chose to send nothing (the agency's stay_silent). A handoff in the same turn beats it. */

@@ -216,6 +216,24 @@ describe('the agency tools', () => {
       expect(t.briefs.update).not.toHaveBeenCalled();
     });
 
+    it('marks questions the team said not to ask, which then stop being open, and refuses a key it lacks', async () => {
+      const t = setup();
+      const result = await t.exec<{ ok: boolean; brief: { stillToAsk: string[]; beforeSubmit: string[]; notToAsk?: string[] } }>(
+        'update_brief',
+        { skip: ['goal', 'audience', 'goal'] },
+      );
+      expect(result.ok).toBe(true);
+      expect(t.brief()?.skipped).toEqual(['goal', 'audience']);
+      expect(result.brief.notToAsk).toEqual(['goal', 'audience']);
+      expect(result.brief.stillToAsk).not.toContain('goal');
+      // «goal» was required: skipped, it no longer holds the brief back.
+      expect(result.brief.beforeSubmit).toEqual(['niche', 'budget', 'contact']);
+
+      const unknown = await t.exec<{ ok: boolean; error: string }>('update_brief', { skip: ['strategy'] });
+      expect(unknown.ok).toBe(false);
+      expect(unknown.error).toContain('No question strategy to skip');
+    });
+
     it('takes a Telegram nick or phone only as the contact wrote it', async () => {
       const t = setup('мій тг Olena_Cafe, телефон +38 (050) 111-22-33');
       expect((await t.exec('update_brief', { contact: { telegram: '@olena_cafe', phone: '0501112233' } })).ok).toBe(true);

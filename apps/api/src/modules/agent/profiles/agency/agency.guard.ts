@@ -159,38 +159,15 @@ const AI_WORDS = wholeWords(
 );
 const aiWordsIn = (text: string) => new Set([...text.matchAll(AI_WORDS)].map((m) => m[0].toLowerCase().replace(/\s+/g, ' ')));
 
-/** The contact's words ask what they are talking to («ви бот?», «я говорю з людиною?», «это ИИ?»). */
-const ASKED_ABOUT_AI = wholeWords([
-  'ai',
-  'ші',
-  'ии',
-  String.raw`штучн\p{L}*`,
-  String.raw`искусствен\p{L}*`,
-  String.raw`(?:чат-?)?бот\p{L}*`,
-  String.raw`робот\p{L}*`,
-  String.raw`людин\p{L}*`,
-  String.raw`человек\p{L}*`,
-  String.raw`жив(?:а|ий|ою|ой|ая|им)`,
-  String.raw`справжн\p{L}*`,
-  String.raw`(?:chat\s*)?gpt`,
-  String.raw`нейро\p{L}*`,
-  String.raw`автовідпові\p{L}*`,
-  String.raw`автоответ\p{L}*`,
-  String.raw`автоматичн\p{L}*`,
-  String.raw`автоматическ\p{L}*`,
-]);
-
 /**
- * A store that switched `style.announceAi` off: a reply that brings up being an AI, a bot or a neural network when the
- * contact's new words didn't ask. A word the agency's own sheet or notes use (an «AI-відео» service) is its business,
- * not a disclosure, and passes. A style problem, so it is regenerated once and then sent: saying it hides nothing, it
- * only goes against the store's wish (stage 3d).
+ * A store that switched `style.announceAi` off: a reply that brings up being an AI, a bot or a neural network. A word
+ * the agency's own sheet or notes use (an «AI-відео» service) is its business, not a disclosure, and passes. This reads
+ * only the agent's own words; whether the contact raised it is a model's call (`AiQuestionCheck`), which the profile
+ * asks only when this finds something. A style problem, so it is regenerated once and then sent: saying it hides
+ * nothing, it only goes against the store's wish (stage 3d).
  */
-export function checkUnpromptedAi(
-  reply: string,
-  input: { announceAi: boolean; trailingWords: string; agencyTexts: string },
-): StyleViolation[] {
-  if (input.announceAi || ASKED_ABOUT_AI.test(input.trailingWords)) return [];
+export function checkUnpromptedAi(reply: string, input: { announceAi: boolean; agencyTexts: string }): StyleViolation[] {
+  if (input.announceAi) return [];
   const own = aiWordsIn(input.agencyTexts);
   const found = [...aiWordsIn(reply)].find((word) => !own.has(word));
   if (!found) return [];

@@ -18,6 +18,7 @@ import {
   cutMessage,
   DraftCopy,
   feedbackAnswer,
+  asksToRemember,
   MAX_REWORKS,
   reminderText,
   tapToast,
@@ -97,7 +98,12 @@ export interface Revision {
   reply: string;
   feedback: string[];
   round: number;
+  /** The drafts of this reply, every round: their feedback is `feedback`, not the conversation's earlier feedback. */
+  chain: string[];
 }
+
+/** The earlier feedback a turn reads, at most: the newest, each cut to `FEEDBACK_MAX`. */
+const EARLIER_FEEDBACK_MAX = 10;
 
 /** A draft claimed for sending: what the runner commits. */
 export interface ClaimedDraft {
@@ -243,13 +249,13 @@ export class ReplyDraftsService implements OnModuleInit {
 
   /** The draft a rework replaces and everything the team said about this reply, oldest first. Null: no such draft. */
   async revision(tenantId: string, draftId: string): Promise<Revision | null> {
-    const rows: Array<{ round: number; feedback: string | null; reply_text: string | null }> = await this.dataSource.query(
+    const rows: Array<{ id: string; round: number; feedback: string | null; reply_text: string | null }> = await this.dataSource.query(
       `WITH RECURSIVE chain AS (
          SELECT id, replaces_id, round, feedback, reply_text FROM reply_drafts WHERE id = $1 AND tenant_id = $2
          UNION ALL
          SELECT d.id, d.replaces_id, d.round, d.feedback, d.reply_text FROM reply_drafts d JOIN chain c ON d.id = c.replaces_id
        )
-       SELECT round, feedback, reply_text FROM chain ORDER BY round`,
+       SELECT id, round, feedback, reply_text FROM chain ORDER BY round`,
       [draftId, tenantId],
     );
     const last = rows[rows.length - 1];
@@ -258,7 +264,25 @@ export class ReplyDraftsService implements OnModuleInit {
       reply: last.reply_text ?? '',
       feedback: rows.flatMap((r) => (r.feedback?.trim() ? [r.feedback.trim()] : [])),
       round: last.round,
+      chain: rows.map((r) => r.id),
     };
+  }
+
+  /**
+   * What the team said about the agent's earlier drafts in this conversation, oldest first: it still holds for every
+   * later reply here (what not to ask, the tone, the facts it gave), not only for the draft it was written on. `except`:
+   * the drafts of the reply being reworked, whose feedback the turn gets as the rework's own.
+   */
+  async earlierFeedback(tenantId: string, conversationId: string, except: string[] = []): Promise<string[]> {
+    const rows: Array<{ feedback: string }> = await this.dataSource.query(
+      `SELECT feedback FROM reply_drafts
+        WHERE tenant_id = $1 AND conversation_id = $2 AND feedback IS NOT NULL AND btrim(feedback) <> ''
+          AND NOT (id = ANY($3::uuid[]))
+        ORDER BY created_at DESC
+        LIMIT $4`,
+      [tenantId, conversationId, except, EARLIER_FEEDBACK_MAX],
+    );
+    return rows.map((r) => r.feedback.trim()).reverse();
   }
 
   /**
@@ -549,7 +573,11 @@ export class ReplyDraftsService implements OnModuleInit {
       await this.dataSource.query(`UPDATE conversations SET reply_due_at = now() WHERE id = $1`, [row.conversation_id]);
       await this.show(row, { is: 'rework', by, feedback: text });
     }
-    return feedbackAnswer.accepted;
+    // The agent keeps feedback for the rest of this conversation, never for the store: asked to remember it for every
+    // conversation, the bot says so and where the owner changes that.
+    if (!asksToRemember(text)) return feedbackAnswer.accepted;
+    const admin = (this.config.get<string>('admin.baseUrl') ?? '').replace(/\/$/, '');
+    return feedbackAnswer.rememberHere(admin ? `${admin}/settings` : null);
   }
 
   // ─── No decision ───────────────────────────────────────────────

@@ -58,6 +58,8 @@ function setup(opts: {
   /** What the draft's row reads once its card is posted: a draft that closed while the card was on its way. */
   afterPost?: Record<string, unknown>;
   rearmed?: number;
+  /** Feedback on the conversation's earlier drafts, newest first, as the query returns it. */
+  earlier?: Array<{ feedback: string }>;
 } = {}) {
   const queries: Array<{ sql: string; params: unknown[] }> = [];
   const returning = (rows: Array<Record<string, unknown>> | Record<string, unknown> | null | undefined) => {
@@ -99,6 +101,7 @@ function setup(opts: {
     if (s.includes('FROM reply_drafts d WHERE d.id = $1')) return opts.found === undefined ? [row()] : opts.found ? [opts.found] : [];
     if (s.startsWith('SELECT full_name, username FROM customers')) return [{ full_name: 'Олена', username: 'olena.cafe' }];
     if (s.startsWith('SELECT timezone FROM tenants')) return [{ timezone: 'Europe/Kyiv' }];
+    if (s.startsWith('SELECT feedback FROM reply_drafts')) return opts.earlier ?? [];
     return [[], 0];
   });
   const dataSource = { query, transaction: jest.fn(async (work: (m: { query: typeof query }) => unknown) => work({ query })) };
@@ -219,11 +222,11 @@ describe('ReplyDraftsService: keeping a held reply', () => {
   it("gives a rework its draft and everything the team said about the reply, oldest first, scoped to the store", async () => {
     const t = setup({
       chain: [
-        { round: 0, feedback: 'без ціни', reply_text: 'Перша' },
-        { round: 1, feedback: '  і коротше ', reply_text: 'Друга' },
+        { id: 'd0', round: 0, feedback: 'без ціни', reply_text: 'Перша' },
+        { id: 'd1', round: 1, feedback: '  і коротше ', reply_text: 'Друга' },
       ],
     });
-    expect(await t.service.revision(T, ID)).toEqual({ reply: 'Друга', feedback: ['без ціни', 'і коротше'], round: 1 });
+    expect(await t.service.revision(T, ID)).toEqual({ reply: 'Друга', feedback: ['без ціни', 'і коротше'], round: 1, chain: ['d0', 'd1'] });
     expect(t.find('WITH RECURSIVE chain')[0].params).toEqual([ID, T]);
     expect(await setup({ chain: [] }).service.revision(T, ID)).toBeNull();
   });
@@ -360,6 +363,23 @@ describe('ReplyDraftsService: the team says what to change', () => {
     // The conversation's next turn writes the rework.
     expect(t.find('UPDATE conversations SET reply_due_at = now()')[0].params).toEqual([CONV]);
     expect(t.cardLine()).toBe('✏️ Переробляю за відгуком (Оля): «коротше, і без ціни»');
+  });
+
+  it('answers feedback that asks to remember it for good with where to change it for every conversation', async () => {
+    const t = setup({ found: row() });
+    const answer = await t.service.onReply({ ...reply, text: "без питань по стратегії, запам'ятай це" });
+    expect(answer).toEqual({ answer: feedbackAnswer.rememberHere('https://platform.directmate.app/settings') });
+    // The feedback itself is recorded as any other.
+    expect(t.find("UPDATE reply_drafts d SET status = 'rework'")[0].params[1]).toBe("без питань по стратегії, запам'ятай це");
+  });
+
+  it("reads what the team said about the conversation's earlier drafts, newest ten, oldest first, the rework's own aside", async () => {
+    const t = setup({ earlier: [{ feedback: ' третє ' }, { feedback: 'друге' }, { feedback: 'перше' }] });
+    expect(await t.service.earlierFeedback(T, CONV, ['d0'])).toEqual(['перше', 'друге', 'третє']);
+    const [lookup] = t.find('SELECT feedback FROM reply_drafts');
+    expect(lookup.sql).toContain('NOT (id = ANY($3::uuid[]))');
+    expect(lookup.sql).toContain('ORDER BY created_at DESC');
+    expect(lookup.params).toEqual([T, CONV, ['d0'], 10]);
   });
 
   it("is nobody's when the replied-to message isn't a draft's, or the chat is no store's", async () => {

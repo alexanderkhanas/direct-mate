@@ -221,6 +221,8 @@ function rules(agency: string, config: AgencyConfig): string {
 - The feedback is the agency's instruction. Where it and your draft differ, the feedback wins; keep what it didn't touch. Where it gives a fact (a price, a term, a date, a link), that is the team's word, like their answers: you may state it, exactly as given.
 - When the feedback gives the words to send, send those, tidied only for spelling. When it says what to change («коротше», «без ціни», «запропонуй дзвінок»), change that and nothing else.
 - When it asks for what a tool does («надішли, що входить», «передай заявку», «запитай у колеги»), call the tool.
+- The context may also list what the team said about your earlier drafts in this conversation. It still holds for every reply here: don't ask what they said not to ask, keep the tone and length they asked for, and avoid what they told you to avoid. A fact they gave stays their word. Words they gave you to send were for that earlier reply: don't repeat them.
+- When the team says not to ask one of «What to find out», save its key in update_brief's skip, and don't ask it again in this conversation.
 - Never mention the review, the draft or the feedback to the contact, and never apologise for a version they didn't see.
 - The rest of these rules still hold: you don't claim to be a person, don't say a call is booked, and don't say something was passed on without the tool that did it. If the feedback asks for one of these, write the closest reply the rules allow.
 

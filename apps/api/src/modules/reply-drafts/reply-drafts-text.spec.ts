@@ -1,4 +1,14 @@
-import { cardButtons, cardText, clockTime, cutMessage, extraLines, feedbackAnswer, MAX_REWORKS, type DraftCopy } from './reply-drafts-text';
+import {
+  asksToRemember,
+  cardButtons,
+  cardText,
+  clockTime,
+  cutMessage,
+  extraLines,
+  feedbackAnswer,
+  MAX_REWORKS,
+  type DraftCopy,
+} from './reply-drafts-text';
 
 const LINK = 'https://platform.directmate.app/conversations/c1';
 const DRAFT: DraftCopy = {
@@ -112,5 +122,31 @@ describe('small things', () => {
   it('cuts a card under the Telegram limit, and names the variant in the rework limit', () => {
     expect(cutMessage('я'.repeat(5000)).length).toBeLessThan(4096);
     expect(feedbackAnswer.limit).toContain(`варіант ${MAX_REWORKS + 1}`);
+  });
+});
+
+describe('feedback the team asks to remember', () => {
+  it('tells «remember it» feedback from feedback about this reply', () => {
+    for (const text of [
+      "давай без питань по стратегії, чи можеш запам'ятати це, щоб більше такого не задавати",
+      'Запамʼятай: завжди на «ви»',
+      'для всіх клієнтів пиши коротше',
+      'надалі не пропонуй дзвінок',
+    ]) {
+      expect(asksToRemember(text)).toBe(true);
+    }
+    for (const text of ['коротше', 'без ціни', 'запропонуй дзвінок', 'напиши: «Вітаємо! Розкажіть про ваш бізнес»']) {
+      expect(asksToRemember(text)).toBe(false);
+    }
+  });
+
+  it('says the agent keeps it for this conversation, and where the owner changes it for every one', () => {
+    const answer = feedbackAnswer.rememberHere('https://platform.directmate.app/settings');
+    expect(answer.split('\n')).toEqual([
+      feedbackAnswer.accepted,
+      "Для всіх розмов сам не запам'ятовую: змініть це в налаштуваннях AI-агента. Питання клієнтам у розділі «Розмова», тон і нотатки в «Знання й тон».",
+      'https://platform.directmate.app/settings/conversation',
+    ]);
+    expect(feedbackAnswer.rememberHere(null).split('\n')).toHaveLength(2);
   });
 });

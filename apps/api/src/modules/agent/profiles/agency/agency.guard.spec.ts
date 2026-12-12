@@ -233,7 +233,7 @@ describe('checkAgencyGrounding: the agent never claims to be a person (3d)', () 
 });
 
 describe('checkUnpromptedAi (3d)', () => {
-  const quiet = { announceAi: false, trailingWords: 'Скільки коштує ведення TikTok?', agencyTexts: DEMO_AGENCY_NOTES };
+  const quiet = { announceAi: false, agencyTexts: DEMO_AGENCY_NOTES };
 
   it('flags a reply that brings up being an AI when the store switched announcing off', () => {
     expect(checkUnpromptedAi('Вітаю! Я AI-асистент агенції. Ведення TikTok — від 18 000 грн.', quiet)).toEqual([
@@ -243,12 +243,8 @@ describe('checkUnpromptedAi (3d)', () => {
     expect(checkUnpromptedAi('Я працюю на штучному інтелекті.', quiet).map((v) => v.match)).toEqual(['штучному інтелекті']);
   });
 
-  it('passes it when the store announces, or the contact asked what they are talking to', () => {
-    const reply = 'Я AI-асистент агенції, можу покликати когось із команди.';
-    expect(checkUnpromptedAi(reply, { ...quiet, announceAi: true })).toEqual([]);
-    for (const asked of ['А ви бот?', 'я говорю з людиною?', 'Это ИИ отвечает?', 'це автовідповідь?', 'чат gpt?']) {
-      expect(checkUnpromptedAi(reply, { ...quiet, trailingWords: asked })).toEqual([]);
-    }
+  it('passes it when the store announces; whether the contact asked is the profile\'s model call, not a word list', () => {
+    expect(checkUnpromptedAi('Я AI-асистент агенції, можу покликати когось із команди.', { ...quiet, announceAi: true })).toEqual([]);
   });
 
   it("passes a word the agency's own sheet or notes use, and a reply without any", () => {

@@ -321,7 +321,14 @@ describe('EngagementService.decide', () => {
 });
 
 describe('EngagementService: «Відповідати цьому контакту?»', () => {
-  const silenced: EngagementDecision = { answer: false, rule: 'screen', verdict: 'unclear', silentReason: 'unclear' };
+  // The screen silenced them and read that the new messages ask about the agency's services.
+  const silenced: EngagementDecision = {
+    answer: false,
+    rule: 'screen',
+    verdict: 'unclear',
+    silentReason: 'unclear',
+    screen: { model: 'mini', ms: 420, asksAboutServices: true },
+  };
 
   it('asks the store\'s chats about a silenced live contact who asks a price, claimed once a week and within the daily cap', async () => {
     const t = setup();
@@ -347,10 +354,10 @@ describe('EngagementService: «Відповідати цьому контакт�
     });
   });
 
-  it('asks after a failed screen too, and about a service named without a price word', async () => {
-    const failed: EngagementDecision = { answer: false, rule: 'screen', silentReason: 'screen_failed' };
-    expect(await setup().service.maybeAskTeam(turn(), failed)).toBe(true);
-    expect(await setup().service.maybeAskTeam(turn({ history: history('Цікавить рекламний ролик') }), silenced)).toBe(true);
+  it('asks after a failed screen whatever was written: a failure is no reason to lose a lead', async () => {
+    const failed: EngagementDecision = { answer: false, rule: 'screen', silentReason: 'screen_failed', screen: { model: 'mini', ms: 15000, error: 'timeout' } };
+    expect(await setup().service.maybeAskTeam(turn({ history: history('Цікавить рекламний ролик') }), failed)).toBe(true);
+    expect(await setup().service.maybeAskTeam(turn({ history: history('Оль, завтра зйомка о 10') }), failed)).toBe(true);
   });
 
   it('cuts what they wrote to 300 characters', async () => {
@@ -360,14 +367,16 @@ describe('EngagementService: «Відповідати цьому контакт�
     expect(text).toContain(`💬 «Яка ціна? ${'б'.repeat(290)}…»`);
   });
 
-  it('asks nothing for spam, an answered turn, a rule other than the screen, a turn that is not live, or no price or service words', async () => {
+  it("asks nothing for spam, an answered turn, a rule other than the screen, a turn that is not live, or messages the screen read as not about the services", async () => {
     const cases: Array<[EngagementTurn, EngagementDecision]> = [
       [turn(), { answer: false, rule: 'screen', verdict: 'spam', silentReason: 'spam' }],
       [turn(), { answer: true, rule: 'screen', verdict: 'client' }],
       [turn(), { answer: false, rule: 'muted', silentReason: 'muted' }],
       [turn({ mode: 'dry_run' }), silenced],
       [turn({ mode: 'demo' }), silenced],
-      [turn({ history: history('Оль, завтра зйомка о 10') }), silenced],
+      // What the messages ask is the screen's reading: the same words with its «no» ask nothing, «Яка ціна?» included.
+      [turn({ history: history('Яка ціна?') }), { ...silenced, screen: { model: 'mini', ms: 420, asksAboutServices: false } }],
+      [turn(), { ...silenced, screen: { model: 'mini', ms: 420 } }],
     ];
     for (const [given, decision] of cases) {
       const t = setup();

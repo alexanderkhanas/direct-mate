@@ -63,6 +63,10 @@ export class LeadBrief {
   @Column({ type: 'text', nullable: true })
   summary!: string | null;
 
+  /** Questions (`qualification[].key`) the team said not to ask in this conversation: no longer still to ask. */
+  @Column({ type: 'text', array: true, default: () => "'{}'" })
+  skipped!: string[];
+
   /** Services whose «що входить» text was sent in this conversation. */
   @Column({ type: 'text', array: true, default: () => "'{}'" })
   detailsSent!: string[];

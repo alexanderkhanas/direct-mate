@@ -136,11 +136,23 @@ describe('EngagementScreen.classify', () => {
 
   it('returns each verdict with the model and the time, on the model configured for it', async () => {
     for (const verdict of SCREEN_VERDICTS) {
-      const screen = new FakeScreen(async () => ({ verdict }));
+      const screen = new FakeScreen(async () => ({ verdict, asksAboutServices: false }));
       const result = await screen.classify(INPUT);
-      expect(result).toEqual({ verdict, model: 'screen-mini', ms: expect.any(Number) });
+      expect(result).toEqual({ verdict, model: 'screen-mini', ms: expect.any(Number), asksAboutServices: false });
       expect(screen.calls).toEqual([{ model: 'screen-mini', prompt: screenPrompt(INPUT) }]);
     }
+  });
+
+  it('says whether the new messages ask about the services, whatever the verdict; an answer without it keeps its verdict', async () => {
+    expect(await new FakeScreen(async () => ({ verdict: 'team', asksAboutServices: true })).classify(INPUT)).toMatchObject({
+      verdict: 'team',
+      asksAboutServices: true,
+    });
+    expect(await new FakeScreen(async () => ({ verdict: 'unclear' })).classify(INPUT)).toMatchObject({
+      verdict: 'unclear',
+      asksAboutServices: false,
+    });
+    expect(SCREEN_INSTRUCTIONS).toContain('Also answer asksAboutServices');
   });
 
   it('fails closed: an error, an answer without a verdict, or no API key is no verdict', async () => {

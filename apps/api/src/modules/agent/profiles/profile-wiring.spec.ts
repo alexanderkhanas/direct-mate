@@ -15,6 +15,7 @@ import { ReplyModeration } from '../guards/reply-moderation.service';
 import { AgentModelFactory } from '../model.factory';
 import { AgentStoreSettingsService } from '../store-settings.service';
 import { AgencyProfile } from './agency/agency.profile';
+import { AiQuestionCheck } from './agency/ai-question';
 import { AgentProfileRegistry } from './profile-registry';
 import { ShopProfile } from './shop.profile';
 
@@ -36,6 +37,7 @@ describe('agent profile wiring', () => {
       LeadBriefService,
       TeamQuestionsService,
       ContactBackgroundsService,
+      AiQuestionCheck,
     ];
     const moduleRef = await Test.createTestingModule({
       providers: [

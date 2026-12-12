@@ -36,7 +36,9 @@ export function missingFor(
     }
     default: {
       const services = brief?.services ?? [];
-      const open = config.qualification.filter((q) => !answers[q.key] && questionApplies(q, services));
+      // A question the team said not to ask here is no longer open, required or not.
+      const skipped = new Set(brief?.skipped ?? []);
+      const open = config.qualification.filter((q) => !answers[q.key] && !skipped.has(q.key) && questionApplies(q, services));
       return {
         stillToAsk: [...open.map((q) => q.key), ...contact],
         beforeSubmit: [...open.filter((q) => q.required).map((q) => q.key), ...contact],
@@ -91,6 +93,7 @@ export function briefForModel(brief: LeadBriefView | null, config: AgencyConfig)
     preferredCallTime: brief.preferredCallTime,
     summary: brief.summary,
     detailsSent: brief.detailsSent,
+    ...(brief.skipped?.length ? { notToAsk: brief.skipped } : {}),
     ...missingFor(brief, config),
   };
 }
@@ -112,6 +115,7 @@ export function describeBrief(brief: LeadBriefView | null, config: AgencyConfig)
     `answers ${answers.join('; ') || 'none yet'}`,
     `contact ${contact.join(', ') || 'none yet'}`,
     ...(brief.preferredCallTime ? [`call time «${brief.preferredCallTime}»`] : []),
+    ...(brief.skipped?.length ? [`not to ask (the team said so): ${brief.skipped.join(', ')}`] : []),
     `still to ask: ${stillToAsk.join(', ') || 'nothing'}`,
     brief.status === 'submitted'
       ? `with the team; required still open: ${requiredOpen(brief, config).join(', ') || 'nothing'}`

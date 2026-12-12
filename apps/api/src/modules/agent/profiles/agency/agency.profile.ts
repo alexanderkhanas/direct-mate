@@ -14,6 +14,7 @@ import { agencyCorrectionMessage } from './agency-correction';
 import { buildAgencyPrompt } from './agency-prompt';
 import { buildAgencyTurnContext } from './agency-turn-context';
 import { checkAgencyGrounding, checkUnpromptedAi } from './agency.guard';
+import { AiQuestionCheck } from './ai-question';
 import { buildAgencyTools, silenceFrom, STAY_SILENT_TOOL, waitingFrom } from './agency.tools';
 
 /** How the history marks a message a person from the agency wrote. */
@@ -36,6 +37,8 @@ export class AgencyProfile implements AgentProfile {
     private readonly team: TeamQuestionsService,
     /** What happened before the agent joined (stage 5a); absent in fixtures that don't need it. */
     private readonly backgrounds?: ContactBackgroundsService,
+    /** Whether the contact raised being an AI (3d); absent in fixtures, where a mention then passes. */
+    private readonly aiQuestion?: AiQuestionCheck,
   ) {}
 
   async prepare(input: AgentTurnInput, settings: AgentStoreSettings, scope: ToolScope): Promise<TurnPlan | SilentBeforeModel> {
@@ -66,6 +69,10 @@ export class AgencyProfile implements AgentProfile {
     // a draft one too.
     const agencyTexts = [settings.knowledgeDoc ?? '', ...configTexts(parsed.config)].join('\n');
 
+    // Asked at most once a turn, whichever attempt needs it: the contact's words don't change between attempts.
+    let raised: Promise<boolean> | null = null;
+    const contactRaisedAi = () => (raised ??= this.aiQuestion ? this.aiQuestion.contactRaised(input.history) : Promise.resolve(true));
+
     return {
       instructions: buildAgencyPrompt(settings, config),
       tools: buildAgencyTools({ briefs: this.briefs, team: this.team }, { scope, config, contactWords, canAskTeam }),
@@ -79,6 +86,7 @@ export class AgencyProfile implements AgentProfile {
         trailingWords,
         background,
         review: input.teamFeedback ?? null,
+        earlierFeedback: input.earlierTeamFeedback ?? [],
         team: {
           canAsk: canAskTeam,
           open: team.open,
@@ -86,30 +94,36 @@ export class AgencyProfile implements AgentProfile {
           contactFacts: team.contactFacts,
         },
       }),
-      check: (text, steps) => ({
-        grounding: checkAgencyGrounding(text, steps, {
-          config,
-          knowledgeDoc: settings.knowledgeDoc,
-          contactWords,
-          trailingWords,
-          submittedBefore,
-          // What the team wrote about the drafted reply (hybrid mode) is its word too: a price it names may be said.
-          teamTexts: [
-            ...team.answers.map((a) => a.answer),
-            ...team.contactFacts.map((f) => f.text),
-            ...(input.teamFeedback?.feedback ?? []),
-          ],
-          teamAsked: !!team.open || team.answers.length > 0,
-        }),
-        style: [
-          ...checkStyle(text, {
-            disallowedPhrases: settings.disallowedPhrases,
-            maxChars: config.style.maxReplyChars,
-            allowRules: config.style.allowRules,
+      check: async (text, steps) => {
+        // The agent's reply brings up being an AI: a small model reads whether the contact raised it, once per turn.
+        const unprompted = checkUnpromptedAi(text, { announceAi: config.style.announceAi, agencyTexts });
+        const aiStyle = unprompted.length > 0 && !(await contactRaisedAi()) ? unprompted : [];
+        return {
+          grounding: checkAgencyGrounding(text, steps, {
+            config,
+            knowledgeDoc: settings.knowledgeDoc,
+            contactWords,
+            trailingWords,
+            submittedBefore,
+            // What the team wrote about the drafted reply (hybrid mode) is its word too: a price it names may be said.
+            teamTexts: [
+              ...team.answers.map((a) => a.answer),
+              ...team.contactFacts.map((f) => f.text),
+              ...(input.teamFeedback?.feedback ?? []),
+              ...(input.earlierTeamFeedback ?? []),
+            ],
+            teamAsked: !!team.open || team.answers.length > 0,
           }),
-          ...checkUnpromptedAi(text, { announceAi: config.style.announceAi, trailingWords, agencyTexts }),
-        ],
-      }),
+          style: [
+            ...checkStyle(text, {
+              disallowedPhrases: settings.disallowedPhrases,
+              maxChars: config.style.maxReplyChars,
+              allowRules: config.style.allowRules,
+            }),
+            ...aiStyle,
+          ],
+        };
+      },
       correction: agencyCorrectionMessage,
       silence: silenceFrom,
       // A turn that asked the team sends nothing until it answers (stage 3f).

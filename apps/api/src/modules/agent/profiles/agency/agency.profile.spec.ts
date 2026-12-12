@@ -50,6 +50,8 @@ function buildAgent(
     team?: Partial<TeamTurnState>;
     askCheck?: AskCheck;
     background?: ContactBackgroundView | null;
+    /** What the AI-question check reads (3d): whether the contact raised being an AI. */
+    aiRaised?: boolean;
   } = {},
 ) {
   let brief = opts.brief ?? null;
@@ -67,6 +69,7 @@ function buildAgent(
     tellCheck: jest.fn(async (): Promise<TellCheck> => ({ ok: true })),
   };
   const backgrounds = { forContact: jest.fn(async () => opts.background ?? null) };
+  const aiQuestion = { contactRaised: jest.fn(async (_history: unknown) => opts.aiRaised ?? true) };
   const config = { get: (key: string) => ({ 'agent.maxSteps': 6, 'agent.timeoutMs': 10_000 })[key] } as never;
   const agent = new AgentService(
     config,
@@ -74,15 +77,15 @@ function buildAgent(
     { load: async () => opts.settings ?? AGENCY } as never,
     { load: async () => null } as never,
     { flaggedCategories: async () => [] } as never,
-    new AgentProfileRegistry({ id: 'shop' } as unknown as ShopProfile, new AgencyProfile(briefs as never, team as never, backgrounds as never)),
+    new AgentProfileRegistry({ id: 'shop' } as unknown as ShopProfile, new AgencyProfile(briefs as never, team as never, backgrounds as never, aiQuestion as never)),
   );
-  return { agent, briefs, team, backgrounds };
+  return { agent, briefs, team, backgrounds, aiQuestion };
 }
 
 const run = (
   agent: AgentService,
   history: AgentHistoryEntry[] = [{ role: 'customer', text: 'Скільки коштує ведення тікток?' }],
-  extra: { canAskTeam?: boolean; teamFeedback?: { draft: string; feedback: string[] } } = {},
+  extra: { canAskTeam?: boolean; teamFeedback?: { draft: string; feedback: string[] }; earlierTeamFeedback?: string[] } = {},
 ) =>
   agent.runTurn({ tenantId: 't1', conversationId: 'c1', customerId: 'u1', history, now: new Date('2026-12-03T10:00:00Z'), ...extra });
 
@@ -301,6 +304,40 @@ describe('AgencyProfile through AgentService', () => {
     });
   });
 
+  describe('a reply that brings up being an AI, when the store asked not to (3d)', () => {
+    const QUIET: AgentStoreSettings = { ...AGENCY, agencyConfig: { ...DEMO_AGENCY_CONFIG, style: { announceAi: false } } };
+    const AI_REPLY = 'Вітаю! Я AI-асистент агенції. Ведення TikTok від 18 000 грн на місяць.';
+    const PLAIN = 'Вітаємо! Ведення TikTok від 18 000 грн на місяць. Для якого бізнесу?';
+
+    it('asks the small model whether the contact raised it, once a turn, and rewrites the reply when they did not', async () => {
+      const model = new MockLanguageModelV4({ doGenerate: [text(AI_REPLY), text(AI_REPLY)] });
+      const { agent, aiQuestion } = buildAgent(model, { settings: QUIET, aiRaised: false });
+      const result = await run(agent);
+      expect(result.attempts.map((a) => a.style.map((v) => v.rule))).toEqual([['ai_unprompted'], ['ai_unprompted']]);
+      // Style: regenerated once, then sent.
+      expect(result.reply).toBe(AI_REPLY);
+      expect(aiQuestion.contactRaised).toHaveBeenCalledTimes(1);
+    });
+
+    it('lets the mention pass when the contact asked, however they put it', async () => {
+      const model = new MockLanguageModelV4({ doGenerate: [text(AI_REPLY)] });
+      const { agent, aiQuestion } = buildAgent(model, { settings: QUIET, aiRaised: true });
+      const result = await run(agent, [{ role: 'customer', text: 'А з ким я переписуюсь, з живою людиною?' }]);
+      expect(result.attempts.map((a) => a.style)).toEqual([[]]);
+      expect(result.reply).toBe(AI_REPLY);
+      expect(aiQuestion.contactRaised).toHaveBeenCalledWith([{ role: 'customer', text: 'А з ким я переписуюсь, з живою людиною?' }]);
+    });
+
+    it('makes no call for a reply without an AI word, or for a store that announces the agent', async () => {
+      const plain = buildAgent(new MockLanguageModelV4({ doGenerate: [text(PLAIN)] }), { settings: QUIET, aiRaised: false });
+      expect((await run(plain.agent)).reply).toBe(PLAIN);
+      expect(plain.aiQuestion.contactRaised).not.toHaveBeenCalled();
+      const announcing = buildAgent(new MockLanguageModelV4({ doGenerate: [text(AI_REPLY)] }), { aiRaised: false });
+      expect((await run(announcing.agent)).attempts.map((a) => a.style)).toEqual([[]]);
+      expect(announcing.aiQuestion.contactRaised).not.toHaveBeenCalled();
+    });
+  });
+
   describe("the team's feedback on a drafted reply (hybrid mode, stage 6)", () => {
     const DRAFT = 'Вітаю! Ведення TikTok від 18 000 грн на місяць.';
     const REWORKED = 'Вітаю! Для вас ведення TikTok буде 12 300 грн на місяць.';
@@ -333,6 +370,22 @@ describe('AgencyProfile through AgentService', () => {
       const context = String((model.doGenerateCalls[0].prompt as Array<{ content: unknown }>).at(-1)?.content);
       expect(context).toContain('Your draft: «Перша чернетка».');
       expect(context).toContain("The team's feedback, oldest first (the last one is about your latest draft): 1) «без ціни» 2) «і коротше, будь ласка».");
+    });
+
+    it("keeps what the team said about earlier drafts for later replies, its facts the team's word", async () => {
+      const model = new MockLanguageModelV4({ doGenerate: [text(REWORKED)] });
+      const { agent } = buildAgent(model);
+      const result = await run(agent, undefined, { earlierTeamFeedback: ['без питань про бюджет', 'для них\nзробимо за 12 300 грн'] });
+      expect(result.attempts.map((a) => a.grounding)).toEqual([[]]);
+      const context = String((model.doGenerateCalls[0].prompt as Array<{ content: unknown }>).at(-1)?.content);
+      expect(context).toContain(
+        '- What the team said about your earlier drafts in this conversation, oldest first: 1) «без питань про бюджет» ' +
+          '2) «для них зробимо за 12 300 грн». It still holds for this reply, as «When the team reviews your reply» says.',
+      );
+      // No draft is being reworked.
+      expect(context).not.toContain('It was NOT sent');
+      const prompt = String((model.doGenerateCalls[0].prompt as Array<{ content: unknown }>)[0].content);
+      expect(prompt).toContain("save its key in update_brief's skip");
     });
 
     it('carries the rules for a review in the prompt, and nothing about one in an ordinary turn', async () => {

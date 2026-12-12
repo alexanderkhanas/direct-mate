@@ -43,6 +43,12 @@ export interface AgentTurnInput {
    * reads it.
    */
   teamFeedback?: { draft: string; feedback: string[] };
+  /**
+   * Hybrid mode: what the team said about the agent's earlier drafts in this conversation, oldest first (not the draft
+   * being reworked: that is `teamFeedback`). It still holds for every reply here; what it states counts as the team's
+   * words for the guard. Only the agency profile reads it.
+   */
+  earlierTeamFeedback?: string[];
   now?: Date;
 }
 

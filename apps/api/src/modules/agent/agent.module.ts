@@ -15,6 +15,7 @@ import { AgentService } from './agent.service';
 import { ReplyModeration } from './guards/reply-moderation.service';
 import { AgentModelFactory } from './model.factory';
 import { AgencyProfile } from './profiles/agency/agency.profile';
+import { AiQuestionCheck } from './profiles/agency/ai-question';
 import { AgentProfileRegistry } from './profiles/profile-registry';
 import { ShopProfile } from './profiles/shop.profile';
 import { AgentStoreSettingsService } from './store-settings.service';
@@ -44,6 +45,7 @@ import { CATALOG_SEARCH, RankedCatalogSearch } from './catalog/catalog-search';
     AgentProfileRegistry,
     ShopProfile,
     AgencyProfile,
+    AiQuestionCheck,
     ReplyModeration,
     AgentModelFactory,
     AgentStoreSettingsService,

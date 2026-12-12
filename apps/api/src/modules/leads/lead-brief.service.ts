@@ -23,6 +23,8 @@ export interface LeadBriefView {
   summary: string | null;
   detailsSent: string[];
   submittedAt: Date | null;
+  /** Questions the team said not to ask in this conversation (`update_brief`'s `skip`). */
+  skipped?: string[];
 }
 
 /** The team's card in one chat (`TelegramService`'s `SentTelegramMessage`). */
@@ -40,6 +42,8 @@ export interface BriefPatch {
   contact?: { telegram?: string; phone?: string; name?: string; instagramOk?: boolean };
   preferredCallTime?: string;
   summary?: string;
+  /** Question keys not to ask in this conversation: added to the ones already skipped. */
+  skip?: string[];
 }
 
 interface BriefRow {
@@ -58,10 +62,12 @@ interface BriefRow {
   summary: string | null;
   details_sent: string[] | null;
   submitted_at: Date | null;
+  /** Not selected by the leads list, which doesn't need it. */
+  skipped?: string[] | null;
 }
 
 const COLUMNS = `id, conversation_id, kind, status, services, answers, referral, contact_telegram, contact_phone,
-  contact_name, contact_instagram_ok, preferred_call_time, summary, details_sent, submitted_at`;
+  contact_name, contact_instagram_ok, preferred_call_time, summary, details_sent, submitted_at, skipped`;
 
 /** The conversation's brief: its collecting one, else the last one it submitted. */
 const CURRENT = `
@@ -89,6 +95,7 @@ export function viewOf(row: BriefRow): LeadBriefView {
     summary: row.summary,
     detailsSent: row.details_sent ?? [],
     submittedAt: row.submitted_at,
+    skipped: row.skipped ?? [],
   };
 }
 
@@ -113,6 +120,7 @@ export function applyPatch(brief: LeadBriefView, patch: BriefPatch): LeadBriefVi
     },
     preferredCallTime: patch.preferredCallTime?.trim() || brief.preferredCallTime,
     summary: patch.summary?.trim() || brief.summary,
+    skipped: [...new Set([...(brief.skipped ?? []), ...(patch.skip ?? [])])],
   };
 }
 
@@ -151,7 +159,8 @@ export class LeadBriefService {
       await m.query(
         `UPDATE lead_briefs
             SET kind = $2, services = $3, answers = $4::jsonb, referral = $5, contact_telegram = $6, contact_phone = $7,
-                contact_name = $8, contact_instagram_ok = $9, preferred_call_time = $10, summary = $11, updated_at = now()
+                contact_name = $8, contact_instagram_ok = $9, preferred_call_time = $10, summary = $11, skipped = $12,
+                updated_at = now()
           WHERE id = $1`,
         [
           id,
@@ -165,6 +174,7 @@ export class LeadBriefService {
           next.contact.instagramOk,
           next.preferredCallTime,
           next.summary,
+          next.skipped ?? [],
         ],
       );
       return this.load(m, id);

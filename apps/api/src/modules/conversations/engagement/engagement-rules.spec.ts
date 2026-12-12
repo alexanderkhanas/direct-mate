@@ -2,7 +2,7 @@ import { DEMO_AGENCY_CONFIG } from '../../../scripts/seed/knowledge/demo-agency'
 import type { AgentHistoryEntry } from '../../agent/agent.types';
 import { trailingCustomerWords } from '../../agent/customer-text';
 import { parseAgencyConfig, type AgencyConfig } from '../../agent/profiles/agency/agency-config';
-import { applyRules, asksAboutServices, onNeverAnswerList, usernameKey, type EngagementFacts } from './engagement-rules';
+import { applyRules, onNeverAnswerList, usernameKey, type EngagementFacts } from './engagement-rules';
 
 function config(edit: (raw: Record<string, any>) => void = () => undefined): AgencyConfig {
   const raw = structuredClone(DEMO_AGENCY_CONFIG) as Record<string, any>;
@@ -150,21 +150,3 @@ describe('the never-answer list', () => {
   });
 });
 
-describe('a silenced turn worth asking the team about', () => {
-  const demo = config();
-
-  it('holds a price word in any form, the Russian ones too, as a whole word', () => {
-    for (const words of ['Яка ціна?', 'скиньте прайс-лист', 'Вартість ведення?', 'Скільки?', 'а скіки', 'Що коштуватиме зйомка?', 'Цена?', 'сколько стоит', 'какая стоимость']) {
-      expect(asksAboutServices(words, demo)).toBe(true);
-    }
-    for (const words of ['Цінний досвід, дякую', 'Оль, завтра зйомка о 10', 'стоимостьюх']) {
-      expect(asksAboutServices(words, demo)).toBe(false);
-    }
-  });
-
-  it("names a service by its title or another name customers use, as whole words", () => {
-    expect(asksAboutServices('Хочемо рекламний ролик для кавʼярні', demo)).toBe(true);
-    expect(asksAboutServices('цікавить ТІКТОК', demo)).toBe(true);
-    expect(asksAboutServices('тттт', demo)).toBe(false);
-  });
-});

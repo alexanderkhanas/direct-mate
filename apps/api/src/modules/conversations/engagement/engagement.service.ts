@@ -16,7 +16,6 @@ import { TelegramService, type TelegramButton } from '../../notifications/telegr
 import {
   ANSWERED_VERDICTS,
   applyRules,
-  asksAboutServices,
   onNeverAnswerList,
   type EngagementRule,
   type ScreenVerdict,
@@ -69,8 +68,11 @@ export interface EngagementDecision {
   /** A silent decision's reason: the rule's key, the screen's verdict, or `screen_failed`. */
   silentReason?: string;
   verdict?: ScreenVerdict;
-  /** The screen's model and time when it ran (rule 7), and why it failed. */
-  screen?: { model: string; ms: number; error?: string };
+  /**
+   * The screen's model and time when it ran (rule 7), why it failed, and whether the new messages ask about the
+   * agency's services (what makes a contact it silenced worth asking the team about).
+   */
+  screen?: { model: string; ms: number; error?: string; asksAboutServices?: boolean };
   /** `config_invalid`: what doesn't parse, for the trace (as the agent's own silence carried it before 3a). */
   detail?: string;
   /**
@@ -253,7 +255,12 @@ export class EngagementService implements OnModuleInit {
       history: turn.history,
       background: before.view,
     });
-    const screen = { model: result.model, ms: result.ms, ...(result.error !== undefined && { error: result.error }) };
+    const screen = {
+      model: result.model,
+      ms: result.ms,
+      ...(result.error !== undefined && { error: result.error }),
+      ...(result.asksAboutServices !== undefined && { asksAboutServices: result.asksAboutServices }),
+    };
     if (!result.verdict) return { answer: false, rule: 'screen', silentReason: 'screen_failed', screen, ...before.fields };
     if (!ANSWERED_VERDICTS.has(result.verdict)) {
       return { answer: false, rule: 'screen', verdict: result.verdict, silentReason: result.verdict, screen, ...before.fields };
@@ -318,16 +325,17 @@ export class EngagementService implements OnModuleInit {
 
   /**
    * «Відповідати цьому контакту?» to the store's Telegram chats, after a live turn the screen silenced (any verdict
-   * but spam) or couldn't decide, when the new messages hold a price word or a service's name and the contact has no
-   * standing. Once a week per contact, at most MAX_ENGAGE_QUESTIONS_PER_DAY contacts a day per store, claimed in one
+   * but spam) and said the new messages ask about the agency's services, or couldn't decide at all (a failed screen
+   * is no reason to lose a lead), and the contact has no standing. What the messages ask is the screen's reading, not a
+   * word list. Once a week per contact, at most MAX_ENGAGE_QUESTIONS_PER_DAY contacts a day per store, claimed in one
    * UPDATE; undone when no chat got it. True when someone was asked. Never throws.
    */
   async maybeAskTeam(turn: EngagementTurn, decision: EngagementDecision): Promise<boolean> {
     try {
       if (turn.mode !== 'live' || decision.answer || decision.rule !== 'screen' || decision.verdict === 'spam') return false;
-      const parsed = parseAgencyConfig(turn.settings.agencyConfig);
+      const failed = decision.silentReason === 'screen_failed';
+      if (!failed && decision.screen?.asksAboutServices !== true) return false;
       const words = trailingCustomerWords(turn.history);
-      if (!parsed.ok || !asksAboutServices(words, parsed.config)) return false;
 
       const [claimed] = returnedRows<{ id: string; username: string | null; full_name: string | null }>(
         await this.dataSource.query(

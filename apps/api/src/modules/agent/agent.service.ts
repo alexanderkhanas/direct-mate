@@ -152,7 +152,7 @@ export class AgentService {
       images = photos.size > 0 ? { inContext: loadedCount, unavailable: photos.size - loadedCount, rejected: false } : undefined;
 
       const check = async (text: string): Promise<AttemptReport> => {
-        const { grounding, style } = plan.check(text, steps);
+        const { grounding, style } = await plan.check(text, steps);
         // Only a reply that could be sent is worth a moderation call.
         if (text && grounding.length === 0) {
           const flagged = await this.moderation.flaggedCategories(text);

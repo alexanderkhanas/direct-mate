@@ -50,6 +50,18 @@ describe('missingFor with questions tied to services', () => {
   });
 });
 
+describe('questions the team said not to ask (stage 6)', () => {
+  it('leaves a skipped question out of what is still to ask, required or not, and names it in the context', () => {
+    const plain = parseAgencyConfig(DEMO_AGENCY_CONFIG);
+    if (!plain.ok) throw new Error(plain.errors.join('; '));
+    const skipped: LeadBriefView = { ...brief(['tiktok']), skipped: ['goal', 'budget'] };
+    expect(missingFor(skipped, plain.config).beforeSubmit).toEqual(['niche', 'contact']);
+    expect(missingFor(skipped, plain.config).stillToAsk).not.toContain('goal');
+    expect(describeBrief(skipped, plain.config)).toContain('not to ask (the team said so): goal, budget');
+    expect(describeBrief(brief(['tiktok']), plain.config)).not.toContain('not to ask');
+  });
+});
+
 describe("a reserved key's label outside a client's brief", () => {
   // The demo store asks clients «У якому місті знімаємо?» under the key `city`, labelled «Місто зйомки».
   it("keeps a job seeker's and a vendor's city their own, and a client's the store question's", () => {

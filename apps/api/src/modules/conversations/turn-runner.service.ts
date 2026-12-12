@@ -399,6 +399,11 @@ export class TurnRunner {
       // A rework (hybrid mode): the draft it replaces and everything the team said about this reply.
       const revision = input.revise ? await this.replyDrafts.revision(input.tenantId, input.revise.draftId) : null;
       if (input.revise && !revision) return this.skipped('draft_gone', traceId);
+      // What the team said about earlier drafts in this conversation still holds (hybrid mode): read on every turn of a
+      // profile whose replies the team approves, also after the store left hybrid mode.
+      const earlierFeedback = runner?.approval
+        ? await this.replyDrafts.earlierFeedback(input.tenantId, conversation.id, revision?.chain ?? [])
+        : [];
 
       const agentResult = await this.agent.runTurn({
         tenantId: input.tenantId,
@@ -410,6 +415,7 @@ export class TurnRunner {
         catalogPrompt: input.catalogPrompt,
         ...(canAskTeam !== undefined && { canAskTeam }),
         ...(revision && { teamFeedback: { draft: revision.reply, feedback: revision.feedback } }),
+        ...(earlierFeedback.length > 0 && { earlierTeamFeedback: earlierFeedback }),
       });
 
       if (input.supersede && (await this.hasNewerInbound(conversation.id, startedAt))) {

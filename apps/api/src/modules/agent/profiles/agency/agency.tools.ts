@@ -135,8 +135,13 @@ export function updateBriefTool(deps: AgencyToolDeps, ctx: AgencyToolContext) {
         .max(500)
         .optional()
         .describe('One or two sentences in Ukrainian for the team: who they are and what they want.'),
+      skip: z
+        .array(z.string())
+        .max(20)
+        .optional()
+        .describe('Keys of «What to find out» the team said not to ask in this conversation.'),
     }),
-    execute: async ({ kind, services, answers, contact, preferredCallTime, referral, summary }) => {
+    execute: async ({ kind, services, answers, contact, preferredCallTime, referral, summary, skip }) => {
       const errors: string[] = [];
       const serviceKeys: string[] = [];
       for (const ref of services ?? []) {
@@ -146,6 +151,11 @@ export function updateBriefTool(deps: AgencyToolDeps, ctx: AgencyToolContext) {
       }
       const unknown = Object.keys(answers ?? {}).filter((k) => !answerKeys.includes(k));
       if (unknown.length > 0) errors.push(`No question ${unknown.join(', ')}; use the keys: ${answerKeys.join(', ')}.`);
+      const questionKeys = config.qualification.map((q) => q.key);
+      const unknownSkip = (skip ?? []).filter((k) => !questionKeys.includes(k));
+      if (unknownSkip.length > 0) {
+        errors.push(`No question ${unknownSkip.join(', ')} to skip; use the keys: ${questionKeys.join(', ')}.`);
+      }
 
       const patch: BriefPatch = {};
       if (contact?.telegram?.trim()) {
@@ -171,6 +181,7 @@ export function updateBriefTool(deps: AgencyToolDeps, ctx: AgencyToolContext) {
       if (preferredCallTime?.trim()) patch.preferredCallTime = preferredCallTime;
       if (referral !== undefined) patch.referral = referral;
       if (summary?.trim()) patch.summary = summary;
+      if (skip?.length) patch.skip = [...new Set(skip)];
       if (Object.keys(patch).length === 0) return { ok: false, error: 'Nothing to save.' };
 
       const before = await deps.briefs.current(ctx.scope);

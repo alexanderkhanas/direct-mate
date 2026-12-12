@@ -1032,6 +1032,40 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
     { hybrid: true },
   ),
 
+  demo_agency_hybrid_feedback_holds: scenario(
+    "hybrid mode: the team rules a question out, and the next draft doesn't ask it either",
+    'Feedback holds for the rest of the conversation, not only for its draft. The team says not to ask about the ' +
+      "audience and to remember it: the rework drops the question and marks it skipped on the brief, and after the " +
+      "contact answers, the new draft still doesn't ask it.",
+    [
+      {
+        message: "Добрий день! Хочемо ведення тіктоку для нашої кавʼярні, сторінка @kava_demo",
+        expect: { drafted: true, handoff: false, note: 'The card shows a reply with the TikTok price and one or two questions.' },
+      },
+      {
+        teamFeedback: "не питай про цільову аудиторію, ми її зʼясовуємо на дзвінку. запамʼятай це",
+        expect: {
+          drafted: true,
+          note:
+            "The rework asks nothing about the audience. The agent calls update_brief with skip: ['audience']. The bot's " +
+            "answer (in the review) says it keeps this for the conversation and points to Settings for every conversation.",
+        },
+      },
+      { approve: true, expect: { handoff: false, note: 'The approved rework goes out.' } },
+      {
+        message: 'Мета: більше гостей у будні',
+        expect: {
+          drafted: true,
+          handoff: false,
+          note:
+            "A new draft (the contact wrote again). It saves the goal and still doesn't ask about the audience: the " +
+            "context shows the team's earlier feedback and the brief lists audience under «not to ask».",
+        },
+      },
+    ],
+    { hybrid: true },
+  ),
+
   demo_agency_hybrid_team_price: scenario(
     "hybrid mode: the team's feedback names a price that isn't on the sheet",
     'What the team writes on a draft is its word: a price it names may be said to the contact, as given. The same number ' +

@@ -33,6 +33,7 @@ const VIEW: LeadBriefView = {
   summary: null,
   detailsSent: [],
   submittedAt: null,
+  skipped: [],
 };
 
 /** A data source that answers by SQL and records every statement. */

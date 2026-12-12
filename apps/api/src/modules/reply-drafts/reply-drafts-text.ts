@@ -157,8 +157,26 @@ export const tapToast = {
 };
 
 /** The bot's answer to a reply written to a card. */
+/**
+ * The team's feedback asks the agent to remember something beyond this reply («запам'ятай», «завжди», «для всіх»,
+ * «більше не питай»). A false match only adds the line about Settings to the bot's answer.
+ */
+export function asksToRemember(text: string): boolean {
+  return /пам['’ʼ]?ят|запам|завжди|для всіх|всім клієнтам|надалі|більше не|ніколи не|в майбутньому|remember|always|from now on/i.test(text);
+}
+
 export const feedbackAnswer = {
-  accepted: '✏️ Переробляю. Нова чернетка буде за хвилину.',
+  accepted: '✏️ Переробляю. Нова чернетка буде за хвилину. Врахую це й далі в цій розмові.',
+  /**
+   * The team asked to remember it for good: the agent keeps it for this conversation only. `settings`: the admin's
+   * Settings page, where the owner changes it for every conversation (null without an admin address).
+   */
+  rememberHere: (settings: string | null) =>
+    [
+      '✏️ Переробляю. Нова чернетка буде за хвилину. Врахую це й далі в цій розмові.',
+      "Для всіх розмов сам не запам'ятовую: змініть це в налаштуваннях AI-агента. Питання клієнтам у розділі «Розмова», тон і нотатки в «Знання й тон».",
+      ...(settings ? [`${settings}/conversation`] : []),
+    ].join('\n'),
   reworking: "Уже переробляю за попереднім відгуком. Допишіть цей до нової чернетки, коли вона з'явиться.",
   sent: 'Цю відповідь уже надіслано клієнту. Щоб виправити, напишіть йому в Direct.',
   gone: 'Ця чернетка вже неактуальна: відгук не враховано.',
