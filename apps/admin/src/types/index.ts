@@ -53,6 +53,9 @@ export interface MessageAttachment {
   transcript?: string;
   /** Our copy was deleted with the conversation's personal data. */
   removedAt?: string;
+  /** A quote-reply: the text quoted. A shared post: whether it was a reel. */
+  quotedText?: string;
+  reel?: boolean;
 }
 
 export interface ConversationState {

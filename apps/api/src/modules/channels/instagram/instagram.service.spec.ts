@@ -607,6 +607,26 @@ describe('InstagramService echoes', () => {
     expect(pause).toHaveBeenCalledWith('conv1', 6 * 60 * 60 * 1000);
   });
 
+  it("keeps the account's own story mention of the contact, but pauses nothing and closes nothing", async () => {
+    const t = setup({ profile: 'agency', operatingMode: 'hybrid' });
+    const pause = pauseOf(t);
+    await handle(t, echo({ mid: 'store-mention', attachments: [{ type: 'story_mention', payload: { url: 'https://cdn/s.jpg' } }] }));
+
+    expect(t.conversations.saveChannelMessage).toHaveBeenCalledWith('conv1', 't1', MessageRole.Manager, '', 'store-mention', [
+      { type: 'story_mention', mediaId: 'https://cdn/s.jpg' },
+    ]);
+    expect(t.conversations.takeover).not.toHaveBeenCalled();
+    expect(pause).not.toHaveBeenCalled();
+    expect(t.engagement.managerReplied).not.toHaveBeenCalled();
+    expect(t.teamQuestions.managerWrote).not.toHaveBeenCalled();
+    expect(t.replyDrafts.managerWrote).not.toHaveBeenCalled();
+
+    // With words, it is a manager writing.
+    const withText = setup({ profile: 'agency' });
+    await handle(withText, echo({ mid: 'store-mention-2', text: 'Дякуємо!', attachments: [{ type: 'story_mention', payload: { url: 'https://cdn/s.jpg' } }] }));
+    expect(withText.conversations.takeover).toHaveBeenCalled();
+  });
+
   it('drops a reply held for approval in that chat: the manager answered themselves (stage 6)', async () => {
     const agency = setup({ profile: 'agency', operatingMode: 'hybrid' });
     await handle(agency, echo({ mid: 'manager-hybrid', text: 'Добрий день, це Оля з агенції' }));

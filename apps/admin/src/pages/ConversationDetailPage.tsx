@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams, Link } from 'react-router-dom';
-import { ArrowLeft, AlertTriangle, MessageSquare, Activity } from '../components/icons';
+import {
+  ArrowLeft,
+  AlertTriangle,
+  MessageSquare,
+  Activity,
+} from '../components/icons';
 import { api } from '../lib/api';
 import { ConversationDetail, Message, MessageAttachment } from '../types';
 import { Badge } from '../components/ui/Badge';
@@ -45,7 +50,9 @@ export default function ConversationDetailPage() {
 
   const takeover = useMutation({
     mutationFn: () =>
-      api.post(`/conversations/${id}/takeover`, { managerUserId: 'current-user' }),
+      api.post(`/conversations/${id}/takeover`, {
+        managerUserId: 'current-user',
+      }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['conversations', id] }),
   });
 
@@ -55,7 +62,8 @@ export default function ConversationDetailPage() {
   });
 
   if (isLoading) return <LoadingState />;
-  if (!data) return <p className="text-sm text-red-500">Conversation not found</p>;
+  if (!data)
+    return <p className="text-sm text-red-500">Conversation not found</p>;
 
   const customerName = data.customer.username ?? data.customer.externalUserId;
 
@@ -77,10 +85,16 @@ export default function ConversationDetailPage() {
       {/* Header */}
       <div className="flex items-start justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-gray-900">{customerName}</h1>
+          <h1 className="text-xl font-semibold text-gray-900">
+            {customerName}
+          </h1>
           <div className="flex items-center gap-2 mt-1">
-            <Badge variant={statusVariant(data.status)}>{statusLabel(data.status)}</Badge>
-            <span className="text-xs text-gray-400 capitalize">{data.channel}</span>
+            <Badge variant={statusVariant(data.status)}>
+              {statusLabel(data.status)}
+            </Badge>
+            <span className="text-xs text-gray-400 capitalize">
+              {data.channel}
+            </span>
           </div>
         </div>
         <div>
@@ -110,16 +124,20 @@ export default function ConversationDetailPage() {
         <div className="flex items-start gap-3 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
           <AlertTriangle className="h-4 w-4 text-amber-500 mt-0.5 shrink-0" />
           <div>
-            <p className="text-sm font-medium text-amber-800">This conversation needs attention</p>
-            </div>
+            <p className="text-sm font-medium text-amber-800">
+              This conversation needs attention
+            </p>
+          </div>
         </div>
       )}
 
       {data.personalDataScrubbedAt && (
         <div className="bg-gray-50 border border-gray-200 rounded-xl px-4 py-3">
           <p className="text-sm text-gray-600">
-            Personal data was removed automatically on {new Date(data.personalDataScrubbedAt).toLocaleDateString()}: names,
-            phones and addresses are replaced with placeholders, photos and voice recordings are deleted.
+            Personal data was removed automatically on{' '}
+            {new Date(data.personalDataScrubbedAt).toLocaleDateString()}: names,
+            phones and addresses are replaced with placeholders, photos and
+            voice recordings are deleted.
           </p>
         </div>
       )}
@@ -145,100 +163,127 @@ export default function ConversationDetailPage() {
       )}
 
       {isSuperadmin && activeTab === 'trace' ? (
-        id ? <TraceTab conversationId={id} /> : null
+        id ? (
+          <TraceTab conversationId={id} />
+        ) : null
       ) : (
-      <div className="flex gap-4">
-        {/* Chat thread */}
-        <div className="flex-1">
-          <Card padding={false} className="overflow-hidden">
-            <div className="px-4 py-3 border-b border-gray-100">
-              <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Messages</p>
-            </div>
-            <div className="p-4 space-y-3 max-h-[500px] overflow-y-auto">
-              {sortedMessages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={cn(
-                    'flex',
-                    msg.direction === 'outbound' ? 'justify-end' : 'justify-start',
-                  )}
-                >
-                  <div className="max-w-xs space-y-1">
-                    <p
-                      className={cn(
-                        'text-xs font-medium',
-                        msg.direction === 'outbound' ? 'text-right text-gray-400' : 'text-gray-400',
-                      )}
-                    >
-                      {msg.role === 'assistant' ? 'AI' : msg.role === 'manager' ? 'Manager' : 'Customer'}
-                    </p>
+        <div className="flex gap-4">
+          {/* Chat thread */}
+          <div className="flex-1">
+            <Card padding={false} className="overflow-hidden">
+              <div className="px-4 py-3 border-b border-gray-100">
+                <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">
+                  Messages
+                </p>
+              </div>
+              <div className="p-4 space-y-3 max-h-[500px] overflow-y-auto">
+                {sortedMessages.map((msg, i) => (
+                  <div key={msg.id} className="space-y-3">
+                    {dayChanged(sortedMessages[i - 1], msg) && (
+                      <p className="text-center text-xs text-gray-400">
+                        {dayLabel(msg.createdAt)}
+                      </p>
+                    )}
                     <div
                       className={cn(
-                        'text-sm px-3.5 py-2.5 rounded-2xl leading-relaxed',
+                        'flex',
                         msg.direction === 'outbound'
-                          ? 'bg-gray-900 text-white rounded-br-sm'
-                          : 'bg-gray-100 text-gray-900 rounded-bl-sm',
+                          ? 'justify-end'
+                          : 'justify-start',
                       )}
                     >
-                      {voiceMessages(msg).map((voice, i) => (
-                        <VoiceMessage key={i} voice={voice} />
-                      ))}
-                      {msg.text || (voiceMessages(msg).length === 0 && <em className="opacity-50">empty</em>)}
+                      <div className="max-w-xs space-y-1">
+                        <p
+                          className={cn(
+                            'text-xs font-medium',
+                            msg.direction === 'outbound'
+                              ? 'text-right text-gray-400'
+                              : 'text-gray-400',
+                          )}
+                        >
+                          {msg.role === 'assistant'
+                            ? 'AI'
+                            : msg.role === 'manager'
+                              ? 'Manager'
+                              : 'Customer'}
+                        </p>
+                        <div
+                          className={cn(
+                            'text-sm px-3.5 py-2.5 rounded-2xl leading-relaxed',
+                            msg.direction === 'outbound'
+                              ? 'bg-gray-900 text-white rounded-br-sm'
+                              : 'bg-gray-100 text-gray-900 rounded-bl-sm',
+                          )}
+                        >
+                          {voiceMessages(msg).map((voice, i) => (
+                            <VoiceMessage key={i} voice={voice} />
+                          ))}
+                          {otherAttachments(msg).map((a, j) => (
+                            <p key={j} className="text-xs opacity-70">
+                              {attachmentLabel(a, msg.direction === 'outbound')}
+                            </p>
+                          ))}
+                          {msg.text ||
+                            (voiceMessages(msg).length === 0 &&
+                              otherAttachments(msg).length === 0 && (
+                                <em className="opacity-50">empty</em>
+                              ))}
+                        </div>
+                        <p
+                          className={cn(
+                            'text-xs text-gray-400',
+                            msg.direction === 'outbound' ? 'text-right' : '',
+                          )}
+                        >
+                          {new Date(msg.createdAt).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </p>
+                      </div>
                     </div>
-                    <p
-                      className={cn(
-                        'text-xs text-gray-400',
-                        msg.direction === 'outbound' ? 'text-right' : '',
-                      )}
-                    >
-                      {new Date(msg.createdAt).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </p>
                   </div>
-                </div>
-              ))}
-              <div ref={bottomRef} />
-            </div>
-          </Card>
-        </div>
-
-        {/* Right panel: state */}
-        {data.state && (
-          <div className="w-52 shrink-0">
-            <Card>
-              <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-3">
-                State
-              </p>
-              <dl className="space-y-2">
-                <div>
-                  <dt className="text-xs text-gray-400">Status</dt>
-                  <dd className="text-sm font-medium text-gray-900 capitalize">
-                    {data.state.stateStatus?.replace(/_/g, ' ') ?? '—'}
-                  </dd>
-                </div>
-                {data.state.selectedProductId && (
-                  <div>
-                    <dt className="text-xs text-gray-400">Product ID</dt>
-                    <dd className="text-xs font-mono text-gray-700 break-all">
-                      {data.state.selectedProductId.slice(0, 8)}…
-                    </dd>
-                  </div>
-                )}
-                {data.state.selectedVariantId && (
-                  <div>
-                    <dt className="text-xs text-gray-400">Variant ID</dt>
-                    <dd className="text-xs font-mono text-gray-700 break-all">
-                      {data.state.selectedVariantId.slice(0, 8)}…
-                    </dd>
-                  </div>
-                )}
-              </dl>
+                ))}
+                <div ref={bottomRef} />
+              </div>
             </Card>
           </div>
-        )}
-      </div>
+
+          {/* Right panel: state */}
+          {data.state && (
+            <div className="w-52 shrink-0">
+              <Card>
+                <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-3">
+                  State
+                </p>
+                <dl className="space-y-2">
+                  <div>
+                    <dt className="text-xs text-gray-400">Status</dt>
+                    <dd className="text-sm font-medium text-gray-900 capitalize">
+                      {data.state.stateStatus?.replace(/_/g, ' ') ?? '—'}
+                    </dd>
+                  </div>
+                  {data.state.selectedProductId && (
+                    <div>
+                      <dt className="text-xs text-gray-400">Product ID</dt>
+                      <dd className="text-xs font-mono text-gray-700 break-all">
+                        {data.state.selectedProductId.slice(0, 8)}…
+                      </dd>
+                    </div>
+                  )}
+                  {data.state.selectedVariantId && (
+                    <div>
+                      <dt className="text-xs text-gray-400">Variant ID</dt>
+                      <dd className="text-xs font-mono text-gray-700 break-all">
+                        {data.state.selectedVariantId.slice(0, 8)}…
+                      </dd>
+                    </div>
+                  )}
+                </dl>
+              </Card>
+            </div>
+          )}
+        </div>
       )}
     </div>
   );
@@ -248,18 +293,88 @@ function voiceMessages(msg: Message): MessageAttachment[] {
   return (msg.attachments ?? []).filter((a) => a.type === 'customer_audio');
 }
 
+/** Everything but a voice message: shown as a line saying what it is, since only its text (if any) is kept. */
+function otherAttachments(msg: Message): MessageAttachment[] {
+  return (msg.attachments ?? []).filter((a) => a.type !== 'customer_audio');
+}
+
+/** `ours`: sent from the store's account (a manager's message), so a story mention runs the other way. */
+function attachmentLabel(a: MessageAttachment, ours: boolean): string {
+  switch (a.type) {
+    case 'customer_photo':
+      return a.error ? "Photo (couldn't be loaded)" : 'Photo';
+    case 'customer_video':
+      return 'Video';
+    case 'customer_file':
+      return 'File';
+    case 'story_mention':
+      return ours
+        ? 'Mentioned them in your story'
+        : 'Mentioned you in their story';
+    case 'story_reply':
+      return 'Replied to your story';
+    case 'post_reply':
+      return 'Replied to a post';
+    case 'post_share':
+      return a.reel ? 'Shared a reel' : 'Shared a post';
+    case 'post_comment':
+      return 'Commented under your post';
+    case 'quoted_message':
+      return a.quotedText
+        ? `Replying to «${a.quotedText}»`
+        : 'Replying to an earlier message';
+    default:
+      return 'Attachment';
+  }
+}
+
+function dayChanged(prev: Message | undefined, msg: Message): boolean {
+  return (
+    !prev ||
+    new Date(prev.createdAt).toDateString() !==
+      new Date(msg.createdAt).toDateString()
+  );
+}
+
+function dayLabel(createdAt: string): string {
+  const date = new Date(createdAt);
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  return date.toLocaleDateString([], {
+    day: 'numeric',
+    month: 'long',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  });
+}
+
 /** A customer's voice message: our copy to listen to, and what the AI agent read. */
 function VoiceMessage({ voice }: { voice: MessageAttachment }) {
   let transcript: ReactNode;
   if (voice.transcript) transcript = <p>«{voice.transcript}»</p>;
-  else if (voice.transcript === '') transcript = <p className="text-xs text-gray-500">No words could be made out</p>;
-  else if (voice.error) transcript = <p className="text-xs text-gray-500">Couldn't be loaded</p>;
+  else if (voice.transcript === '')
+    transcript = (
+      <p className="text-xs text-gray-500">No words could be made out</p>
+    );
+  else if (voice.error)
+    transcript = <p className="text-xs text-gray-500">Couldn't be loaded</p>;
   else transcript = <p className="text-xs text-gray-500">Not transcribed</p>;
   return (
     <div className="space-y-1.5">
-      <p className="text-xs text-gray-500">Voice message{voice.seconds ? ` · ${voice.seconds} s` : ''}</p>
-      {voice.url && <audio controls preload="none" src={voice.url} className="h-8 w-60 max-w-full" />}
-      {!voice.url && voice.removedAt && <p className="text-xs text-gray-500">Recording deleted with the personal data</p>}
+      <p className="text-xs text-gray-500">
+        Voice message{voice.seconds ? ` · ${voice.seconds} s` : ''}
+      </p>
+      {voice.url && (
+        <audio
+          controls
+          preload="none"
+          src={voice.url}
+          className="h-8 w-60 max-w-full"
+        />
+      )}
+      {!voice.url && voice.removedAt && (
+        <p className="text-xs text-gray-500">
+          Recording deleted with the personal data
+        </p>
+      )}
       {transcript}
     </div>
   );

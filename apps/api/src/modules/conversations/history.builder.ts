@@ -36,6 +36,7 @@ const ATTACHMENT_LABEL: Record<MessageAttachment['type'], string> = {
   quoted_message: '(replying to an earlier message)',
   post_comment: "(commented under the shop's post)",
 };
+const STORE_STORY_MENTION = "(mentioned the customer in the shop's story)";
 const CONTENT_LABEL: Partial<Record<MessageAttachment['type'], string>> = {
   story_reply: "replied to the shop's story",
   post_reply: 'replied to a post',
@@ -301,7 +302,11 @@ function toEntry(row: MessageRow, photos: Set<string> | null): AgentHistoryEntry
   const images: string[] = [];
   const spoken: string[] = [];
   for (const attachment of row.attachments ?? []) {
-    const { label, image, words } = describeAttachment(attachment, photos);
+    // The store's own story mention reaches the Direct as its message: the label says who mentioned whom.
+    const { label, image, words } =
+      row.role === MessageRole.Manager && attachment.type === 'story_mention'
+        ? { label: STORE_STORY_MENTION, image: undefined, words: undefined }
+        : describeAttachment(attachment, photos);
     labels.push(label);
     if (image) images.push(image);
     if (words) spoken.push(words);

@@ -841,6 +841,12 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
       attachments.length > 0 ? attachments : null,
     );
     if (!saved) return; // a redelivered echo
+    // The account mentioning the contact in its own story lands in their Direct as the account's message. It stays
+    // as context, but nobody wrote to the contact: no pause, no ownership question, nothing of the agent's closed.
+    if (!text && attachments.every((a) => a.type === 'story_mention')) {
+      this.logger.log(`Story mention by the account in ${conversation.id}: kept, the agent isn't paused`);
+      return;
+    }
 
     const settings = await this.storeSettings.load(tenantId);
     if (settings.operatingMode === 'learning' && text) {

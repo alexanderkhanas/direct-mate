@@ -266,6 +266,7 @@ describe('HistoryBuilder', () => {
           },
           { role: 'user', text: '', attachments: [{ type: 'story_mention', mediaId: 'x' }], created_at: at(0) },
           { role: 'user', text: 'я'.repeat(2500), created_at: at(0) },
+          { role: 'manager', text: '', attachments: [{ type: 'story_mention', mediaId: 'y' }], created_at: at(0) },
         ],
       },
     }).build(CONVERSATION);
@@ -273,6 +274,8 @@ describe('HistoryBuilder', () => {
     expect(history[0].text).toBe('(replying to «Сорочка льон — 3300 грн») а ця в L є?');
     expect(history[1].text).toBe('(mentioned the shop in their story)');
     expect(history[2].text).toBe(`${'я'.repeat(2000)}… (cut)`);
+    // The store's own mention of the customer reaches the Direct as its message.
+    expect(history[3]).toEqual({ role: 'manager', text: "(mentioned the customer in the shop's story)" });
   });
 
   it("reads a voice message's transcript as the customer's own words, and says when there is none", async () => {
