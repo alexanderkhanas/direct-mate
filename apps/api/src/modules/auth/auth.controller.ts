@@ -5,7 +5,7 @@ import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { ChallengeDto, CodeDto, EnableTwoFactorDto, TwoFactorProofDto, VerifyTwoFactorDto } from './dto/two-factor.dto';
-import { PasswordLinkDto, SetPasswordDto } from './dto/password-link.dto';
+import { PasswordLinkDto, PasswordResetDto, SetPasswordDto } from './dto/password-link.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { ClientIpThrottlerGuard } from '../../common/guards/client-ip-throttler.guard';
 import { CurrentUser, JwtPayload } from '../../common/decorators/current-user.decorator';
@@ -62,6 +62,15 @@ export class AuthController {
   @Throttle({ default: { ttl: 60000, limit: 10 } })
   setPassword(@Body() dto: SetPasswordDto) {
     return this.authService.setPasswordFromLink(dto.token, dto.password);
+  }
+
+  /** «Забули пароль?»: the same answer for every address; an active account gets the email (5 a minute per address). */
+  @Post('password-reset')
+  @HttpCode(200)
+  @UseGuards(ClientIpThrottlerGuard)
+  @Throttle({ default: { ttl: 60000, limit: 5 } })
+  requestPasswordReset(@Body() dto: PasswordResetDto) {
+    return this.authService.requestPasswordReset(dto.email);
   }
 
   // ─── The code step of sign-in (with the login's challenge) ───────

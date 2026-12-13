@@ -208,6 +208,11 @@ export default function LoginPage() {
               autoComplete="current-password"
               required
             />
+            <div className="-mt-2 text-right">
+              <Link to="/forgot-password" state={{ email }} className="text-sm text-gray-500 hover:text-gray-800">
+                {t('set_password.forgot_link')}
+              </Link>
+            </div>
 
             {error && (
               <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2">

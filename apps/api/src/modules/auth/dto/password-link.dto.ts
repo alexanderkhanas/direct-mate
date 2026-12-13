@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsString, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsString, MaxLength, MinLength } from 'class-validator';
 
 /** A password link's token, from the page's address (`/set-password#t=…`). */
 export class PasswordLinkDto {
@@ -17,4 +17,12 @@ export class SetPasswordDto extends PasswordLinkDto {
   @MinLength(8)
   @MaxLength(200)
   password!: string;
+}
+
+/** «Забули пароль?»: the address the reset email goes to, if it has an account. */
+export class PasswordResetDto {
+  @ApiProperty({ example: 'owner@store.com' })
+  @IsEmail()
+  @MaxLength(254)
+  email!: string;
 }

@@ -1,9 +1,11 @@
 import {
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
@@ -23,7 +25,9 @@ import { DEFAULT_BRAND_TONE, defaultWelcomeLine } from '../onboarding/store-defa
 import { SessionsService } from './sessions.service';
 import { assertNotLocked, clearFailures, recordFailure } from './login-attempts';
 import { TwoFactorProof, TwoFactorService, TwoFactorSetup } from './two-factor/two-factor.service';
-import { passwordLinkEmail, usePasswordLink } from './password-links';
+import { createPasswordLink, passwordLinkEmail, resetsInLastHour, usePasswordLink } from './password-links';
+import { MAX_RESETS_PER_HOUR, RESET_LINK_HOURS, resetEmail } from './password-reset-text';
+import { MailService } from '../mail/mail.service';
 
 const linkInvalid = () =>
   new NotFoundException({ message: 'This link has expired or was already used', details: { code: 'link_invalid' } });
@@ -75,6 +79,8 @@ function standInHash(): Promise<string> {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
@@ -84,6 +90,8 @@ export class AuthService {
     private readonly telegram: TelegramService,
     private readonly twoFactor: TwoFactorService,
     private readonly sessions: SessionsService,
+    private readonly mail: MailService,
+    private readonly config: ConfigService,
   ) {}
 
   async login(dto: LoginDto): Promise<LoginResult> {
@@ -149,10 +157,46 @@ export class AuthService {
    */
   async setPasswordFromLink(token: string, password: string): Promise<{ email: string }> {
     const passwordHash = await bcrypt.hash(password, 10);
-    const user = await this.dataSource.transaction((m) => usePasswordLink(m, token, passwordHash));
-    if (!user) throw linkInvalid();
+    // A link that can't be used rolls back: a reset for an account switched off since stays unclaimed.
+    const user = await this.dataSource.transaction(async (m) => {
+      const used = await usePasswordLink(m, token, passwordHash);
+      if (!used) throw linkInvalid();
+      return used;
+    });
     await this.sessions.endAll(user.id);
     return { email: user.email };
+  }
+
+  /**
+   * «Забули пароль?»: answered at once and alike for any address, and the email goes in the background, so neither
+   * the answer nor its timing says which emails have accounts. Only an active account gets one, at most
+   * MAX_RESETS_PER_HOUR an hour.
+   */
+  requestPasswordReset(email: string): { ok: true } {
+    void this.sendPasswordReset(email).catch((err) =>
+      this.logger.error(`A password reset failed before its email: ${(err as Error).message}`),
+    );
+    return { ok: true };
+  }
+
+  /** The reset email, when the account exists, is on, and hasn't had its hourly emails. Exposed for tests. */
+  async sendPasswordReset(email: string): Promise<'sent' | 'no_account' | 'limit' | 'no_mail' | 'failed'> {
+    const [user]: Array<{ id: string; email: string }> = await this.dataSource.query(
+      `SELECT id, email FROM users WHERE lower(email) = lower($1) AND is_active`,
+      [email.trim()],
+    );
+    if (!user) return 'no_account';
+    if ((await resetsInLastHour(this.dataSource, user.id)) >= MAX_RESETS_PER_HOUR) {
+      this.logger.warn(`Password reset for user ${user.id}: ${MAX_RESETS_PER_HOUR} emails this hour already, none sent`);
+      return 'limit';
+    }
+    if (!this.mail.configured()) {
+      this.logger.warn(`Password reset for user ${user.id}: no MAIL_API_KEY, no email (npm run password-link instead)`);
+      return 'no_mail';
+    }
+    const admin = this.config.get<string>('admin.baseUrl') ?? 'http://localhost:5173';
+    const link = await createPasswordLink(this.dataSource, user.id, 'reset', RESET_LINK_HOURS, admin);
+    return (await this.mail.send(resetEmail(user.email, link))) ? 'sent' : 'failed';
   }
 
   async me(userId: string): Promise<PublicUser> {

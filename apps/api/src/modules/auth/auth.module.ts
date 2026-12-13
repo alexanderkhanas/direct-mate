@@ -16,6 +16,7 @@ import { TwoFactorService } from './two-factor/two-factor.service';
 import { CryptoService } from '../../common/crypto.service';
 import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { MailModule } from '../mail/mail.module';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
     PassportModule,
     SubscriptionsModule,
     NotificationsModule,
+    MailModule,
     ThrottlerModule.forRoot([{ ttl: 60000, limit: 5 }]),
     JwtModule.registerAsync({
       imports: [ConfigModule],

@@ -34,6 +34,12 @@ export default () => ({
   admin: {
     baseUrl: process.env.ADMIN_BASE_URL ?? 'http://localhost:5173',
   },
+  // Email (the password reset) through Resend: without a key nothing is sent.
+  mail: {
+    // RESEND_API_KEY is accepted too: the name Resend's own docs use.
+    apiKey: process.env.MAIL_API_KEY || process.env.RESEND_API_KEY || '',
+    from: process.env.MAIL_FROM || 'DirectMate <no-reply@directmate.app>',
+  },
   encryption: {
     key: process.env.ENCRYPTION_KEY ?? '',
   },

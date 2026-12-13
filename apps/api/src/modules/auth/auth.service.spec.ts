@@ -25,6 +25,8 @@ describe('AuthService.register', () => {
       telegram as never,
       {} as never,
       {} as never,
+      {} as never,
+      {} as never,
     );
 
     const result = await service.register({
@@ -61,6 +63,8 @@ describe('AuthService.register', () => {
       { transaction: jest.fn(async (cb) => cb(manager)) } as never,
       { createTrialForTenant: jest.fn(async () => ({})) } as never,
       { notifyPlatform: jest.fn(async () => undefined) } as never,
+      {} as never,
+      {} as never,
       {} as never,
       {} as never,
     );

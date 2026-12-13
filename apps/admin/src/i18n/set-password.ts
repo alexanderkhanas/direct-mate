@@ -17,6 +17,17 @@ const uk = {
   invalid_text:
     'Його вже використали, або минув його строк. Попросіть нове посилання в команди DirectMate.',
   error: 'Не вдалося зберегти пароль. Спробуйте ще раз.',
+
+  forgot_link: 'Забули пароль?',
+  forgot_title: 'Відновлення пароля',
+  forgot_text:
+    'Вкажіть email, з яким входите. Надішлемо на нього посилання, щоб створити новий пароль.',
+  forgot_send: 'Надіслати посилання',
+  forgot_sent_title: 'Перевірте пошту',
+  forgot_sent_text:
+    'Якщо акаунт із адресою {email} є, ми надіслали на неї лист із посиланням. Воно діє 1 годину. Немає листа за кілька хвилин? Перевірте «Спам».',
+  forgot_back: 'Повернутися до входу',
+  forgot_error: 'Не вдалося надіслати запит. Спробуйте ще раз за хвилину.',
 };
 
 const en: typeof uk = {
@@ -37,6 +48,17 @@ const en: typeof uk = {
   invalid_text:
     'It was already used, or it has expired. Ask the DirectMate team for a new one.',
   error: 'The password couldn’t be saved. Please try again.',
+
+  forgot_link: 'Forgot your password?',
+  forgot_title: 'Reset your password',
+  forgot_text:
+    'Enter the email you sign in with. We’ll send it a link to create a new password.',
+  forgot_send: 'Send the link',
+  forgot_sent_title: 'Check your email',
+  forgot_sent_text:
+    'If there is an account with {email}, we sent it an email with a link. It works for 1 hour. No email in a few minutes? Check your spam folder.',
+  forgot_back: 'Back to sign in',
+  forgot_error: 'The request couldn’t be sent. Please try again in a minute.',
 };
 
 export default { uk, en };

@@ -74,6 +74,7 @@ docs/agency-agent/ — A second agent profile, for an SMM agency (leads, briefs,
   per connection: webhooks + messaging (see below)
 - **Replicate** — CLIP image embeddings for photo matching
 - **Telegram** — handoff notifications to managers
+- **Resend** — email (only the password reset so far), `MAIL_API_KEY` / `MAIL_FROM`; the domain verified there by DNS
 - **n8n** — local Docker instance on port 5678, API key auth
 - **Shopify** — GraphQL Admin API (2024-07) via n8n workflows
 - **OpenCart** — REST API via n8n workflows
@@ -466,9 +467,14 @@ counts only. Patterns can't catch everything (a Latin name, a bare branch number
 - Impersonation tokens carry `imp` (the superadmin), last 2 hours, are checked against that superadmin (so they work
   when the owner can't sign in), and travel after `#` (`/login#impersonate=…`), out of the server's logs.
 - Lost phone and recovery codes: `npm run 2fa:reset[:prod] -- --email … [--unlock]`.
-- **Password links** (no reset by email, no password change in Settings yet): `npm run password-link[:prod] -- --email …
+- **«Забули пароль?»** on the sign-in page (`/forgot-password`): `POST /auth/password-reset { email }` answers the same
+  for every address at once and emails in the background (`MailService`, Resend), so neither the answer nor its timing
+  says which emails have accounts. Only an active account gets one, at most 3 an hour; the link (`password_links`
+  purpose `reset`) works 1 hour, opens the page below, and never switches an account on. Without `MAIL_API_KEY`
+  nothing is sent (logged). No password change in Settings (the owner's choice: reset only).
+- **Password links** (ours, purpose `setup`): `npm run password-link[:prod] -- --email …
   [--hours 48]` prints a one-time link (`/set-password#t=…`, the token after `#`, kept as a sha256 in `password_links`,
-  1–168 hours) that we send the owner. The public page shows the account, takes the new password twice (8+
+  1–168 hours) that we send the owner; using it switches the account on. The public page shows the account, takes the new password twice (8+
   characters, the sign-up rule), and `POST /auth/password-link` sets it: the link claimed in one UPDATE, the account
   switched on and unlocked, the user's other links closed, every session ended. Then the owner signs in (email
   prefilled), with 2FA setup where it is required. `POST /auth/password-link/check` names the account for the page
@@ -745,6 +751,7 @@ CONTENT_VISION_MODEL (the visual check of content, defaults to ATTRIBUTES_MODEL)
 TRANSCRIBE_MODEL (customers' voice messages, default gpt-4o-mini-transcribe)
 SIZE_CHART_MODEL (vision; reads uploaded size charts, defaults to ATTRIBUTES_MODEL), SIZE_CHART_REASONING_EFFORT (default low)
 TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_BOT_USERNAME
+MAIL_API_KEY (Resend; the password reset email, none sent without it), MAIL_FROM (default «DirectMate <no-reply@directmate.app>»)
 DEMO_DEBOUNCE_MS, DEMO_MAX_MESSAGE_LENGTH, DEMO_RATE_LIMIT_SESSIONS_PER_HOUR, DEMO_BUDGET_CENTS_GPT54_MINI, DEMO_BUDGET_CENTS_GPT54
 ENCRYPTION_KEY (64-char hex), INTERNAL_API_KEY, ANTHROPIC_API_KEY (Phase 6)
 MCP_ENABLED, MCP_PUBLIC_URL (the MCP host's origin; the connector is `${MCP_PUBLIC_URL}/mcp`), MCP_COOKIE_DOMAIN (production:
