@@ -7,6 +7,7 @@ import outside from './setup/outside';
 import claude from './setup/claude';
 import connect from './setup/connect';
 import twoFactor from './two-factor';
+import setPassword from './set-password';
 import sizes from './setup/sizes';
 import history from './setup/history';
 import agency from './agency';
@@ -610,6 +611,7 @@ export const en = {
   setup_claude: claude.en,
   setup_connect: connect.en,
   two_factor: twoFactor.en,
+  set_password: setPassword.en,
   setup_sizes: sizes.en,
   setup_history: history.en,
   agency: agency.en,

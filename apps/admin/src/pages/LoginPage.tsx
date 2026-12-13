@@ -1,5 +1,5 @@
 import { useCallback, useState, useEffect } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft } from '../components/icons';
 import { api } from '../lib/api';
@@ -24,7 +24,9 @@ export default function LoginPage() {
   const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const { t } = useT();
-  const [email, setEmail] = useState('');
+  // Coming from a password link's page: the account it set the password for.
+  const location = useLocation();
+  const [email, setEmail] = useState(() => (location.state as { email?: string } | null)?.email ?? '');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);

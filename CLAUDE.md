@@ -465,8 +465,14 @@ counts only. Patterns can't catch everything (a Latin name, a bare branch number
   address. An unknown email and a wrong password get the same answer. `/auth/me` returns only public fields.
 - Impersonation tokens carry `imp` (the superadmin), last 2 hours, are checked against that superadmin (so they work
   when the owner can't sign in), and travel after `#` (`/login#impersonate=…`), out of the server's logs.
-- Lost phone and recovery codes: `npm run 2fa:reset[:prod] -- --email … [--unlock]`. There is no password change or
-  reset yet.
+- Lost phone and recovery codes: `npm run 2fa:reset[:prod] -- --email … [--unlock]`.
+- **Password links** (no reset by email, no password change in Settings yet): `npm run password-link[:prod] -- --email …
+  [--hours 48]` prints a one-time link (`/set-password#t=…`, the token after `#`, kept as a sha256 in `password_links`,
+  1–168 hours) that we send the owner. The public page shows the account, takes the new password twice (8+
+  characters, the sign-up rule), and `POST /auth/password-link` sets it: the link claimed in one UPDATE, the account
+  switched on and unlocked, the user's other links closed, every session ended. Then the owner signs in (email
+  prefilled), with 2FA setup where it is required. `POST /auth/password-link/check` names the account for the page
+  (`link_invalid` when used or expired). Both are limited to 10 a minute per address.
 
 ## Meta/Instagram Setup
 
@@ -705,6 +711,9 @@ cd apps/api && npm test
 
 # Two-factor sign-in: turn it off for someone who lost their phone and codes (or --unlock after failed attempts)
 cd apps/api && npm run 2fa:reset -- --email <email>
+
+# A one-time link for an owner to choose their password (also switches a deactivated account on)
+cd apps/api && npm run password-link -- --email <email> [--hours 48]
 
 # Personal data scrub, for stores that switched it on: count first (rolls back), then run
 cd apps/api && npm run pd:scrub -- --tenant <slug> --dry

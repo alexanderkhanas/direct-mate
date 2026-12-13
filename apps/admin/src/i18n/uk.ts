@@ -7,6 +7,7 @@ import outside from './setup/outside';
 import claude from './setup/claude';
 import connect from './setup/connect';
 import twoFactor from './two-factor';
+import setPassword from './set-password';
 import sizes from './setup/sizes';
 import history from './setup/history';
 import agency from './agency';
@@ -610,6 +611,7 @@ export const uk = {
   setup_claude: claude.uk,
   setup_connect: connect.uk,
   two_factor: twoFactor.uk,
+  set_password: setPassword.uk,
   setup_sizes: sizes.uk,
   setup_history: history.uk,
   // An agency store: its settings, the Leads page, its test chat (i18n/agency.ts)

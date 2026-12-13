@@ -5,6 +5,7 @@ import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { ChallengeDto, CodeDto, EnableTwoFactorDto, TwoFactorProofDto, VerifyTwoFactorDto } from './dto/two-factor.dto';
+import { PasswordLinkDto, SetPasswordDto } from './dto/password-link.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { ClientIpThrottlerGuard } from '../../common/guards/client-ip-throttler.guard';
 import { CurrentUser, JwtPayload } from '../../common/decorators/current-user.decorator';
@@ -43,6 +44,24 @@ export class AuthController {
   @Throttle({ default: { ttl: 60000, limit: 10 } })
   login(@Body() dto: LoginDto) {
     return this.authService.login(dto);
+  }
+
+  // ─── A password link (`npm run password-link`): the public page sets a password, once ───────
+
+  @Post('password-link/check')
+  @HttpCode(200)
+  @UseGuards(ClientIpThrottlerGuard)
+  @Throttle({ default: { ttl: 60000, limit: 10 } })
+  checkPasswordLink(@Body() dto: PasswordLinkDto) {
+    return this.authService.passwordLink(dto.token);
+  }
+
+  @Post('password-link')
+  @HttpCode(200)
+  @UseGuards(ClientIpThrottlerGuard)
+  @Throttle({ default: { ttl: 60000, limit: 10 } })
+  setPassword(@Body() dto: SetPasswordDto) {
+    return this.authService.setPasswordFromLink(dto.token, dto.password);
   }
 
   // ─── The code step of sign-in (with the login's challenge) ───────

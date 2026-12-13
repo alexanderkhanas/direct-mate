@@ -23,6 +23,10 @@ import { DEFAULT_BRAND_TONE, defaultWelcomeLine } from '../onboarding/store-defa
 import { SessionsService } from './sessions.service';
 import { assertNotLocked, clearFailures, recordFailure } from './login-attempts';
 import { TwoFactorProof, TwoFactorService, TwoFactorSetup } from './two-factor/two-factor.service';
+import { passwordLinkEmail, usePasswordLink } from './password-links';
+
+const linkInvalid = () =>
+  new NotFoundException({ message: 'This link has expired or was already used', details: { code: 'link_invalid' } });
 
 /** How long the code step may take after the password. */
 const CHALLENGE_SECONDS = 5 * 60;
@@ -130,6 +134,25 @@ export class AuthService {
     if (!user) throw new UnauthorizedException();
     const state = await this.sessions.state(userId);
     return this.session(user, !!(state?.twoFactorEnabled || state?.twoFactorRequired));
+  }
+
+  /** Whose password a link sets, for the page to show; the link stays unused. */
+  async passwordLink(token: string): Promise<{ email: string }> {
+    const email = await passwordLinkEmail(this.dataSource, token);
+    if (!email) throw linkInvalid();
+    return { email };
+  }
+
+  /**
+   * The owner chose a password on a link's page: set once (the link is claimed in the same transaction), the account
+   * active and unlocked, and every session it had ended. Signing in comes next, with 2FA where it is required.
+   */
+  async setPasswordFromLink(token: string, password: string): Promise<{ email: string }> {
+    const passwordHash = await bcrypt.hash(password, 10);
+    const user = await this.dataSource.transaction((m) => usePasswordLink(m, token, passwordHash));
+    if (!user) throw linkInvalid();
+    await this.sessions.endAll(user.id);
+    return { email: user.email };
   }
 
   async me(userId: string): Promise<PublicUser> {
