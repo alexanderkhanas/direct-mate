@@ -104,13 +104,8 @@ export default function ConversationsPage() {
               <div className="flex items-center gap-3">
                 {conv.needsHandoff && <Badge variant="handoff">{t('conversations.needs_handoff')}</Badge>}
                 <Badge variant={statusVariant(conv.status)}>{statusLabel(conv.status)}</Badge>
-                <span className="text-xs text-gray-400 min-w-12 text-right">
-                  {conv.lastMessageAt
-                    ? new Date(conv.lastMessageAt).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })
-                    : '\u2014'}
+                <span className="text-xs text-gray-400 min-w-12 text-right whitespace-nowrap">
+                  {conv.lastMessageAt ? lastMessageLabel(conv.lastMessageAt) : '\u2014'}
                 </span>
               </div>
             </Link>
@@ -126,4 +121,17 @@ export default function ConversationsPage() {
       )}
     </div>
   );
+}
+
+/** The time for a message from today; the day too for an older one (and the year when it isn't this year). */
+function lastMessageLabel(iso: string, now = new Date()): string {
+  const at = new Date(iso);
+  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (at.toDateString() === now.toDateString()) return time;
+  const day = at.toLocaleDateString([], {
+    day: 'numeric',
+    month: 'short',
+    ...(at.getFullYear() !== now.getFullYear() && { year: 'numeric' }),
+  });
+  return `${day}, ${time}`;
 }
