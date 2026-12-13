@@ -8,6 +8,7 @@ import { CustomerMediaModule } from '../customer-media/customer-media.module';
 import { LeadsModule } from '../leads/leads.module';
 import { TeamQuestionsModule } from '../team-questions/team-questions.module';
 import { ReplyDraftsModule } from '../reply-drafts/reply-drafts.module';
+import { FollowUpsModule } from '../follow-ups/follow-ups.module';
 import { ScenarioRunner } from './scenario-runner.service';
 
 @Module({
@@ -19,6 +20,7 @@ import { ScenarioRunner } from './scenario-runner.service';
     LeadsModule,
     TeamQuestionsModule,
     ReplyDraftsModule,
+    FollowUpsModule,
   ],
   controllers: [TestingController],
   providers: [SimulatorService, ScenarioRunner],

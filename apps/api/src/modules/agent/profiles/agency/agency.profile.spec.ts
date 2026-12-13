@@ -85,7 +85,12 @@ function buildAgent(
 const run = (
   agent: AgentService,
   history: AgentHistoryEntry[] = [{ role: 'customer', text: 'Скільки коштує ведення тікток?' }],
-  extra: { canAskTeam?: boolean; teamFeedback?: { draft: string; feedback: string[] }; earlierTeamFeedback?: string[] } = {},
+  extra: {
+    canAskTeam?: boolean;
+    teamFeedback?: { draft: string; feedback: string[] };
+    earlierTeamFeedback?: string[];
+    followUp?: { quietSince: Date };
+  } = {},
 ) =>
   agent.runTurn({ tenantId: 't1', conversationId: 'c1', customerId: 'u1', history, now: new Date('2026-12-03T10:00:00Z'), ...extra });
 
@@ -395,6 +400,44 @@ describe('AgencyProfile through AgentService', () => {
       const prompt = model.doGenerateCalls[0].prompt as Array<{ role: string; content: unknown }>;
       expect(String(prompt[0].content)).toContain('## When the team reviews your reply');
       expect(String(prompt.at(-1)?.content)).not.toContain("The team's feedback");
+    });
+  });
+
+  describe('a reminder to a quiet lead (stage 7)', () => {
+    const QUIET = [
+      { role: 'customer' as const, text: 'Скільки коштує ведення тікток?' },
+      { role: 'bot' as const, text: 'Від 18 000 грн на місяць. Для якої ніші плануєте ролики?' },
+    ];
+
+    it('tells the agent the turn is a reminder, since when the contact is quiet, and where its rules are', async () => {
+      const model = new MockLanguageModelV4({ doGenerate: [text('Підкажіть, будь ласка, для якої ніші плануєте ролики?')] });
+      const { agent } = buildAgent(model);
+      // 10:00 UTC is 12:00 in Kyiv; the agent asked at 06:00 UTC, four hours before.
+      await run(agent, QUIET, { followUp: { quietSince: new Date('2026-12-03T06:00:00Z') } });
+      const context = String((model.doGenerateCalls[0].prompt as Array<{ content: unknown }>).at(-1)?.content);
+      expect(context).toContain("- This turn is a reminder. The contact hasn't answered your last message (");
+      expect(context).toContain('08:00');
+      expect(context).toContain('about 4 h ago) and wrote nothing new. Follow «Reminding a quiet contact»');
+      expect(context).toContain('or stay_silent with reason no_reminder.');
+    });
+
+    it('carries the rules for a reminder and for a contact already in touch elsewhere, and no reminder line otherwise', async () => {
+      const model = new MockLanguageModelV4({ doGenerate: [text('Вітаю!')] });
+      const { agent } = buildAgent(model);
+      await run(agent);
+      const prompt = model.doGenerateCalls[0].prompt as Array<{ role: string; content: unknown }>;
+      expect(String(prompt[0].content)).toContain('## Reminding a quiet contact');
+      expect(String(prompt[0].content)).toContain('Call stay_silent (no_reminder)');
+      expect(String(prompt[0].content)).toContain("They say they're already in touch with the team elsewhere");
+      expect(String(prompt.at(-1)?.content)).not.toContain('This turn is a reminder');
+    });
+
+    it('lets the agent send no reminder', async () => {
+      const model = new MockLanguageModelV4({ doGenerate: [call('stay_silent', { reason: 'no_reminder' })] });
+      const { agent } = buildAgent(model);
+      const result = await run(agent, QUIET, { followUp: { quietSince: new Date('2026-12-03T06:00:00Z') } });
+      expect(result.silence).toEqual({ reason: 'no_reminder' });
+      expect(result.reply).toBeNull();
     });
   });
 

@@ -46,8 +46,16 @@ export type AgencyDraft = Extra & {
     managerPauseHours?: number | '';
     /** «Відповідати через, хвилин: від … до …»: both empty means no delay, and the key isn't saved. */
     replyDelayMinutes?: { min: number | ''; max: number | '' };
+    /**
+     * «Нагадати, якщо клієнт замовк» (stage 7): `afterHours` empty means no reminders, and the key isn't saved. `from`
+     * and `to` empty mean the default hours (`FOLLOW_UP_HOURS`) and aren't saved either.
+     */
+    followUp?: { afterHours: number | ''; from: string; to: string };
   };
 };
+
+/** The reminder hours when the store sets none (the API's `FOLLOW_UP_FROM` / `FOLLOW_UP_TO`). */
+export const FOLLOW_UP_HOURS = { from: '10:00', to: '20:00' } as const;
 
 /** A problem the API found (`details.agency` of a 400, or `agencyIssues` of the GET). */
 export interface AgencyIssue {
@@ -193,6 +201,9 @@ export function toDraft(raw: unknown): AgencyDraft {
         ...(isRecord(engagement.replyDelayMinutes) && {
           replyDelayMinutes: { min: num(engagement.replyDelayMinutes.min), max: num(engagement.replyDelayMinutes.max) },
         }),
+        ...(isRecord(engagement.followUp) && {
+          followUp: { afterHours: num(engagement.followUp.afterHours), from: str(engagement.followUp.from), to: str(engagement.followUp.to) },
+        }),
       },
     }),
   };
@@ -256,9 +267,15 @@ export function fromDraft(d: AgencyDraft): Record<string, unknown> {
   out.style = style;
   const names = normalizeUsernames(d.engagement?.neverAnswer ?? []);
   const ranged = hasDelayRange(d);
-  if (d.engagement && (names.length > 0 || given(d.engagement.replyDelaySeconds) || given(d.engagement.managerPauseHours) || ranged)) {
+  const reminding = hasFollowUp(d);
+  if (
+    d.engagement &&
+    (names.length > 0 || given(d.engagement.replyDelaySeconds) || given(d.engagement.managerPauseHours) || ranged || reminding)
+  ) {
     const engagement = without({ ...d.engagement, neverAnswer: names }, ['replyDelaySeconds', 'managerPauseHours']);
     if (!ranged) delete engagement.replyDelayMinutes;
+    if (reminding) engagement.followUp = without({ ...d.engagement.followUp! }, ['from', 'to']);
+    else delete engagement.followUp;
     out.engagement = engagement;
   } else delete out.engagement;
   return out;
@@ -269,6 +286,14 @@ const given = (v: number | '' | undefined) => v !== undefined && v !== '';
 /** The reply delay in minutes has at least one of its two numbers: it is saved, and both must hold. */
 const hasDelayRange = (d: AgencyDraft): boolean =>
   given(d.engagement?.replyDelayMinutes?.min) || given(d.engagement?.replyDelayMinutes?.max);
+
+/** Reminders are on once «через … годин» has a number: the hours are saved only when they differ from the default. */
+const hasFollowUp = (d: AgencyDraft): boolean => given(d.engagement?.followUp?.afterHours);
+
+const minutesOf = (hhmm: string): number => {
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+};
 
 const HTTPS = /^https:\/\/\S+$/;
 
@@ -355,6 +380,16 @@ export function validateDraft(d: AgencyDraft): DraftError[] {
     whole('engagement.replyDelayMinutes.max', max, 1, 120);
     if (typeof min === 'number' && typeof max === 'number' && min > max) add('engagement.replyDelayMinutes.max', 'delay_order');
   }
+  if (hasFollowUp(d)) {
+    const { afterHours, from, to } = d.engagement!.followUp!;
+    whole('engagement.followUp.afterHours', afterHours, 1, 20);
+    const start = from || FOLLOW_UP_HOURS.from;
+    const end = to || FOLLOW_UP_HOURS.to;
+    const time = /^([01]\d|2[0-3]):[0-5]\d$/;
+    if (!time.test(start)) add('engagement.followUp.from', 'invalid');
+    else if (!time.test(end)) add('engagement.followUp.to', 'invalid');
+    else if (minutesOf(end) - minutesOf(start) < 60) add('engagement.followUp.to', 'follow_up_order');
+  }
   return errors;
 }
 
@@ -379,7 +414,10 @@ export function issueText(issue: AgencyIssue, t: Translate): string {
       return e('unknown_keys', { keys: (issue.keys ?? []).join(', ') });
     case 'custom':
       if (issue.params && 'duplicate' in issue.params) return e('duplicate', { value: String(issue.params.duplicate) });
-      if (issue.params && 'order' in issue.params) return e(issue.path.startsWith('engagement.replyDelayMinutes') ? 'delay_order' : 'call_order');
+      if (issue.params && 'order' in issue.params) {
+        if (issue.path.startsWith('engagement.followUp')) return e('follow_up_order');
+        return e(issue.path.startsWith('engagement.replyDelayMinutes') ? 'delay_order' : 'call_order');
+      }
       if (issue.params && 'unknownService' in issue.params) return e('unknown_service');
       return issue.message;
     case 'missing':
@@ -412,6 +450,9 @@ export function fieldPaths(d: AgencyDraft): Set<string> {
     'engagement.replyDelaySeconds',
     'engagement.replyDelayMinutes.min',
     'engagement.replyDelayMinutes.max',
+    'engagement.followUp.afterHours',
+    'engagement.followUp.from',
+    'engagement.followUp.to',
     'engagement.managerPauseHours',
   ]);
   const add = (...list: string[]) => list.forEach((p) => paths.add(p));

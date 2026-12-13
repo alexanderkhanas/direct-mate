@@ -25,6 +25,7 @@ import { returnedRows } from '../../../common/db';
 import { igAccountOf } from '../../integrations/ig-account';
 import { InstagramCommentService } from './instagram-comment.service';
 import { ReplyDraftsService } from '../../reply-drafts/reply-drafts.service';
+import { FollowUpsService } from '../../follow-ups/follow-ups.service';
 import { InstagramSender, SendStoppedError, splitForInstagram } from './instagram-sender.service';
 
 interface MetaAttachment {
@@ -168,6 +169,7 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
     private readonly engagement: EngagementService,
     private readonly teamQuestions: TeamQuestionsService,
     private readonly replyDrafts: ReplyDraftsService,
+    private readonly followUps: FollowUpsService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -345,6 +347,12 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
       await this.replyDrafts
         .contactWrote(tenantId, conversation.id)
         .catch((err) => this.logger.warn(`Marking the held draft of ${conversation.id} stale failed: ${(err as Error).message}`));
+    }
+    // A reminder not yet sent is no longer needed, and one that went out is answered (stage 7).
+    if (profileRunner(settings.profile)?.followUps) {
+      await this.followUps
+        .contactWrote(tenantId, customer.id)
+        .catch((err) => this.logger.warn(`Recording the contact's answer to a reminder failed: ${(err as Error).message}`));
     }
     const wait = this.replyDelaySeconds(settings);
     const drawn = this.drawnDelaySeconds(settings);
@@ -869,6 +877,12 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
       await this.replyDrafts
         .managerWrote(tenantId, conversation.id)
         .catch((err) => this.logger.warn(`Dropping the held draft of ${conversation.id} failed: ${(err as Error).message}`));
+    }
+    // A reminder not yet sent is dropped too: the conversation is the manager's (stage 7).
+    if (profileRunner(settings.profile)?.followUps) {
+      await this.followUps
+        .managerWrote(tenantId, conversation.id)
+        .catch((err) => this.logger.warn(`Dropping the reminder of ${conversation.id} failed: ${(err as Error).message}`));
     }
   }
 

@@ -49,6 +49,11 @@ export interface AgentTurnInput {
    * words for the guard. Only the agency profile reads it.
    */
   earlierTeamFeedback?: string[];
+  /**
+   * A reminder (stage 7): the contact hasn't answered the agent's last message, sent at `quietSince`, and wrote nothing
+   * new. The agent writes one short reminder or stays silent. Only the agency profile reads it.
+   */
+  followUp?: { quietSince: Date };
   now?: Date;
 }
 

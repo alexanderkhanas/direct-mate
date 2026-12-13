@@ -20,6 +20,21 @@ const HTTPS_URL = z.string().trim().max(300).regex(/^https:\/\/\S+$/, 'an https:
 const HH_MM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'HH:MM');
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 
+/** A reminder to a quiet lead (stage 7): at most this many hours after the agent's message, and these hours by default. */
+export const FOLLOW_UP_MAX_AFTER_HOURS = 20;
+export const FOLLOW_UP_FROM = '10:00';
+export const FOLLOW_UP_TO = '20:00';
+
+/** The reminder hours: `from` at least an hour before `to`, both HH:MM. */
+function followUpHoursValid(from: string, to: string): boolean {
+  return minutesOf(to) - minutesOf(from) >= 60;
+}
+
+function minutesOf(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+}
+
 /** Banned phrases a store may allow because its managers do say them. Russisms stay banned. */
 export const ALLOWABLE_STYLE_RULES = BANNED_PHRASES.map((r) => r.id) as [string, ...string[]];
 export const DEFAULT_QUESTIONS_PER_MESSAGE = 2;
@@ -127,6 +142,17 @@ export const agencyConfigSchema = z
           .optional(),
         /** How long the agent stays out of a chat after a manager's message there (stage 3b). Default 6. */
         managerPauseHours: z.number().int().min(1).max(168).optional(),
+        /**
+         * One reminder to a lead who stopped answering (stage 7, `FollowUpsService`): `afterHours` after the agent's
+         * last message, only between `from` and `to` store time (10:00–20:00 when absent). Absent: no reminders.
+         */
+        followUp: z
+          .strictObject({
+            afterHours: z.number().int().min(1).max(FOLLOW_UP_MAX_AFTER_HOURS),
+            from: HH_MM.optional(),
+            to: HH_MM.optional(),
+          })
+          .optional(),
       })
       .optional(),
   })
@@ -165,6 +191,15 @@ export const agencyConfigSchema = z
         code: 'custom',
         path: ['engagement', 'replyDelayMinutes', 'max'],
         message: 'replyDelayMinutes.min must not be above max',
+        params: { order: true },
+      });
+    }
+    const followUp = config.engagement?.followUp;
+    if (followUp && !followUpHoursValid(followUp.from ?? FOLLOW_UP_FROM, followUp.to ?? FOLLOW_UP_TO)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['engagement', 'followUp', 'to'],
+        message: 'followUp.from must be at least an hour before followUp.to',
         params: { order: true },
       });
     }
@@ -343,6 +378,31 @@ export function drawReplyDelaySeconds(range: { min: number; max: number }, rando
   const low = range.min * 60;
   const high = range.max * 60;
   return low + Math.floor(random() * (high - low + 1));
+}
+
+/** A store's reminder setting (stage 7), with the hours filled in. */
+export interface FollowUpSetting {
+  afterHours: number;
+  from: string;
+  to: string;
+}
+
+/**
+ * `engagement.followUp` read straight from a stored config, like `replyDelayRangeOf`: the 10-minute check reads every
+ * agency store's. Null when it isn't set or isn't valid: no reminders. The hours default to 10:00–20:00.
+ */
+export function followUpOf(raw: unknown): FollowUpSetting | null {
+  const value = engagementField(raw, 'followUp');
+  if (!value || typeof value !== 'object') return null;
+  const { afterHours, from, to } = value as { afterHours?: unknown; from?: unknown; to?: unknown };
+  if (typeof afterHours !== 'number' || !Number.isInteger(afterHours)) return null;
+  if (afterHours < 1 || afterHours > FOLLOW_UP_MAX_AFTER_HOURS) return null;
+  const time = (v: unknown, fallback: string): string | null =>
+    v === undefined ? fallback : typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null;
+  const start = time(from, FOLLOW_UP_FROM);
+  const end = time(to, FOLLOW_UP_TO);
+  if (!start || !end || !followUpHoursValid(start, end)) return null;
+  return { afterHours, from: start, to: end };
 }
 
 /** The agent's pause after a manager's message, when the store sets none (stage 3b). */

@@ -20,7 +20,9 @@ import { findService, type AgencyConfig } from './agency-config';
 export const STAY_SILENT_TOOL = 'stay_silent';
 
 /** Why the agent sends nothing, as it says it (`silent_reason` in the trace). */
-export const SILENCE_REASONS = ['team', 'personal', 'no_words', 'spam'] as const;
+export const SILENCE_REASONS = ['team', 'personal', 'no_words', 'spam', 'no_reminder'] as const;
+/** A reminder turn (stage 7) where nothing waits on the contact: the agent sends no reminder. */
+export const NO_REMINDER = 'no_reminder';
 
 /**
  * The only reasons the agency agent may hand off for. `complaint` is a silent handoff (stage 3e): the runner sends the
@@ -369,8 +371,8 @@ export function staySilentTool() {
     description:
       "Send nothing: the message isn't for you. The agency's team, actors or partners talking about work (team); " +
       'friends, memes or small talk (personal); a reaction, sticker, emoji or mention with nothing to answer ' +
-      "(no_words); spam, scams or another business's bot (spam). A current client is answered, never silenced. It " +
-      'ends the turn: write nothing with it.',
+      "(no_words); spam, scams or another business's bot (spam). A current client is answered, never silenced. On a " +
+      'reminder turn, when nothing waits on the contact (no_reminder). It ends the turn: write nothing with it.',
     inputSchema: z.object({ reason: z.enum(SILENCE_REASONS) }),
     execute: async ({ reason }) => ({ ok: true, silent: { reason } }),
   });

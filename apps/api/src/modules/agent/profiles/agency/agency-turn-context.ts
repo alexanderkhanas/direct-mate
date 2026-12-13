@@ -125,6 +125,8 @@ export function buildAgencyTurnContext(opts: {
   review?: { draft: string; feedback: string[] } | null;
   /** Hybrid mode: what the team said about earlier drafts in this conversation, oldest first. */
   earlierFeedback?: string[];
+  /** A reminder turn (stage 7): when the agent's unanswered message went. */
+  followUp?: { quietSince: Date } | null;
 }): string {
   const { brief, earlier, config } = opts;
   const date = (d: Date | null) => dayOf(d, opts.timezone);
@@ -159,8 +161,22 @@ export function buildAgencyTurnContext(opts: {
   if (opts.team) lines.push(...teamLines(opts.team, date));
   for (const note of opts.notes) lines.push(`- ${note}`);
   if (opts.earlierFeedback?.length) lines.push(earlierFeedbackLine(opts.earlierFeedback));
+  if (opts.followUp) lines.push(followUpLine(opts.followUp.quietSince, opts.now, opts.timezone));
   if (opts.review) lines.push(...reviewLines(opts.review));
   return lines.join('\n');
+}
+
+/**
+ * A reminder turn (stage 7): nothing new from the contact, so the agent is told why it runs and what the turn is for.
+ * The rules are the prompt's «Reminding a quiet contact».
+ */
+function followUpLine(quietSince: Date, now: Date, timezone: string): string {
+  const hours = Math.max(1, Math.round((now.getTime() - quietSince.getTime()) / 3_600_000));
+  return (
+    `- This turn is a reminder. The contact hasn't answered your last message (${localTime(quietSince, timezone)}, ` +
+    `about ${hours} h ago) and wrote nothing new. Follow «Reminding a quiet contact»: one short message that picks up ` +
+    'where you left off, or stay_silent with reason no_reminder.'
+  );
 }
 
 /**

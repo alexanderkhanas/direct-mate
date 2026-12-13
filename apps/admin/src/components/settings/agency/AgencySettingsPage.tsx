@@ -14,7 +14,7 @@ import { AgencyBanners, AgencySaveBar, AgencyTestChat, TryAgentButton } from './
 import { ServicesCard } from './ServicesCard';
 import { CampaignsCard, CitiesCard, NotOfferedCard } from './OfferCards';
 import { CallsCard, LinksCard, QuestionsCard } from './ConversationCards';
-import { AnnounceAiCard, ManagerPauseCard, ReplyDelayCard, ReplyRangeCard, StyleCard } from './ReplyCards';
+import { AnnounceAiCard, FollowUpCard, ManagerPauseCard, ReplyDelayCard, ReplyRangeCard, StyleCard } from './ReplyCards';
 import { HiringCard, QuietCard } from './ContactCards';
 import { AgencyNotesCard, HandoffLineCard, WelcomeLineCard } from './StoreTextCards';
 import { DirectExamples, SuggestionNotice } from './DirectSuggestions';
@@ -312,6 +312,7 @@ function SectionCards({ id, settings }: { id: SectionId; settings: TenantSetting
           <LinksCard {...card} />
           <ReplyDelayCard {...card} />
           <ReplyRangeCard {...card} />
+          <FollowUpCard {...card} />
         </>
       );
     case 'knowledge':

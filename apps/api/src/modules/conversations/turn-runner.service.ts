@@ -35,6 +35,7 @@ import { ContentQuestionsService } from '../channels/instagram/content-questions
 import { TeamQuestionsService } from '../team-questions/team-questions.service';
 import { ReplyDraftsService, type ClaimedDraft, type CreatedDraft } from '../reply-drafts/reply-drafts.service';
 import { clockTime, extraLines } from '../reply-drafts/reply-drafts-text';
+import { FollowUpsService, type PendingFollowUp } from '../follow-ups/follow-ups.service';
 import { ConversationsService } from './conversations.service';
 import { ConversationTracesService } from './conversation-traces.service';
 import { HistoryBuilder } from './history.builder';
@@ -92,6 +93,8 @@ interface HeldOutcome {
   focusMediaId: string | null;
   engagement: EngagementDecision | null;
   relaying: Array<{ id: string; number: number }>;
+  /** The reminder the draft is (stage 7): marked sent when the draft goes out. Absent in drafts from before it. */
+  followUpId?: string | null;
 }
 
 export interface OutgoingMessage {
@@ -168,6 +171,11 @@ export interface TurnRunResult {
 
 /** Why a turn that failed before the agency agent's first reply in the conversation sent nothing. */
 export const FAILED_BEFORE_REPLY = 'failed_before_reply';
+/**
+ * Why a reminder turn (stage 7) sent nothing though it didn't choose silence: it failed or wanted a handoff. Nothing
+ * goes to a contact who wrote nothing new, not even a handoff line.
+ */
+export const REMINDER_FAILED = 'reminder_failed';
 /**
  * Failures that, for a profile with `engagement`, are silence until the agent has replied in the conversation: the
  * contact may not be a lead at all, so «передаю менеджеру» to them is worse than no reply.
@@ -263,6 +271,7 @@ export class TurnRunner {
     private readonly engagement: EngagementService,
     private readonly teamQuestions: TeamQuestionsService,
     private readonly replyDrafts: ReplyDraftsService,
+    private readonly followUps: FollowUpsService,
   ) {}
 
   async run(input: TurnRunInput): Promise<TurnRunResult> {
@@ -280,6 +289,8 @@ export class TurnRunner {
     let firstReply = false;
     let newConversation = false;
     let engagement: EngagementDecision | null = null;
+    // A reminder to a contact who stopped answering (stage 7): what the turn is for, and settled with how it ended.
+    let reminding: PendingFollowUp | null = null;
     try {
       conversation = await this.loadConversation(input);
       settings = await this.storeSettings.load(input.tenantId);
@@ -344,7 +355,18 @@ export class TurnRunner {
       // isn't the last one (the agent's own «уточню в команди» is). A shop makes no query for it.
       const relaying = runner?.teamQuestions ? await this.teamQuestions.unrelayed(input.tenantId, conversation.id) : [];
       const lastSaid = [...history].reverse().find((e) => e.role !== 'note');
-      if (lastSaid?.role !== 'customer' && relaying.length === 0) return this.skipped('nothing_to_answer', traceId);
+      // A reminder (stage 7) runs for the same reason: the agent's message is the last one, and nothing new came. One
+      // the contact overtook is no longer needed; a dry run (the store went back to learning) sends none.
+      const followUp =
+        runner?.followUps && input.mode !== 'dry_run'
+          ? await this.followUps.pending(input.tenantId, conversation.id, !!input.revise)
+          : null;
+      if (followUp && lastSaid?.role === 'customer') {
+        await this.followUps.settle(followUp.id, { status: 'cancelled', reason: 'contact_wrote' });
+      } else {
+        reminding = followUp;
+      }
+      if (lastSaid?.role !== 'customer' && relaying.length === 0 && !reminding) return this.skipped('nothing_to_answer', traceId);
 
       // Whom the agent answers at all, decided in code before the model (the agency): silence is the default. Not
       // asked again for a rework: the team read the draft and wants a reply.
@@ -359,7 +381,10 @@ export class TurnRunner {
           settings,
         });
         if (!engagement.answer) {
-          return await this.silentByRules(input, conversation, settings, history, startedAt, traceId, engagement);
+          return await this.afterFollowUp(
+            reminding,
+            await this.silentByRules(input, conversation, settings, history, startedAt, traceId, engagement, reminding),
+          );
         }
       }
 
@@ -416,6 +441,7 @@ export class TurnRunner {
         ...(canAskTeam !== undefined && { canAskTeam }),
         ...(revision && { teamFeedback: { draft: revision.reply, feedback: revision.feedback } }),
         ...(earlierFeedback.length > 0 && { earlierTeamFeedback: earlierFeedback }),
+        ...(reminding && { followUp: { quietSince: reminding.quietSince } }),
       });
 
       if (input.supersede && (await this.hasNewerInbound(conversation.id, startedAt))) {
@@ -435,8 +461,11 @@ export class TurnRunner {
 
       // The agent chose to send nothing: no welcome line, no messages, no effects, no handoff. Traced with its reason.
       if (agentResult.silence) {
-        await this.writeTrace(input, conversation, history, startedAt, traceId, agentResult, [], null, null, null, { engagement });
-        return {
+        await this.writeTrace(input, conversation, history, startedAt, traceId, agentResult, [], null, null, null, {
+          engagement,
+          followUp: reminding,
+        });
+        return await this.afterFollowUp(reminding, {
           status: 'silent',
           silentReason: agentResult.silence.reason,
           messages: [],
@@ -445,7 +474,7 @@ export class TurnRunner {
           agent: agentResult,
           traceId,
           ...engagementOf(engagement),
-        };
+        });
       }
 
       // The agent asked its team and waits for the answer (stage 3f): `finish` commits the question (with a brief or a
@@ -459,6 +488,7 @@ export class TurnRunner {
         focusMediaId: built.focusMediaId,
         engagement,
         relaying,
+        followUp: reminding,
         ...(agentResult.waiting && { waiting: agentResult.waiting }),
       });
       // A conversation the bot took on counts toward the plan (and ends a trial at its limit).
@@ -467,18 +497,22 @@ export class TurnRunner {
           this.logger.warn(`Counting the conversation failed: ${(e as Error).message}`),
         );
       }
-      return result;
+      return await this.afterFollowUp(reminding, result);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error(`Turn failed for conversation ${input.conversationId}: ${message}`);
       if (!conversation) throw err;
-      return this.finish(input, conversation, settings, history, startedAt, traceId, {
-        reply: null,
-        handoff: { reason: 'runner_error', summaryForManager: null },
-        firstReply,
-        error: message,
-        engagement,
-      });
+      return this.afterFollowUp(
+        reminding,
+        await this.finish(input, conversation, settings, history, startedAt, traceId, {
+          reply: null,
+          handoff: { reason: 'runner_error', summaryForManager: null },
+          firstReply,
+          error: message,
+          engagement,
+          followUp: reminding,
+        }),
+      );
     } finally {
       await this.releaseLease(input.conversationId);
     }
@@ -496,11 +530,13 @@ export class TurnRunner {
     startedAt: Date,
     traceId: string,
     decision: EngagementDecision,
+    followUp: PendingFollowUp | null = null,
   ): Promise<TurnRunResult> {
     const silentReason = decision.silentReason ?? decision.rule;
     await this.writeTrace(input, conversation, history, startedAt, traceId, null, [], null, null, null, {
       silentReason,
       engagement: decision,
+      followUp,
     });
     if (input.mode === 'live') {
       const turn = {
@@ -547,7 +583,8 @@ export class TurnRunner {
 
   /**
    * Nothing sent, nothing committed; the trace keeps the error and the handoff reason, and we get a notice. Not for
-   * the rate limit: a contact who writes that much is nothing of ours to fix.
+   * the rate limit: a contact who writes that much is nothing of ours to fix. A reminder turn (stage 7) that failed or
+   * wanted a handoff ends the same way, as `reminder_failed`, without the notice: nothing new came from the contact.
    */
   private async silentFailure(
     input: TurnRunInput,
@@ -555,10 +592,20 @@ export class TurnRunner {
     history: AgentHistoryEntry[],
     startedAt: Date,
     traceId: string,
-    outcome: { agentResult?: AgentTurnResult; error?: string; engagement?: EngagementDecision | null },
+    outcome: {
+      agentResult?: AgentTurnResult;
+      error?: string;
+      engagement?: EngagementDecision | null;
+      followUp?: PendingFollowUp | null;
+    },
     handoff: TurnHandoff,
   ): Promise<TurnRunResult> {
-    this.logger.warn(`Turn ${traceId} failed before the agent's first reply (${handoff.reason}): silent`);
+    const silentReason = outcome.followUp ? REMINDER_FAILED : FAILED_BEFORE_REPLY;
+    this.logger.warn(
+      outcome.followUp
+        ? `Reminder turn ${traceId} ended in ${handoff.reason}: nothing sent`
+        : `Turn ${traceId} failed before the agent's first reply (${handoff.reason}): silent`,
+    );
     await this.writeTrace(
       input,
       conversation,
@@ -570,16 +617,16 @@ export class TurnRunner {
       handoff,
       null,
       outcome.error ?? null,
-      { silentReason: FAILED_BEFORE_REPLY, engagement: outcome.engagement },
+      { silentReason, engagement: outcome.engagement, followUp: outcome.followUp },
     );
-    if (handoff.reason !== 'rate_limited') {
+    if (handoff.reason !== 'rate_limited' && !outcome.followUp) {
       void this.engagement
         .noticeFailure({ tenantId: input.tenantId, conversationId: conversation.id, reason: handoff.reason })
         .catch((err) => this.logger.warn(`The failure notice failed: ${(err as Error).message}`));
     }
     return {
       status: 'silent',
-      silentReason: FAILED_BEFORE_REPLY,
+      silentReason,
       messages: [],
       handoff: null,
       committed: { orderId: null, paymentDetailsSent: false },
@@ -587,6 +634,34 @@ export class TurnRunner {
       traceId,
       ...engagementOf(outcome.engagement),
     };
+  }
+
+  /**
+   * A reminder turn's end, kept on its row (stage 7): sent, drafted for the team, silent (the agent saw nothing to
+   * remind about), failed (nothing was sent) or cancelled (the turn didn't run). A busy or superseded turn leaves it:
+   * the next turn, or the contact's message, decides.
+   */
+  private async afterFollowUp(followUp: PendingFollowUp | null, result: TurnRunResult): Promise<TurnRunResult> {
+    if (!followUp) return result;
+    const { traceId } = result;
+    const settled =
+      result.status === 'replied'
+        ? { status: 'sent' as const, traceId }
+        : result.status === 'drafted'
+          ? { status: 'drafted' as const, traceId, draftId: result.draft?.id ?? null }
+          : result.status === 'silent'
+            ? { status: result.silentReason === REMINDER_FAILED ? ('failed' as const) : ('silent' as const), reason: result.silentReason ?? null, traceId }
+            : result.status === 'handed_off'
+              ? { status: 'failed' as const, reason: result.handoff?.reason ?? null, traceId }
+              : result.status === 'skipped'
+                ? { status: 'cancelled' as const, reason: result.skipReason ?? null }
+                : null;
+    if (settled) {
+      await this.followUps
+        .settle(followUp.id, settled)
+        .catch((err) => this.logger.warn(`Recording reminder ${followUp.id} failed: ${(err as Error).message}`));
+    }
+    return result;
   }
 
   /** Commit effects, compose and save the messages, notify, trace. */
@@ -613,6 +688,8 @@ export class TurnRunner {
       waiting?: AgentSilence;
       /** An approved draft being committed (`sendDraft`): its own trace holds the agent's steps and usage. */
       fromDraft?: { id: string; approvedBy: string | null; round: number; traceId: string | null };
+      /** A reminder turn (stage 7): it sends the reminder or nothing at all. */
+      followUp?: PendingFollowUp | null;
     },
   ): Promise<TurnRunResult> {
     let { reply, handoff } = outcome;
@@ -636,6 +713,10 @@ export class TurnRunner {
         { engagement: outcome.engagement },
       );
       return this.skipped('paused', traceId);
+    }
+    // A reminder turn that failed or wants a person sends nothing: the contact wrote nothing new to hand off for.
+    if (handoff && outcome.followUp) {
+      return this.silentFailure(input, conversation, history, startedAt, traceId, outcome, handoff);
     }
     // Before anything is committed: a failure before the agency agent's first reply here sends nothing at all.
     if (await this.failsSilently(input, conversation, settings, handoff)) {
@@ -795,7 +876,10 @@ export class TurnRunner {
       break;
     }
     // Nothing else was committed for the agency before its lead, its question or its message to the team: a failed
-    // commit before its first reply is silence too.
+    // commit before its first reply is silence too, and so is any failed commit of a reminder turn.
+    if (handoff && outcome.followUp) {
+      return this.silentFailure(input, conversation, history, startedAt, traceId, outcome, handoff);
+    }
     if (handoff && COMMIT_FAILURES.has(handoff.reason) && (await this.failsSilently(input, conversation, settings, handoff))) {
       return this.silentFailure(input, conversation, history, startedAt, traceId, outcome, handoff);
     }
@@ -902,6 +986,7 @@ export class TurnRunner {
           },
         }),
         engagement: outcome.engagement,
+        followUp: outcome.followUp,
         ...((teamAsked || committed.teamAnswersRelayed || teamTold) && {
           teamQuestions: {
             ...(teamAsked && { asked: teamAsked }),
@@ -989,6 +1074,7 @@ export class TurnRunner {
       focusMediaId?: string | null;
       engagement?: EngagementDecision | null;
       relaying?: Array<{ id: string; number: number }>;
+      followUp?: PendingFollowUp | null;
     },
   ): Promise<TurnRunResult> {
     const { reply } = outcome;
@@ -1010,6 +1096,7 @@ export class TurnRunner {
       focusMediaId: outcome.focusMediaId ?? null,
       engagement: outcome.engagement ?? null,
       relaying: outcome.relaying ?? [],
+      followUpId: outcome.followUp?.id ?? null,
     };
     // The store's reply delay: an approved reply doesn't go before it (`engagement.replyDelayMinutes`).
     const range = profileRunner(settings?.profile)?.engagement ? replyDelayRangeOf(settings?.agencyConfig) : null;
@@ -1044,6 +1131,7 @@ export class TurnRunner {
     // no reply: none was kept.
     await this.writeTrace(input, conversation, history, startedAt, traceId, outcome.agentResult, draft ? preview : [], null, null, draft ? null : 'draft_gone', {
       engagement: outcome.engagement,
+      followUp: outcome.followUp,
       ...(draft && { draft: { id: draft.id, round: draft.round } }),
     });
     if (!draft) return { ...this.skipped('draft_gone', traceId), committed };
@@ -1113,6 +1201,12 @@ export class TurnRunner {
         void this.subscriptions.recordConversation(input.tenantId).catch((e) =>
           this.logger.warn(`Counting the conversation failed: ${(e as Error).message}`),
         );
+      }
+      // The reminder the draft was (stage 7) reached the contact.
+      if (stored.followUpId && result.status === 'replied') {
+        await this.followUps
+          .settle(stored.followUpId, { status: 'sent', traceId })
+          .catch((err) => this.logger.warn(`Recording reminder ${stored.followUpId} failed: ${(err as Error).message}`));
       }
       // Not a reply after all: the store was paused meanwhile, or committing it failed and a person took over.
       if (result.status === 'skipped') await this.replyDrafts.delivered(input.tenantId, claimed.id, 'paused');
@@ -1469,6 +1563,8 @@ export class TurnRunner {
       draft?: { id: string; round: number };
       /** An approved draft was committed: who approved it, and the trace of the turn that drafted it. */
       approval?: { draftId: string; by: string | null; round: number; draftTraceId: string | null };
+      /** A reminder turn (stage 7). */
+      followUp?: PendingFollowUp | null;
     } = {},
   ): Promise<void> {
     await this.traces.persistAgentTurn({
@@ -1500,6 +1596,7 @@ export class TurnRunner {
       ...(extra.teamQuestions && { teamQuestions: extra.teamQuestions }),
       ...(extra.draft && { draft: extra.draft }),
       ...(extra.approval && { approval: extra.approval }),
+      ...(extra.followUp && { followUp: { id: extra.followUp.id, quietSince: extra.followUp.quietSince.toISOString() } }),
       history,
       messages,
       agentResult,

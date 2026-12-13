@@ -22,7 +22,10 @@ interface ConversationTrace {
   /** `draft`: the reply was held for the team's approval (hybrid mode); the trace that sends it is a `reply`. */
   decision: 'reply' | 'handoff' | 'create_draft_order' | 'error' | 'silent' | 'draft';
   handoffReason: string | null;
-  /** Why a `silent` turn (the agency agent) sent nothing: team, client_in_work, …, muted, screen_failed, failed_before_reply. */
+  /**
+   * Why a `silent` turn (the agency agent) sent nothing: team, client_in_work, …, muted, screen_failed, failed_before_reply;
+   * on a reminder turn no_reminder (the agent saw nothing to remind about) or reminder_failed.
+   */
   silentReason?: string | null;
   /** The agency agent's engagement rule that decided the turn, answered or silent (stage 3a): muted, …, engaged, screen. */
   engagementRule?: string | null;
@@ -41,6 +44,8 @@ interface ConversationTrace {
     draft?: { id: string; round: number };
     /** Hybrid mode: this trace sent an approved draft; the turn that drafted it is `draftTraceId`. */
     approval?: { draftId: string; by: string | null; round: number; draftTraceId: string | null };
+    /** A reminder turn (stage 7): the contact hadn't answered the agent's message from `quietSince`. */
+    followUp?: { id: string; quietSince: string };
   } | null;
 }
 
@@ -137,6 +142,12 @@ function approvalLine(t: ConversationTrace): string | null {
   return parts.join(' · ');
 }
 
+/** A reminder turn (stage 7): «quiet since 13 Dec 14:02», the agent's message the contact didn't answer. */
+function reminderLine(t: ConversationTrace): string | null {
+  const followUp = t.guardResults?.followUp;
+  return followUp ? `quiet since ${fmtTime(followUp.quietSince)}` : null;
+}
+
 function decisionVariant(d: ConversationTrace['decision']): 'active' | 'closed' | 'default' {
   if (d === 'error') return 'default';
   if (d === 'reply') return 'active';
@@ -184,6 +195,8 @@ function traceToMarkdown(t: ConversationTrace): string {
   if (team) lines.push(`- **team**: ${team}`);
   const approval = approvalLine(t);
   if (approval) lines.push(`- **approval**: ${approval}`);
+  const reminder = reminderLine(t);
+  if (reminder) lines.push(`- **reminder**: ${reminder}`);
   lines.push('');
 
   if (t.inboundMessageText) {
@@ -321,6 +334,12 @@ function TraceCard({ trace, selected, onToggleSelect }: TraceCardProps) {
                 <span className="text-xs text-gray-500">
                   approval:{' '}
                   <span className="font-medium text-gray-700">{approvalLine(trace)}</span>
+                </span>
+              )}
+              {reminderLine(trace) && (
+                <span className="text-xs text-gray-500">
+                  reminder:{' '}
+                  <span className="font-medium text-gray-700">{reminderLine(trace)}</span>
                 </span>
               )}
             </div>

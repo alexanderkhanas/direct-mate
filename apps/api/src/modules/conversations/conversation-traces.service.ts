@@ -52,6 +52,11 @@ export interface PersistAgentTurnInput {
    * and the trace of the turn that drafted it. To `guard_results.approval`.
    */
   approval?: { draftId: string; by: string | null; round: number; draftTraceId: string | null } | null;
+  /**
+   * A reminder turn (stage 7): the contact hadn't answered the agent's message from `quietSince`. To
+   * `guard_results.followUp`, on any decision.
+   */
+  followUp?: { id: string; quietSince: string } | null;
   history: AgentHistoryEntry[];
   messages: Array<{ kind: string; text: string; imageUrls?: string[] }>;
   agentResult: AgentTurnResult | null;
@@ -152,12 +157,14 @@ export class ConversationTracesService {
               ...(engagement && { engagement }),
               ...(input.teamQuestions && { teamQuestions: input.teamQuestions }),
               ...(input.draft && { draft: input.draft }),
+              ...(input.followUp && { followUp: input.followUp }),
             } as any)
-          : engagement || input.approval
+          : engagement || input.approval || input.followUp
             ? ({
                 ...(engagement && { engagement }),
                 ...(input.approval && { approval: input.approval }),
                 ...(input.approval && input.teamQuestions && { teamQuestions: input.teamQuestions }),
+                ...(input.followUp && { followUp: input.followUp }),
               } as any)
             : null,
         model: agent?.model ?? null,

@@ -24,6 +24,7 @@ import { TurnRunner } from './turn-runner.service';
 import { HistoryBuilder } from './history.builder';
 import { MediaContextResolver } from './media-context.resolver';
 import { ReplyDraftsModule } from '../reply-drafts/reply-drafts.module';
+import { FollowUpsModule } from '../follow-ups/follow-ups.module';
 import { EngagementService } from './engagement/engagement.service';
 import { EngagementScreen } from './engagement/engagement-screen';
 import { EngagementController } from './engagement/engagement.controller';
@@ -50,6 +51,7 @@ import { NeverAnswerList } from './engagement/never-answer-list';
     TeamQuestionsModule,
     ContactBackgroundsModule,
     ReplyDraftsModule,
+    FollowUpsModule,
   ],
   controllers: [ConversationsController, ConversationReplyController, EngagementController],
   providers: [

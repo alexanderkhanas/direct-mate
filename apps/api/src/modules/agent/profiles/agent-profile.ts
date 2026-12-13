@@ -116,6 +116,12 @@ export interface ProfileRunner {
    * Telegram (`TurnRunInput.hold`, `ReplyDraftsService`). `StoreConfigService.applyMode` refuses the mode without it.
    */
   approval?: boolean;
+  /**
+   * One reminder to a lead who stopped answering the agent (stage 7, `FollowUpsService`): a 10-minute check marks the
+   * conversation due, and the runner lets that turn through though the agent's message is the last one. A reminder
+   * turn sends nothing but the reminder: no handoff line, no failure.
+   */
+  followUps?: boolean;
 }
 
 const AGENCY_FIRST_REPLY_NOTE =
@@ -139,6 +145,7 @@ const PROFILE_RUNNER = new Map<string, ProfileRunner>([
       announceSwitch: true,
       contactBackgrounds: true,
       approval: true,
+      followUps: true,
     },
   ],
 ]);

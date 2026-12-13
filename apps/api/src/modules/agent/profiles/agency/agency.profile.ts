@@ -87,6 +87,7 @@ export class AgencyProfile implements AgentProfile {
         background,
         review: input.teamFeedback ?? null,
         earlierFeedback: input.earlierTeamFeedback ?? [],
+        followUp: input.followUp ?? null,
         team: {
           canAsk: canAskTeam,
           open: team.open,

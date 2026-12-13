@@ -96,6 +96,8 @@ function setup(opts: {
     earlier?: string[];
     claimed?: { id: string; mode: 'live' | 'demo'; outcome: Record<string, unknown>; approvedBy: string | null; round: number; traceId: string | null };
   };
+  /** A reminder the conversation is due (stage 7): what `FollowUpsService.pending` returns. */
+  followUp?: { id: string; status: 'due' | 'drafted'; quietSince: Date } | null;
 } = {}) {
   const queries: string[] = [];
   const dataSource = {
@@ -214,6 +216,11 @@ function setup(opts: {
     delivered: jest.fn(async (_tenantId: string, _draftId: string, _how: string) => undefined),
   };
 
+  const followUps = {
+    pending: jest.fn(async (_tenantId: string, _conversationId: string, _revising: boolean) => opts.followUp ?? null),
+    settle: jest.fn(async (_id: string, _outcome: Record<string, unknown>) => undefined),
+  };
+
   const runner = new TurnRunner(
     dataSource as never,
     conversations as never,
@@ -235,11 +242,12 @@ function setup(opts: {
     engagement as never,
     teamQuestions as never,
     replyDrafts as never,
+    followUps as never,
   );
   const run = (mode: TurnMode = 'demo', extra: Partial<Parameters<TurnRunner['run']>[0]> = {}) =>
     runner.run({ tenantId: 't1', conversationId: 'c1', mode, source: 'simulator_cli', ...extra });
   const sendDraft = (draftId = 'd1') => runner.sendDraft({ tenantId: 't1', conversationId: 'c1', draftId, source: 'instagram' });
-  return { run, sendDraft, queries, saved, conversations, agent, drafts, telegram, traces, subscriptions, contentMedia, voice, media, order, contentLinks, contentQuestions, leads, engagement, teamQuestions, replyDrafts, history };
+  return { run, sendDraft, queries, saved, conversations, agent, drafts, telegram, traces, subscriptions, contentMedia, voice, media, order, contentLinks, contentQuestions, leads, engagement, teamQuestions, replyDrafts, history, followUps };
 }
 
 describe('TurnRunner: evidence for content links', () => {
@@ -1553,5 +1561,151 @@ describe('TurnRunner.sendDraft: an approved draft goes out (stage 6)', () => {
     expect(result.committed.leadCard).toBe('CARD');
     expect(t.telegram.notifyLead).not.toHaveBeenCalled();
     expect(t.replyDrafts.delivered).toHaveBeenCalledWith('t1', 'd1', 'sent');
+  });
+});
+
+describe('TurnRunner: a reminder to a quiet lead (stage 7)', () => {
+  const AGENCY = { profile: 'agency', welcomeLine: null as string | null };
+  const QUIET_SINCE = new Date('2026-12-13T10:00:00Z');
+  const DUE = { id: 'f1', status: 'due' as const, quietSince: QUIET_SINCE };
+  /** The agent asked and the contact went quiet: the agent's message is the last one. */
+  const QUIET = [
+    { role: 'customer', text: 'Скільки коштує ведення TikTok?' },
+    { role: 'bot', text: 'Від 18 000 грн на місяць. Для якої ніші плануєте ролики?' },
+  ];
+  const REMINDER = agentResult({ reply: 'Підкажіть, будь ласка, для якої ніші плануєте ролики?' });
+
+  it('never asks for a reminder for a shop, nor in a dry run: the agent’s own last message is still nothing to answer', async () => {
+    const shop = setup({ history: QUIET, followUp: DUE });
+    expect((await shop.run('live')).skipReason).toBe('nothing_to_answer');
+    expect(shop.followUps.pending).not.toHaveBeenCalled();
+    const dry = setup({ settings: AGENCY, history: QUIET, followUp: DUE });
+    expect((await dry.run('dry_run')).skipReason).toBe('nothing_to_answer');
+    expect(dry.followUps.pending).not.toHaveBeenCalled();
+    const none = setup({ settings: AGENCY, history: QUIET, followUp: null });
+    expect((await none.run('live')).skipReason).toBe('nothing_to_answer');
+    expect(none.agent.runTurn).not.toHaveBeenCalled();
+  });
+
+  it('runs the turn after its own message when a reminder is due, tells the agent, sends it and records it sent', async () => {
+    const t = setup({ settings: AGENCY, botReplied: true, history: QUIET, followUp: DUE, agent: REMINDER });
+    const result = await t.run('live');
+    expect(t.followUps.pending).toHaveBeenCalledWith('t1', 'c1', false);
+    expect(t.agent.runTurn.mock.calls[0][0]).toMatchObject({ followUp: { quietSince: QUIET_SINCE } });
+    expect(result).toMatchObject({ status: 'replied' });
+    expect(t.saved.map((m) => m.text)).toEqual(['Підкажіть, будь ласка, для якої ніші плануєте ролики?']);
+    expect(t.followUps.settle).toHaveBeenCalledWith('f1', { status: 'sent', traceId: result.traceId });
+    expect(t.traces.persistAgentTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ decision: 'reply', followUp: { id: 'f1', quietSince: QUIET_SINCE.toISOString() } }),
+    );
+  });
+
+  it('drops a reminder the contact overtook: their message is answered as usual', async () => {
+    const t = setup({ settings: AGENCY, botReplied: true, followUp: DUE });
+    await t.run('live');
+    expect(t.followUps.settle).toHaveBeenCalledWith('f1', { status: 'cancelled', reason: 'contact_wrote' });
+    expect(t.agent.runTurn.mock.calls[0][0]).not.toHaveProperty('followUp');
+  });
+
+  it('records the agent’s choice to send none', async () => {
+    const t = setup({
+      settings: AGENCY,
+      botReplied: true,
+      history: QUIET,
+      followUp: DUE,
+      agent: agentResult({ reply: null, silence: { reason: 'no_reminder' } }),
+    });
+    const result = await t.run('live');
+    expect(result).toMatchObject({ status: 'silent', silentReason: 'no_reminder', messages: [] });
+    expect(t.followUps.settle).toHaveBeenCalledWith('f1', { status: 'silent', reason: 'no_reminder', traceId: result.traceId });
+  });
+
+  it('records a reminder the engagement rules silenced (a contact muted since)', async () => {
+    const t = setup({
+      settings: AGENCY,
+      history: QUIET,
+      followUp: DUE,
+      engagement: { answer: false, rule: 'muted', silentReason: 'muted' },
+    });
+    const result = await t.run('live');
+    expect(result.status).toBe('silent');
+    expect(t.followUps.settle).toHaveBeenCalledWith('f1', { status: 'silent', reason: 'muted', traceId: result.traceId });
+    expect(t.traces.persistAgentTurn).toHaveBeenCalledWith(expect.objectContaining({ followUp: { id: 'f1', quietSince: QUIET_SINCE.toISOString() } }));
+  });
+
+  it('sends nothing at all when the reminder turn hands off or fails: no handoff line, no escalation, no notice', async () => {
+    const cases = [
+      agentResult({ reply: 'Передаю колезі.', handoff: { reason: 'lost_context', summaryForManager: null } }),
+      agentResult({ reply: null, handoff: { reason: 'ungrounded_reply', summaryForManager: null } }),
+      new Error('model down'),
+    ];
+    for (const agent of cases) {
+      const t = setup({ settings: AGENCY, botReplied: true, agentReplied: true, history: QUIET, followUp: DUE, agent });
+      const result = await t.run('live');
+      expect(result).toMatchObject({ status: 'silent', silentReason: 'reminder_failed', messages: [], handoff: null });
+      expect(t.saved).toEqual([]);
+      expect(t.conversations.escalate).not.toHaveBeenCalled();
+      expect(t.engagement.noticeFailure).not.toHaveBeenCalled();
+      expect(t.followUps.settle).toHaveBeenCalledWith('f1', { status: 'failed', reason: 'reminder_failed', traceId: result.traceId });
+    }
+  });
+
+  it('sends nothing when a commit in the reminder turn fails', async () => {
+    const t = setup({
+      settings: AGENCY,
+      botReplied: true,
+      agentReplied: true,
+      history: QUIET,
+      followUp: DUE,
+      agent: agentResult({ reply: 'Передали вашу заявку команді.', effects: [{ type: 'submit_lead', briefId: 'b1' }] }),
+      leads: { submit: new Error('db down') },
+    });
+    const result = await t.run('live');
+    expect(result).toMatchObject({ status: 'silent', silentReason: 'reminder_failed' });
+    expect(t.saved).toEqual([]);
+    expect(t.conversations.escalate).not.toHaveBeenCalled();
+  });
+
+  it('holds the reminder as a draft in hybrid mode, carrying the reminder for when it is sent', async () => {
+    const t = setup({ settings: { ...AGENCY, operatingMode: 'hybrid' }, botReplied: true, history: QUIET, followUp: DUE, agent: REMINDER });
+    const result = await t.run('live', { hold: true });
+    expect(result).toMatchObject({ status: 'drafted', draft: { id: 'd1' } });
+    const stored = t.replyDrafts.create.mock.calls[0][0].outcome as { followUpId: string };
+    expect(stored.followUpId).toBe('f1');
+    expect(t.followUps.settle).toHaveBeenCalledWith('f1', { status: 'drafted', traceId: result.traceId, draftId: 'd1' });
+  });
+
+  it('reworks a reminder draft: the drafted reminder is what the turn is for', async () => {
+    const t = setup({
+      settings: { ...AGENCY, operatingMode: 'hybrid' },
+      botReplied: true,
+      history: QUIET,
+      followUp: { ...DUE, status: 'drafted' },
+      agent: REMINDER,
+    });
+    const result = await t.run('live', { hold: true, revise: { draftId: 'd0' } });
+    expect(t.followUps.pending).toHaveBeenCalledWith('t1', 'c1', true);
+    expect(result.status).toBe('drafted');
+    expect(t.agent.runTurn.mock.calls[0][0]).toMatchObject({ followUp: { quietSince: QUIET_SINCE }, teamFeedback: expect.any(Object) });
+  });
+
+  it('records a reminder draft sent once the team approved it', async () => {
+    const t = setup({
+      settings: { ...AGENCY, operatingMode: 'hybrid' },
+      botReplied: true,
+      drafts: {
+        claimed: {
+          id: 'd1',
+          mode: 'live',
+          outcome: { reply: 'Підкажіть, для якої ніші?', agentResult: REMINDER, focusMediaId: null, engagement: null, relaying: [], followUpId: 'f1' },
+          approvedBy: 'Оля',
+          round: 0,
+          traceId: 'trace-of-draft',
+        },
+      },
+    });
+    const result = await t.sendDraft();
+    expect(result.status).toBe('replied');
+    expect(t.followUps.settle).toHaveBeenCalledWith('f1', { status: 'sent', traceId: result.traceId });
   });
 });

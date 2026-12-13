@@ -1,6 +1,6 @@
 import { Input } from '../../ui/Input';
 import { useT } from '../../../i18n';
-import { ALLOWABLE_RULES, fieldId, type AgencyDraft } from './draft';
+import { ALLOWABLE_RULES, fieldId, FOLLOW_UP_HOURS, type AgencyDraft } from './draft';
 import { AgencyCard, Check, ErrorText, Hint, type CardProps } from './parts';
 
 /** «Стиль відповідей»: the longest reply and the call-centre phrases a store may allow. */
@@ -174,6 +174,69 @@ export function ReplyRangeCard({ draft, update, err }: CardProps) {
       </div>
       {/* One line under the row: the boxes are too narrow for a message. */}
       {rangeError && <ErrorText>{rangeError}</ErrorText>}
+    </AgencyCard>
+  );
+}
+
+/**
+ * «Нагадати, якщо клієнт замовк» (`engagement.followUp`, stage 7): after how many hours without an answer to the AI
+ * agent's message it reminds once, and the hours it may do so in (10:00–20:00 unless changed). «через» empty: no
+ * reminders.
+ */
+export function FollowUpCard({ draft, update, err }: CardProps) {
+  const { t } = useT();
+  const followUp = draft.engagement?.followUp;
+  const change = (patch: Partial<NonNullable<AgencyDraft['engagement']>['followUp']>) =>
+    update((d) => {
+      const now = d.engagement?.followUp ?? { afterHours: '', from: '', to: '' };
+      d.engagement = { ...(d.engagement ?? {}), followUp: { ...now, ...patch } };
+    });
+  const hoursError = err('engagement.followUp.from') ?? err('engagement.followUp.to');
+  const time = (end: 'from' | 'to', label: string) => {
+    const path = `engagement.followUp.${end}`;
+    return (
+      <>
+        <span className="pt-2 text-sm text-gray-500">{label}</span>
+        <div className="w-36">
+          <Input
+            id={fieldId(path)}
+            aria-label={`${t('agency.follow_up_title')}: ${label}`}
+            type="time"
+            value={followUp?.[end] || FOLLOW_UP_HOURS[end]}
+            aria-invalid={!!err(path)}
+            onChange={(e) => change({ [end]: e.target.value })}
+          />
+        </div>
+      </>
+    );
+  };
+  return (
+    <AgencyCard title={t('agency.follow_up_title')} description={t('agency.follow_up_desc')}>
+      <div className="flex flex-wrap items-start gap-2">
+        <span className="pt-2 text-sm text-gray-500">{t('agency.follow_up_after')}</span>
+        <div className="w-24">
+          <Input
+            id={fieldId('engagement.followUp.afterHours')}
+            aria-label={`${t('agency.follow_up_title')}: ${t('agency.follow_up_after')}`}
+            placeholder="4"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={20}
+            value={followUp?.afterHours ?? ''}
+            aria-invalid={!!err('engagement.followUp.afterHours')}
+            onChange={(e) => change({ afterHours: e.target.value === '' ? '' : Number(e.target.value) })}
+          />
+        </div>
+        <span className="pt-2 text-sm text-gray-500">{t('agency.unit_hours')}</span>
+      </div>
+      {err('engagement.followUp.afterHours') && <ErrorText>{err('engagement.followUp.afterHours')}</ErrorText>}
+      <div className="flex flex-wrap items-start gap-2">
+        {time('from', t('agency.follow_up_from'))}
+        {time('to', t('agency.follow_up_to'))}
+      </div>
+      {hoursError && <ErrorText>{hoursError}</ErrorText>}
+      <Hint>{t('agency.follow_up_hint')}</Hint>
     </AgencyCard>
   );
 }

@@ -5,6 +5,7 @@ import {
   campaignCodesIn,
   configTexts,
   findService,
+  followUpOf,
   isReadyService,
   drawReplyDelaySeconds,
   managerPauseHoursOf,
@@ -251,6 +252,38 @@ describe('engagement.replyDelayMinutes (stage 6)', () => {
       expect(drawn).toBeGreaterThanOrEqual(0);
       expect(drawn).toBeLessThanOrEqual(60);
     }
+  });
+});
+
+describe('engagement.followUp: a reminder to a quiet lead (stage 7)', () => {
+  const withFollowUp = (followUp: unknown) => {
+    const config = copy();
+    config.engagement = { ...(config.engagement as object), followUp };
+    return config;
+  };
+
+  it('accepts 1–20 whole hours and optional reminder hours at least an hour apart, and is off by default', () => {
+    expect(errorsOf(withFollowUp({ afterHours: 4 }))).toEqual([]);
+    expect(errorsOf(withFollowUp({ afterHours: 1, from: '09:30', to: '21:00' }))).toEqual([]);
+    expect(errorsOf(withFollowUp({ afterHours: 20, from: '18:00' }))).toEqual([]);
+    for (const bad of [{ afterHours: 0 }, { afterHours: 21 }, { afterHours: 2.5 }, {}, { afterHours: 4, from: '9:00' }, { afterHours: 4, to: '24:00' }, { afterHours: 4, every: 'day' }]) {
+      expect(errorsOf(withFollowUp(bad)).some((e) => e.startsWith('engagement.followUp'))).toBe(true);
+    }
+    for (const order of [{ afterHours: 4, from: '20:00', to: '10:00' }, { afterHours: 4, from: '10:00', to: '10:30' }, { afterHours: 4, from: '19:30' }]) {
+      expect(errorsOf(withFollowUp(order))).toEqual(['engagement.followUp.to: followUp.from must be at least an hour before followUp.to']);
+    }
+    expect(demo().engagement?.followUp).toBeUndefined();
+  });
+
+  it('is read straight from a stored config with the hours filled in: null when unset or invalid, even with the rest broken', () => {
+    expect(followUpOf(withFollowUp({ afterHours: 4 }))).toEqual({ afterHours: 4, from: '10:00', to: '20:00' });
+    expect(followUpOf(withFollowUp({ afterHours: 2, from: '09:00', to: '18:00' }))).toEqual({ afterHours: 2, from: '09:00', to: '18:00' });
+    expect(followUpOf({ services: 'broken', engagement: { followUp: { afterHours: 3 } } })).toEqual({ afterHours: 3, from: '10:00', to: '20:00' });
+    for (const bad of [{ afterHours: 0 }, { afterHours: '4' }, { afterHours: 4, from: '20:00', to: '10:00' }, { afterHours: 4, from: 'morning' }, 'soon', null]) {
+      expect(followUpOf(withFollowUp(bad))).toBeNull();
+    }
+    expect(followUpOf(null)).toBeNull();
+    expect(followUpOf(copy())).toBeNull();
   });
 });
 

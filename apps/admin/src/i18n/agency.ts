@@ -183,6 +183,14 @@ const uk = {
   reply_range_from: 'від',
   reply_range_to: 'до',
   unit_hours: 'годин',
+  follow_up_title: 'Нагадати, якщо клієнт замовк',
+  follow_up_desc:
+    'Коли клієнт не відповів на повідомлення AI-агента, той нагадає про себе одним коротким повідомленням і продовжить розмову з того, на чому зупинились. Порожньо: не нагадує.',
+  follow_up_after: 'через',
+  follow_up_from: 'надсилати з',
+  follow_up_to: 'до',
+  follow_up_hint:
+    'Одне нагадування на розмову, лише в ці години й поки Instagram дозволяє написати: до 24 годин від останнього повідомлення клієнта. Не нагадує, коли заявка вже в команди, коли в чаті писав менеджер, а також поточним клієнтам, кандидатам і підрядникам. Коли нагадувати нема про що (розмову завершено, клієнта направили в Telegram), AI-агент промовчить. У гібридному режимі нагадування спершу приходить у Telegram на схвалення.',
   // The contacts with a standing, under the list: they change at once
   quiet_contacts: {
     muted_title: 'Не відповідає',
@@ -360,6 +368,7 @@ const uk = {
     duplicate: '«{value}» уже є вище',
     call_order: 'Кінець має бути пізніше за початок',
     delay_order: '«До» не може бути менше, ніж «від»',
+    follow_up_order: '«До» має бути щонайменше на годину пізніше, ніж «з»',
     choose: 'Оберіть зі списку',
     unknown_keys: 'Невідомі поля: {keys}',
     unknown_service: 'Такої послуги немає',
@@ -615,6 +624,14 @@ const en: typeof uk = {
   reply_range_from: 'from',
   reply_range_to: 'to',
   unit_hours: 'hours',
+  follow_up_title: 'Remind a client who went quiet',
+  follow_up_desc:
+    'When a client hasn’t answered the AI agent’s message, it reminds them once with a short message that picks up where the conversation stopped. Empty: no reminders.',
+  follow_up_after: 'after',
+  follow_up_from: 'send from',
+  follow_up_to: 'to',
+  follow_up_hint:
+    'One reminder per conversation, only within these hours and while Instagram still allows writing: up to 24 hours after the client’s last message. No reminder once the request is with the team, after a manager wrote in the chat, or to current clients, job seekers and vendors. When there is nothing to remind about (the conversation ended, the client was sent to Telegram), the AI agent stays silent. In hybrid mode the reminder goes to Telegram for approval first.',
   quiet_contacts: {
     muted_title: 'Not answered',
     muted_hint: 'Contacts the team told the AI agent in Telegram not to answer, and those on the list above who have written. «Undo» works at once, without «Save».',
@@ -786,6 +803,7 @@ const en: typeof uk = {
     duplicate: '«{value}» is already used above',
     call_order: 'The end must be after the start',
     delay_order: '“To” can’t be less than “from”',
+    follow_up_order: '“To” must be at least an hour after “from”',
     choose: 'Choose from the list',
     unknown_keys: 'Unknown fields: {keys}',
     unknown_service: 'There is no such service',

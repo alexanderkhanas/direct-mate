@@ -146,6 +146,11 @@ export default () => ({
   replyDrafts: {
     workerEnabled: process.env.REPLY_DRAFTS_WORKER_ENABLED !== 'false',
   },
+  // A reminder to a lead who stopped answering the agent (FollowUpsService, stage 7): the 10-minute check that marks
+  // conversations due one. On for the API, the CLI scripts turn it off.
+  followUps: {
+    workerEnabled: process.env.FOLLOW_UPS_WORKER_ENABLED !== 'false',
+  },
   // What happened in an agency store's Direct before the agent joined (ContactBackgroundsService, stage 5a): the model
   // that reads each earlier conversation into a summary. The agent's model unless set.
   contactBackgrounds: {

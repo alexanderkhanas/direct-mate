@@ -18,7 +18,7 @@ export const DEFAULT_SECTION: SectionId = 'launch';
 export const SECTION_PATHS: Record<SectionId, string[]> = {
   launch: [],
   services: ['services', 'campaigns', 'notOffered', 'cities'],
-  conversation: ['qualification', 'style.questionsPerMessage', 'call', 'links', 'engagement.replyDelaySeconds', 'engagement.replyDelayMinutes'],
+  conversation: ['qualification', 'style.questionsPerMessage', 'call', 'links', 'engagement.replyDelaySeconds', 'engagement.replyDelayMinutes', 'engagement.followUp'],
   knowledge: ['style.maxReplyChars', 'style.allowRules', 'style.announceAi'],
   contacts: ['engagement.neverAnswer', 'hiring', 'vendor'],
   team: ['engagement.managerPauseHours'],

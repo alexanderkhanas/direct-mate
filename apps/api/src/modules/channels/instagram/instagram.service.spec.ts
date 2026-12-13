@@ -123,6 +123,10 @@ function setup(opts: {
     reworkEnded: jest.fn(async (_tenantId: string, _draftId: string, _into: string) => undefined),
     cancel: jest.fn(async (_tenantId: string, _draftId: string, _reason: string) => undefined),
   };
+  const followUps = {
+    contactWrote: jest.fn(async (_tenantId: string, _customerId: string) => undefined),
+    managerWrote: jest.fn(async (_tenantId: string, _conversationId: string) => undefined),
+  };
 
   const service = new InstagramService(
     {
@@ -165,6 +169,7 @@ function setup(opts: {
     engagement as never,
     teamQuestions as never,
     replyDrafts as never,
+    followUps as never,
   );
 
   /** Wait for queued intake to finish. */
@@ -197,6 +202,7 @@ function setup(opts: {
     engagement,
     teamQuestions,
     replyDrafts,
+    followUps,
     settle,
     answer,
     timerArms,
@@ -627,6 +633,16 @@ describe('InstagramService echoes', () => {
     expect(withText.conversations.takeover).toHaveBeenCalled();
   });
 
+  it('drops a reminder not yet sent in that chat: the manager has it (stage 7)', async () => {
+    const agency = setup({ profile: 'agency' });
+    await handle(agency, echo({ mid: 'manager-reminder', text: 'Добрий день, це Оля з агенції' }));
+    expect(agency.followUps.managerWrote).toHaveBeenCalledWith('t1', 'conv1');
+
+    const shop = setup();
+    await handle(shop, echo({ mid: 'manager-shop-4', text: 'Це Оля' }));
+    expect(shop.followUps.managerWrote).not.toHaveBeenCalled();
+  });
+
   it('drops a reply held for approval in that chat: the manager answered themselves (stage 6)', async () => {
     const agency = setup({ profile: 'agency', operatingMode: 'hybrid' });
     await handle(agency, echo({ mid: 'manager-hybrid', text: 'Добрий день, це Оля з агенції' }));
@@ -776,3 +792,25 @@ describe('InstagramService: hybrid mode, replies wait for the team (stage 6)', (
   });
 });
 
+
+describe('InstagramService: a reminder to a quiet lead (stage 7)', () => {
+  it('tells the reminders the contact wrote, for an agency store in any mode, never for a shop', async () => {
+    for (const operatingMode of ['active', 'hybrid', 'learning'] as const) {
+      const t = setup({ profile: 'agency', operatingMode });
+      await t.service.handleWebhook(inbound({ mid: 'm1', text: 'Так, для кав’ярні' }));
+      await t.settle();
+      expect(t.followUps.contactWrote).toHaveBeenCalledWith('t1', 'cust1');
+    }
+    const shop = setup();
+    await shop.service.handleWebhook(inbound({ mid: 'm1', text: 'Привіт' }));
+    await shop.settle();
+    expect(shop.followUps.contactWrote).not.toHaveBeenCalled();
+
+    // A failure there never stops the reply timer.
+    const failing = setup({ profile: 'agency' });
+    failing.followUps.contactWrote.mockRejectedValueOnce(new Error('db down'));
+    await failing.service.handleWebhook(inbound({ mid: 'm1', text: 'Привіт' }));
+    await failing.settle();
+    expect(failing.queries.some((q) => q.sql.includes('SET reply_due_at'))).toBe(true);
+  });
+});
