@@ -59,6 +59,13 @@ export const READ_FAILED_TEXT =
 /** An error part-way through: some of it may have been saved, so the team checks before sending it again. */
 export const PROCESSING_FAILED_TEXT =
   '⚠️ Не вдалося обробити відповідь до кінця. Перевірте розмову в адмінці, перш ніж надсилати її ще раз.';
+/**
+ * A plain reply to a question (or its reminder) isn't read as an answer: a teammate's aside would reach the client. The
+ * bot only says how to answer, and nothing is sent or kept.
+ */
+export const PLAIN_REPLY_HINT =
+  'Щоб AI-агент передав це клієнту, напишіть у відповідь на питання: /answer ваш текст. Без /answer повідомлення не ' +
+  'читається, нічого не надіслано.';
 export const SEVERAL_STORES_TEXT =
   'Цей чат підключено до кількох магазинів. Надішліть /answer у відповідь на повідомлення з питанням.';
 export const NOTHING_OPEN_TEXT = 'Відкритих питань від AI-агента зараз немає.';

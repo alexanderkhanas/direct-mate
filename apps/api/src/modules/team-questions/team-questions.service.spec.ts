@@ -7,7 +7,7 @@ import {
   TeamQuestionsService,
 } from './team-questions.service';
 import type { ReaderInput, TeamReading } from './team-message-reader';
-import { noticeText, questionText, READ_FAILED_TEXT, SEVERAL_STORES_TEXT, USAGE_TEXT } from './team-questions-text';
+import { PLAIN_REPLY_HINT, noticeText, questionText, READ_FAILED_TEXT, SEVERAL_STORES_TEXT, USAGE_TEXT } from './team-questions-text';
 import { factLine, TEAM_HEADING } from './notes-facts';
 
 const T = 't1';
@@ -196,6 +196,7 @@ function setup(opts: Options = {}) {
   const dataSource = { query, transaction: jest.fn(async (work: (m: { query: typeof query }) => unknown) => work({ query })) };
   const telegram = {
     onCommand: jest.fn(),
+    onReply: jest.fn(),
     tenantsOfChat: jest.fn(async (_chatId: string) =>
       (opts.stores ?? [{ tenant_id: T, agent_profile: 'agency' }]).map((r) => ({ tenantId: r.tenant_id, agentProfile: r.agent_profile })),
     ),
@@ -443,6 +444,23 @@ describe('TeamQuestionsService: the command', () => {
     const t = setup();
     t.service.onModuleInit();
     expect(t.telegram.onCommand).toHaveBeenCalledWith('answer', expect.any(Function), ANSWER_COMMAND.description);
+  });
+
+  it('answers a plain reply to a question only with how to answer: nothing is read, sent or kept', async () => {
+    const t = setup({ replied: { id: 'q12', tenant_id: T } });
+    t.service.onModuleInit();
+    expect(t.telegram.onReply).toHaveBeenCalledWith(expect.any(Function));
+    const reply = { chatId: '111', messageId: 9, replyToMessageId: 501, text: 'так, приїдемо о 9', by: 'Оля' };
+    expect(await t.service.plainReply(reply)).toEqual({ answer: PLAIN_REPLY_HINT });
+    expect(t.find('SELECT id, tenant_id FROM team_questions')[0].params).toEqual([[T], JSON.stringify([{ chatId: '111', messageId: 501 }])]);
+    expect(t.reader.read).not.toHaveBeenCalled();
+    expect(t.queries.some((q) => /^(UPDATE|INSERT|DELETE)/.test(q.sql))).toBe(false);
+    expect(PLAIN_REPLY_HINT).toContain('/answer ваш текст');
+
+    // A reply to anything else (a draft card), or in a chat of no agency store, is someone else's.
+    expect(await setup({ replied: null }).service.plainReply(reply)).toBeNull();
+    const shop = setup({ stores: [{ tenant_id: T, agent_profile: 'shop' }], replied: { id: 'q12', tenant_id: T } });
+    expect(await shop.service.plainReply(reply)).toBeNull();
   });
 
   it('answers only a chat connected to a store whose agent asks its team', async () => {

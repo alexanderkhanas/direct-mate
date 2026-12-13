@@ -6,7 +6,12 @@ import { ConversationStatus, MessageRole } from '@direct-mate/shared';
 import { returnedRows } from '../../common/db';
 import { profileRunner } from '../agent/profiles/agent-profile';
 import { usernameKey } from '../conversations/engagement/engagement-rules';
-import { TelegramService, type SentTelegramMessage, type TelegramCommand } from '../notifications/telegram.service';
+import {
+  TelegramService,
+  type SentTelegramMessage,
+  type TelegramCommand,
+  type TelegramReply,
+} from '../notifications/telegram.service';
 import type { TeamFactScope } from './entities/team-fact.entity';
 import type { TeamQuestionAbout, TeamQuestionMessage, TeamQuestionStatus } from './entities/team-question.entity';
 import { leadingNumber, namesContact, scopeFor, type ContactIdentity } from './team-answer-rules';
@@ -30,6 +35,7 @@ import {
   SEVERAL_STORES_TEXT,
   unclearText,
   USAGE_TEXT,
+  PLAIN_REPLY_HINT,
   whichQuestionText,
   type QuestionCopy,
 } from './team-questions-text';
@@ -288,9 +294,13 @@ export class TeamQuestionsService implements OnModuleInit {
     private readonly config: ConfigService,
   ) {}
 
-  /** «/answer», with its line in the bot's menu (`TelegramService` registers the menu at startup). */
+  /**
+   * «/answer», with its line in the bot's menu (`TelegramService` registers the menu at startup), and the hint for a
+   * plain reply to a question.
+   */
   onModuleInit(): void {
     this.telegram.onCommand(ANSWER_COMMAND.command, (command) => this.answerCommand(command), ANSWER_COMMAND.description);
+    this.telegram.onReply((reply) => this.plainReply(reply));
   }
 
   // ─── The agent and the runner ──────────────────────────────────
@@ -496,6 +506,18 @@ export class TeamQuestionsService implements OnModuleInit {
       tenantId = stores[0];
     }
     return (await this.answerFromTeam({ tenantId, text: command.text, mode: 'live', questionId })).reply;
+  }
+
+  /**
+   * A plain reply (no /answer) to one of a question's messages, the question or a reminder: not an answer, since only
+   * /answer is read (the owner's choice: a teammate's aside in reply mustn't reach the client). The bot says how to
+   * answer and nothing else happens. Null for a reply to anything else, which another handler may own (a draft card).
+   */
+  async plainReply(reply: TelegramReply): Promise<{ answer: string } | null> {
+    const stores = await this.storesOfChat(reply.chatId);
+    if (stores.length === 0) return null;
+    const question = await this.questionByMessage(stores, { chatId: reply.chatId, messageId: reply.replyToMessageId });
+    return question ? { answer: PLAIN_REPLY_HINT } : null;
   }
 
   /**
