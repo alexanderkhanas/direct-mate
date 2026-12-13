@@ -25,7 +25,7 @@ Since stage 3e (the owner's call, 5 Dec 2026) current clients are answered after
 - The agent can pick up chats already in progress. At go-live it drafts replies for leads who are waiting, and we check the drafts before anything is sent.
 - Everything the agency configures is editable in the admin panel. We fill it with mock data first.
 - **Working principle with customers:** we make the decisions ourselves and give them options to choose from, instead of asking open-ended questions. No questionnaire: we prefill their configuration, show the working agent, and they correct it.
-- Automatic reminders come later.
+- Automatic reminders come later. **Built in stage 7 (13 Dec 2026):** one reminder to a lead who went quiet, inside Instagram's 24 hours ([stage-7-plan.md](stage-7-plan.md)).
 
 ## 2. Scenarios the agent must handle
 
@@ -343,7 +343,7 @@ Reuses the primitives of `grounding.guard.ts`.
 
 ## 7. Decided for later
 - **Ask the human when context is missing.** Instead of handing the chat off, the agent asks the team in Telegram, saves the answer to the store's knowledge for next time, and replies to the customer once it has it. An agency doesn't need instant replies, so a reply can wait for the answer. Changes the handoff rules for `lost_context` and unanswered questions; its own design and PR. **Built in stage 3c (5 Dec 2026):** the tool `ask_team`, the team's one command `/answer` read by one model call, the answer passed on by the agent's next turn, and what it says kept as a fact for that lead or for the whole store (`team_facts`, a list of its own at first; since 8 Dec 2026 a store-wide answer is a numbered line in the agency's notes, so what the agent knows about the agency is in one place); a reminder at 20 hours and the handover at 24 ([stage-3c-plan.md](stage-3c-plan.md), roadmap «3c»). **Silent since stage 3f (6 Dec 2026):** nothing goes to the contact until the team answers ([stage-3f-plan.md](stage-3f-plan.md)).
-- Automatic reminders inside the 24-hour window, and a team digest of quiet leads.
+- Automatic reminders inside the 24-hour window, and a team digest of quiet leads. **Reminders built in stage 7 (13 Dec 2026):** one per conversation, written by the agent (or none when nothing waits on the contact), only before the brief goes to the team, within the store's reminder hours; a draft for the team in hybrid mode ([stage-7-plan.md](stage-7-plan.md), roadmap «7»). The digest is still for later.
 - Linking stories and reels to services the way content links to products.
 - An agency analytics funnel; rescheduling or cancelling a call by the agent.
 - Approve-before-send as a standing operating mode (the catch-up queue is its first use). **Moved up as stage 6, hybrid mode (10 Dec 2026):** TapTap launches with every reply approved, reworked or stopped by the team in Telegram (roadmap «6»).

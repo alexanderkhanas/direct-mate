@@ -277,6 +277,17 @@ describe('asking the team (stage 3c)', () => {
     expect(implicitChecks(held, {}).find((a) => a.field === 'implicit.answered')).toMatchObject({ pass: true, actual: 'drafted' });
   });
 
+  it('checks how a reminder ended (stage 7), and lets a reminder the agent chose not to send be silent', () => {
+    const sent: TurnOutcome = { ...OUTCOME, followUp: 'sent' };
+    expect(failures({ followUp: 'sent' }, sent)).toEqual([]);
+    expect(failures({ followUp: 'silent' }, sent)).toEqual(['followUp']);
+    expect(failures({ followUp: 'sent' }, OUTCOME)).toEqual(['followUp']);
+    const none: TurnOutcome = { ...OUTCOME, status: 'silent', silentReason: 'no_reminder', messages: [], followUp: 'silent' };
+    expect(failures({ followUp: 'silent' }, none)).toEqual([]);
+    expect(implicitChecks(none, { followUp: 'silent' }).find((a) => a.field === 'implicit.answered')).toMatchObject({ pass: true });
+    expect(implicitChecks(none, { followUp: 'sent' }).find((a) => a.field === 'implicit.answered')).toMatchObject({ pass: false });
+  });
+
   it("accepts a skipped turn when it expects one, or for the team's answer with nothing to pass on", () => {
     const answered = (o: TurnOutcome, e: Parameters<typeof implicitChecks>[1] = {}) =>
       implicitChecks(o, e).find((a) => a.field === 'implicit.answered')!;

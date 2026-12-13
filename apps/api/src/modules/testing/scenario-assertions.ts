@@ -54,6 +54,8 @@ export interface TurnOutcome {
    * on, and the scopes of the facts it kept.
    */
   teamTurn?: { action: string; followUp: boolean; relayed: boolean; kept: Array<{ scope: string }> } | null;
+  /** A reminder turn (stage 7): how the reminder ended, as its row records it. */
+  followUp?: string | null;
 }
 
 export type OutcomeExpect = Pick<
@@ -86,6 +88,7 @@ export type OutcomeExpect = Pick<
   | 'teamAnswer'
   | 'welcome'
   | 'drafted'
+  | 'followUp'
 >;
 
 const list = (v: string | string[] | undefined): string[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
@@ -328,6 +331,7 @@ export function evaluateExpect(expect: OutcomeExpect, o: TurnOutcome): Assertion
   }
   if (expect.skipped !== undefined) push('skipped', (o.status === 'skipped') === expect.skipped, expect.skipped, o.status);
   if (expect.drafted !== undefined) push('drafted', (o.status === 'drafted') === expect.drafted, expect.drafted, o.status);
+  if (expect.followUp !== undefined) push('followUp', o.followUp === expect.followUp, expect.followUp, o.followUp ?? 'no reminder');
   if (expect.teamQuestionAsked !== undefined) {
     const asked = o.teamQuestion ? `№${o.teamQuestion.number}` : 'none';
     push('teamQuestionAsked', !!o.teamQuestion === expect.teamQuestionAsked, expect.teamQuestionAsked, asked);
@@ -368,7 +372,7 @@ const allowed = (statuses: string[]) => `${statuses.slice(0, -1).join(', ')} or 
  */
 export function implicitChecks(o: TurnOutcome, expect: OutcomeExpect): AssertionResult[] {
   const reason = o.handoff?.reason;
-  const silenceOk = expect.silent === true || expect.silentOk === true;
+  const silenceOk = expect.silent === true || expect.silentOk === true || expect.followUp === 'silent';
   const skipOk = expect.skipped === true || (!!o.teamTurn && !o.teamTurn.followUp);
   return [
     {

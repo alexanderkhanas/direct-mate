@@ -20,6 +20,7 @@ The design is in [design.md](design.md). It is built in five stages, one session
 | 5a. The Direct before the agent | Every earlier conversation read once and kept as a summary the screen and the agent use; a contact outside the batch read when they first write; a draft of the agency's settings from the same read | built 6 Dec 2026 (both steps), unit tests pass; awaiting the owner's run of the four new scenarios and a real read in production |
 | 5. Go-live kit | Waiting leads answered after a check; the learning-mode report | not started |
 | 6. Hybrid mode | Every reply goes to the team's Telegram first: sent on approval, reworked from their feedback, or not sent; replies after 2–15 minutes; `/stop` and `/resume`; no prices for clients | built 10 Dec 2026 (four commits), unit tests pass; awaiting the owner's run of the three new scenarios and the agency pack, and a live test on the test store |
+| 7. Reminders | One reminder to a lead who went quiet, inside Instagram's 24 hours; a draft for the team in hybrid mode | built 13 Dec 2026 (three commits), unit tests pass; awaiting the owner's run of the four new scenarios and the agency pack, and a live test on the test store |
 
 ## How to start a stage
 1. Open a fresh session (or brief a sub-agent). Read [design.md](design.md), this file and [code-map.md](code-map.md), which says where the shop agent's code is and what it assumes.
@@ -320,6 +321,23 @@ The owner judged it good enough to move on; these wait for a later pass with one
   4. **The agent must not mention it is an AI.** What the owner saw on `agency-demo` was the welcome line, our fixed AI-assistant line: TapTap's settings (copied to the test store) have «Як AI-агент представляється» on, and each reset of the test store made the contact new, so the line went out again. None of the model's own replies mentioned it. Not a bug: switch it off in Знання й тон (3d). The floor stays: asked sincerely «ви бот?», the agent says it is the agency's AI assistant and offers the team. TapTap to confirm that's acceptable; in hybrid mode they see such a reply before it goes.
   5. **Calls without a calendar:** as now (stage 4).
 
+### 7. Reminders
+- **Why:** an agency's managers remind a lead who stopped answering; the first agency planned the same for the agent (design §7, «automatic reminders inside the 24-hour window»).
+- **Plan:** [stage-7-plan.md](stage-7-plan.md), approved 13 Dec 2026. Decided with the owner: the reminder hours are a setting, 10:00–20:00 by default.
+- **As built, commit 1 (13 Dec 2026): the reminder.**
+  - **Setting:** `flow_config.agency.engagement.followUp: { afterHours, from?, to? }` (`afterHours` 1–20, the hours `HH:MM` at least an hour apart, 10:00–20:00 when absent; off unless set). `followUpOf` reads it without parsing the rest. Admin: «Нагадати, якщо клієнт замовк» in Розмова (`FollowUpCard`), «через … годин», «надсилати з … до …»; the hours are saved only when changed.
+  - **Schema:** migration `1783300000000-FollowUps`: `follow_ups` (one per conversation; `due`, `drafted`, `sent`, `silent`, `cancelled`, `failed`, with `reason`; `quiet_since`, `draft_id`, `trace_id`, `answered_at`; `mode` live/demo). No text.
+  - **The check** (`modules/follow-ups/`, `FollowUpsService`, importing nothing of the engine's): every 10 minutes (`FOLLOW_UPS_WORKER_ENABLED`) `closeNotRun` (a `due` row older than 30 minutes) and `markDueAll`: each store with the setting, a profile with the runner flag `followUps`, active or hybrid, the reply permission, inside its hours in the tenant's timezone; `markDue` claims its conversations in one statement (the conditions in the plan; 30 a day per store) and sets their reply timer.
+  - **Runner:** `FollowUpsService.pending` (a `due` row, or the `drafted` one for a rework) lets the turn through the `nothing_to_answer` gate; `AgentTurnInput.followUp`; a handoff or a failure in a reminder turn is silence (`reminder_failed`, no notice); `afterFollowUp` settles the row from the result; a held reminder stores `followUpId` in the draft's outcome and `sendDraft` marks it sent; `guard_results.followUp` on the trace.
+  - **Agent:** the turn context's reminder line; the prompt's «Reminding a quiet contact» and, in «Working a lead», a contact already in touch with the team elsewhere; `stay_silent`'s `no_reminder`.
+  - **Channel:** a contact's message (`contactWrote`, by contact: cancels a `due` row, marks a `sent` one answered) and a manager's echo (`managerWrote`).
+  - **Admin:** the Trace tab's «reminder: quiet since …».
+  - **Checked:** unit tests (1582: the setting and its reader, the check's stores, hours, cap and SQL, `pending`/`settle`/`contactWrote`/`managerWrote`, the runner's gate, outcomes, silent failures, held reminder and its rework and send, the channel, the agent's context and prompt; the shop untouched). The migration up, down and up. The check's SQL on the local database in a rolled-back transaction: one conversation per exclusion, each left out, and the eligible ones marked with their timers. The card in the browser on `demo-agency` (saved, reloaded, hours in the wrong order refused, emptied; the settings restored by md5).
+- **As built, commit 2 (13 Dec 2026): hybrid mode's card.** `reply_drafts.quiet_since` (migration `1783400000000`): the card reads «🔔 Нагадування», «Клієнт не відповідає з 14:02» (with the day when it wasn't today) and «AI-агент нагадає:» in every state; an approved reminder goes at once (no 2–15 minutes); the team's reminders under it say a reminder waits (`reminderText.earlyFollowUp`, `lateFollowUp`).
+- **As built, commit 3 (13 Dec 2026): simulator and docs.** A turn `followUp: true` (`FollowUpsService.markDueForTest`, demo mode, then the reminder turn, held in a hybrid scenario) and the fact `followUp`; the transcript shows «**Reminder**». Scenarios `demo_agency_reminder_open_question`, `demo_agency_reminder_not_needed`, `demo_agency_reminder_already_in_telegram`, `demo_agency_hybrid_reminder`.
+- **Not verified:** the model's reminders and silences (the four paid scenarios, and one run of the agency pack: the prompt gained two rules); a real reminder on Instagram and a real reminder card in Telegram (on the test store, with the setting at 1 h).
+- **Known:** the save bar names «Контакти» too when the first engagement setting is added to a store with none (an empty never-answer list appears; the reply delay range does the same). A reminder card nobody approves at night expires with Instagram's window.
+
 ## Rolling a tenant out
 1. **We prefill their store** in the admin: services, questions, «що входить» texts and replies, with placeholder prices marked to check. No questionnaire.
 2. **We show them the agent** in the test chat. They correct prices and texts in the admin.
@@ -330,4 +348,4 @@ The owner judged it good enough to move on; these wait for a later pass with one
 TapTap (10 Dec 2026): no calendar; after learning, hybrid mode (stage 6), and active only once the team trusts its drafts.
 
 ## Decided for later
-See design §7: reminders inside the 24-hour window, content linked to services, an agency funnel. (Asking the team when context is missing was built in 3c; approve-before-send became stage 6, hybrid mode.)
+See design §7: a team digest of quiet leads, content linked to services, an agency funnel. (Asking the team when context is missing was built in 3c; approve-before-send became stage 6, hybrid mode; reminders inside the 24-hour window, stage 7.)

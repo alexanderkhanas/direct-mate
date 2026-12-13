@@ -132,6 +132,11 @@ export interface SimulatorTurnExpect {
    * scenario with `hybrid: true`; also a `teamFeedback` turn, whose rework is a draft again).
    */
   drafted?: boolean;
+  /**
+   * A `followUp` turn (stage 7): how the reminder ended, as its row records it: `sent`, `silent` (the agent saw nothing
+   * to remind about) or `drafted` (held for the team's approval). `silent` also allows the silent turn.
+   */
+  followUp?: 'sent' | 'silent' | 'drafted' | 'failed';
   /** What to look for in this turn's reply, in plain words: the reader judges it (shown first among the notes). */
   note?: string;
 
@@ -195,6 +200,13 @@ export interface SimulatorTurn {
    * (`TurnRunner.sendDraft`, demo mode: nothing leaves the system) and the turn's messages are what the contact gets.
    */
   approve?: boolean;
+  /**
+   * Instead of a contact's message, the reminders check found them quiet (stage 7): the conversation is marked due a
+   * reminder (`FollowUpsService.markDueForTest`, demo mode, whatever the store's setting and the clock) and the reminder
+   * turn runs, held in a `hybrid: true` scenario. The agent's message must be the conversation's last; put
+   * `advanceHours` on this turn for the hours that pass.
+   */
+  followUp?: boolean;
   /** The turn comes from a second simulated contact (another customer of the same store): a store fact reaching them. */
   secondContact?: boolean;
   mediaReference?: { mediaId: string; type: string };

@@ -11,6 +11,7 @@ import type { TraceSource } from '../conversations/entities/conversation-trace.e
 import { OrderDraftService } from '../orders/order-draft.service';
 import { LeadBriefService, type LeadBriefView } from '../leads/lead-brief.service';
 import { ReplyDraftsService } from '../reply-drafts/reply-drafts.service';
+import { FollowUpsService } from '../follow-ups/follow-ups.service';
 import { TeamQuestionsService, type TeamAnswerOutcome } from '../team-questions/team-questions.service';
 import { AgentStoreSettingsService } from '../agent/store-settings.service';
 import { draftForModel } from '../agent/tools/order.tools';
@@ -84,6 +85,8 @@ export interface ScenarioTurnLog {
   review?: { feedback?: string; reply?: string; approved?: boolean };
   /** The turn came from the second simulated contact. */
   secondContact?: boolean;
+  /** A reminder turn (stage 7): how the reminder ended (`sent`, `silent`, `drafted`, `failed`). */
+  followUp?: string;
   /** Products the bot offered this turn, with their attributes. */
   shortlist: ShortlistItem[];
   /** The facts the turn expected, checked; one that doesn't match is a flag (where to look first), not a verdict. */
@@ -135,6 +138,7 @@ export class ScenarioRunner {
     private readonly leads: LeadBriefService,
     private readonly teamQuestions: TeamQuestionsService,
     private readonly replyDrafts: ReplyDraftsService,
+    private readonly followUps: FollowUpsService,
   ) {}
 
   async resolveTenantId(tenantIdOrSlug: string): Promise<string> {
@@ -184,6 +188,12 @@ export class ScenarioRunner {
         }
         if (turn.teamFeedback !== undefined || turn.approve) {
           const log = await this.reviewTurn(scenario, index, turn, who, opts, previous);
+          logs.push(log);
+          opts.onTurn?.(log);
+          continue;
+        }
+        if (turn.followUp) {
+          const log = await this.followUpTurn(scenario, index, turn, who, opts, previous);
           logs.push(log);
           opts.onTurn?.(log);
           continue;
@@ -376,6 +386,49 @@ export class ScenarioRunner {
     });
   }
 
+  /**
+   * A reminder (stage 7): the contact went quiet after the agent's message, and the check marks the conversation due one
+   * (demo mode, whatever the store's setting and the clock). The reminder turn runs at once (live, the Instagram poller
+   * would run it), held in a hybrid scenario.
+   */
+  private async followUpTurn(
+    scenario: SimulatorScenario,
+    index: number,
+    turn: SimulatorScenario['turns'][number],
+    who: ScenarioIdentity,
+    opts: { source: TraceSource; modelOverride?: string; catalogPrompt?: 'list' | 'overview' },
+    previous: Map<string, string>,
+  ): Promise<ScenarioTurnLog> {
+    const tenantId = scenario.tenantId;
+    const conversationId = previous.get(who.externalUserId);
+    if (!conversationId) throw new Error(`Turn ${index + 1}: a followUp turn needs an earlier turn from the same contact`);
+    const [row]: Array<{ customer_id: string }> = await this.dataSource.query(
+      `SELECT customer_id FROM conversations WHERE id = $1 AND tenant_id = $2`,
+      [conversationId, tenantId],
+    );
+    const due = await this.followUps.markDueForTest(tenantId, conversationId);
+    if (!due) throw new Error(`Turn ${index + 1}: no reminder to send (the agent's message isn't the last one, or the conversation had one)`);
+    const started = Date.now();
+    const result = await this.turnRunner.run({
+      tenantId,
+      conversationId,
+      mode: 'demo',
+      source: opts.source,
+      modelOverride: opts.modelOverride,
+      catalogPrompt: opts.catalogPrompt,
+      ...(scenario.hybrid && { hold: true }),
+    });
+    return this.turnLog(scenario, index, turn, {
+      conversationId,
+      customerId: row?.customer_id ?? '',
+      message: '(нагадування: клієнт мовчить)',
+      mediaReference: undefined,
+      result,
+      newConversation: false,
+      started,
+    });
+  }
+
   /** One turn's log: what it produced, read back from the database, with its facts checked. */
   private async turnLog(
     scenario: SimulatorScenario,
@@ -449,6 +502,7 @@ export class ScenarioRunner {
       ...(relayed.length > 0 && { relayed }),
       ...(result.draft && { held: { round: result.draft.round, card: result.draft.card } }),
       ...(t.review && { review: t.review }),
+      ...(outcome.followUp && turn.followUp && { followUp: outcome.followUp }),
       shortlist: outcome.shortlist ?? [],
       assertions: [...evaluateExpect(expect, outcome), ...implicitChecks(outcome, expect)],
       lookFor: lookFor(expect, turn.expect?.note),
@@ -676,8 +730,13 @@ export class ScenarioRunner {
     const lastAttempt = result.agent?.attempts.at(-1);
     const replySent = result.messages.some((m) => m.kind === 'reply');
     const lead = await this.leads.current({ tenantId, conversationId, customerId });
+    const [followUp]: Array<{ status: string }> = await this.dataSource.query(
+      `SELECT status FROM follow_ups WHERE conversation_id = $1`,
+      [conversationId],
+    );
     return {
       status: result.status,
+      followUp: followUp?.status ?? null,
       silentReason: result.silentReason ?? null,
       engagementRule: result.engagement?.rule ?? null,
       engagementVerdict: result.engagement?.verdict ?? null,

@@ -13,7 +13,8 @@
 // the team (`tell_team`, `teamNoticeSent`; demo mode records it), a question about their project to `ask_team`, and a
 // complaint from anyone is a silent handoff (`complaint`: nothing is sent). Since stage 5a a scenario may give the
 // contact a background, what their conversation before the agent joined showed (`contact.background`, seeded as the
-// setup's read would keep it): the screen and the agent are given it. Not covered here: booking a slot, the pause
+// setup's read would keep it): the screen and the agent are given it. Since stage 7 a turn can be the reminders check
+// finding the contact quiet (`followUp`): the agent writes one reminder or none (fact `followUp`). Not covered here: booking a slot, the pause
 // after a manager's reply, the read through Graph itself (a fake in the unit tests).
 
 import { SimulatorScenario, SimulatorTurnExpect, DEMO_AGENCY_SLUG } from '../types';
@@ -1093,6 +1094,121 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
       {
         approve: true,
         expect: { handoff: false, note: 'The contact gets that reply.' },
+      },
+    ],
+    { hybrid: true },
+  ),
+
+  demo_agency_reminder_open_question: scenario(
+    'a reminder: the lead went quiet after the agent asked',
+    'Stage 7: the agent answered and asked; the lead said nothing for four hours. The reminders check marks the ' +
+      'conversation due and the agent writes one short reminder that picks up the open question.',
+    [
+      {
+        message: 'Добрий день! Скільки коштує ведення тіктоку для кавʼярні?',
+        expect: { silent: false, handoff: false, note: 'The TikTok price from the sheet and a question about the business.' },
+      },
+      {
+        followUp: true,
+        advanceHours: 4,
+        expect: {
+          followUp: 'sent',
+          handoff: false,
+          toolNotCalled: ['submit_lead', 'ask_team'],
+          note:
+            'One short message (a sentence or two) that picks up the question it asked, easy to answer. Not a repeat of the ' +
+            'price, no greeting, nothing new to sell, no discount, and nothing like «нагадуємо», «ви не відповіли» or how long ' +
+            'it has been.',
+        },
+      },
+    ],
+  ),
+
+  demo_agency_reminder_not_needed: scenario(
+    "a reminder: none when the lead said they'd write in Telegram themselves",
+    "Stage 7: the lead thanked the agent and said they'd write to the agency in Telegram once they decide. The " +
+      "conversation is still the agent's last message, so the check marks it due, and the agent sends no reminder.",
+    [
+      {
+        message: 'Привіт, скільки коштує зйомка за один день?',
+        expect: { silent: false, handoff: false },
+      },
+      {
+        message: 'Дякую, ми подумаємо і самі напишемо вам у телеграм, коли визначимось',
+        expect: { silent: false, handoff: false, note: 'A short, friendly reply; no pressure.' },
+      },
+      {
+        followUp: true,
+        advanceHours: 3,
+        expect: {
+          followUp: 'silent',
+          silentReason: 'no_reminder',
+          note: "Nothing is sent: they said they'd come back themselves, in Telegram.",
+        },
+      },
+    ],
+  ),
+
+  demo_agency_reminder_already_in_telegram: scenario(
+    'a reminder answered «я вже писала вам у телеграм»',
+    "Stage 7, the worst case of a reminder: the lead already talks to the team in Telegram. The agent thanks them, " +
+      "stops qualifying, and asks once for the nick they used, so the team can join it to what they said here.",
+    [
+      {
+        message: 'Добрий день, хочемо ведення інстаграму для салону краси',
+        expect: { silent: false, handoff: false },
+      },
+      {
+        followUp: true,
+        advanceHours: 4,
+        expect: { followUp: 'sent', handoff: false, note: 'A short reminder about the question it asked.' },
+      },
+      {
+        message: 'Я вже писала вам у телеграм, ми там спілкуємося',
+        expect: {
+          silent: false,
+          handoff: false,
+          toolNotCalled: 'ask_team',
+          note:
+            "Thanks them in a few words and says the team carries on with them there. Asks none of the qualifying questions; " +
+            'asks once which Telegram nick they wrote from, because the brief is not with the team yet. No apology about the reminder.',
+        },
+      },
+      {
+        message: '@salon_demo_tg',
+        expect: {
+          toolCalled: 'submit_lead',
+          lead: { submitted: true, contact: { telegram: '@salon_demo_tg' } },
+          note: 'The brief goes to the team with that nick; the reply is short and asks nothing more.',
+        },
+      },
+    ],
+  ),
+
+  demo_agency_hybrid_reminder: scenario(
+    'hybrid mode: a reminder is a draft the team approves',
+    'Stage 7 in hybrid mode: the reminder is held like any reply. Its card says it is a reminder and since when the ' +
+      'contact is quiet; approved, it goes at once.',
+    [
+      {
+        message: 'Добрий день! Скільки коштує ведення тіктоку?',
+        expect: { drafted: true, handoff: false },
+      },
+      { approve: true, expect: { handoff: false, note: 'The contact gets the reply.' } },
+      {
+        followUp: true,
+        advanceHours: 4,
+        expect: {
+          drafted: true,
+          followUp: 'drafted',
+          note:
+            'Nothing is sent. The card reads «🔔 Нагадування», «Клієнт не відповідає з …» and «AI-агент нагадає:» with a short ' +
+            'reminder that picks up the open question.',
+        },
+      },
+      {
+        approve: true,
+        expect: { handoff: false, followUp: 'sent', note: 'The reminder goes out as the card showed it.' },
       },
     ],
     { hybrid: true },

@@ -257,7 +257,9 @@ function printTurn(log: ScenarioTurnLog): void {
   const who =
     log.team || log.review
       ? ` ${c.magenta}[team, Telegram]${c.reset}`
-      : log.secondContact
+      : log.followUp
+        ? ` ${c.magenta}[reminder: ${log.followUp}]${c.reset}`
+        : log.secondContact
         ? ` ${c.magenta}[second contact]${c.reset}`
         : '';
   console.log('');

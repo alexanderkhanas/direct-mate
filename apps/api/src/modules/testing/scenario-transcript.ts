@@ -68,6 +68,9 @@ function renderTurn(t: ScenarioTurnLog): string[] {
     // Hybrid mode: the team's reply to the draft's card (then the bot's answer and the rework), or its «Надіслати».
     if (t.review.approved) out.push('**Team** taps «Надіслати»', '');
     else out.push('**Team** (a reply to the card)', ...quote(t.review.feedback ?? ''), '', '**Bot (Telegram)**', ...quote(t.review.reply ?? ''), '');
+  } else if (t.followUp) {
+    // A reminder (stage 7): the contact wrote nothing; the reminders check marked the conversation due one.
+    out.push(`**Reminder** (the contact didn't answer; the reminder ended: ${t.followUp})`, '');
   } else {
     out.push('**Contact**', ...quote(t.message), '');
   }

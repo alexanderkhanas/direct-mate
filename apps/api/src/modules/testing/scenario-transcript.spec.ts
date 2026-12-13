@@ -267,3 +267,29 @@ describe('renderTranscript: hybrid mode (stage 6)', () => {
     expect(third).toContain('**Agent**\n> Вартість рахуємо після короткого брифу.');
   });
 });
+
+describe('renderTranscript: a reminder to a quiet lead (stage 7)', () => {
+  const SENT = turn({
+    message: '(нагадування: клієнт мовчить)',
+    advanceHours: 4,
+    followUp: 'sent',
+    engagement: { rule: 'replied_before' },
+    messages: [{ kind: 'reply', text: 'Підкажіть, будь ласка, для якої ніші плануєте ролики?' }],
+  });
+  const SILENT = turn({ turnIndex: 1, message: '(нагадування: клієнт мовчить)', followUp: 'silent', status: 'silent', silentReason: 'no_reminder', messages: [] });
+  const md = renderTranscript(
+    [{ scenario: 'demo_agency_reminder', name: 'reminder', tenantId: 't', flaky: false, expectedFailure: null, timestamp: '', turns: [SENT, SILENT] }],
+    { label: 'demo-agency', startedAt: '2026-12-13T10:00:00.000Z' },
+  );
+
+  it('shows a reminder turn as the reminder, not as the contact writing, with how it ended', () => {
+    const first = md.slice(md.indexOf('### Turn 1'), md.indexOf('### Turn 2'));
+    expect(first).toContain('### Turn 1 (4 h later)');
+    expect(first).toContain("**Reminder** (the contact didn't answer; the reminder ended: sent)");
+    expect(first).not.toContain('**Contact**');
+    expect(first).toContain('**Agent**\n> Підкажіть, будь ласка, для якої ніші плануєте ролики?');
+    const second = md.slice(md.indexOf('### Turn 2'));
+    expect(second).toContain('the reminder ended: silent');
+    expect(second).toContain('silent: no_reminder');
+  });
+});
