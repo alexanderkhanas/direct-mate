@@ -21,6 +21,7 @@ import {
   asksToRemember,
   MAX_REWORKS,
   reminderText,
+  sinceLabel,
   tapToast,
 } from './reply-drafts-text';
 
@@ -71,6 +72,8 @@ export interface DraftInput {
   replacesId?: string | null;
   /** The store's reply delay drawn for this reply, in seconds; null when the store has none. */
   delaySeconds: number | null;
+  /** A reminder (stage 7): the agent's message the contact hadn't answered. The card says it is a reminder. */
+  quietSince?: Date | null;
 }
 
 export interface CreatedDraft {
@@ -129,10 +132,12 @@ interface DraftRow {
   send_not_before: Date | null;
   approved_by: string | null;
   telegram_messages: SentTelegramMessage[];
+  /** A reminder (stage 7): since when the contact hadn't answered. */
+  quiet_since: Date | null;
 }
 
 const DRAFT_COLUMNS = `d.id, d.tenant_id, d.conversation_id, d.customer_id, d.mode, d.status, d.contact_words, d.reply_text,
-                       d.extras, d.round, d.send_not_before, d.approved_by, d.telegram_messages`;
+                       d.extras, d.round, d.send_not_before, d.approved_by, d.telegram_messages, d.quiet_since`;
 
 /**
  * Hybrid mode (docs/agency-agent, stage 6): the AI agent's reply waits in `reply_drafts` for the team's approval.
@@ -194,7 +199,7 @@ export class ReplyDraftsService implements OnModuleInit {
       const [row]: Array<{ id: string; round: number; send_not_before: Date | null }> = await m.query(
         `INSERT INTO reply_drafts
            (tenant_id, conversation_id, customer_id, mode, status, contact_words, reply_text, extras, outcome,
-            replaces_id, round, turn_started_at, send_not_before, trace_id)
+            replaces_id, round, turn_started_at, send_not_before, trace_id, quiet_since)
          VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11,
                  COALESCE($12::timestamptz,
                           (SELECT min(m.created_at) FROM messages m
@@ -203,7 +208,7 @@ export class ReplyDraftsService implements OnModuleInit {
                                                             WHERE a.conversation_id = $2 AND a.role IN ('assistant', 'manager')
                                                               AND a.delivery_status IS DISTINCT FROM 'failed'), '-infinity'))
                           + make_interval(secs => $13::int)),
-                 $14)
+                 $14, $15)
          RETURNING id, round, send_not_before`,
         [
           input.tenantId,
@@ -221,6 +226,7 @@ export class ReplyDraftsService implements OnModuleInit {
           replaced?.send_not_before ?? null,
           input.delaySeconds,
           input.traceId,
+          input.quietSince ?? null,
         ],
       );
       return { row, closed, replaced };
@@ -233,6 +239,7 @@ export class ReplyDraftsService implements OnModuleInit {
       reply: input.reply,
       extras: input.extras,
       round: made.row.round,
+      quietSince: input.quietSince ? await this.quietLabel(input.tenantId, input.quietSince) : null,
     };
     const link = this.conversationLink(input.conversationId);
     const card = cutMessage(cardText(copy, { is: 'pending' }, link));
@@ -606,11 +613,12 @@ export class ReplyDraftsService implements OnModuleInit {
     await this.failStuck();
     await this.rearmLost();
     await this.repostUndelivered();
-    await this.remind('reminded_at', `d.created_at < now() - make_interval(mins => ${REMIND_AFTER_MINUTES})`, () => reminderText.early);
-    await this.remind(
-      'late_reminded_at',
-      `${LAST_SAID} < now() - make_interval(hours => ${LATE_REMIND_AFTER_HOURS})`,
-      () => reminderText.late(WINDOW_HOURS - LATE_REMIND_AFTER_HOURS),
+    await this.remind('reminded_at', `d.created_at < now() - make_interval(mins => ${REMIND_AFTER_MINUTES})`, (row) =>
+      row.quiet_since ? reminderText.earlyFollowUp : reminderText.early,
+    );
+    const hoursLeft = WINDOW_HOURS - LATE_REMIND_AFTER_HOURS;
+    await this.remind('late_reminded_at', `${LAST_SAID} < now() - make_interval(hours => ${LATE_REMIND_AFTER_HOURS})`, (row) =>
+      row.quiet_since ? reminderText.lateFollowUp(hoursLeft) : reminderText.late(hoursLeft),
     );
   }
 
@@ -685,7 +693,7 @@ export class ReplyDraftsService implements OnModuleInit {
   }
 
   /** One reminder of a kind per draft, claimed in one UPDATE, sent as a reply to the card. */
-  private async remind(column: 'reminded_at' | 'late_reminded_at', due: string, text: () => string): Promise<void> {
+  private async remind(column: 'reminded_at' | 'late_reminded_at', due: string, text: (row: DraftRow) => string): Promise<void> {
     const rows = returnedRows<DraftRow>(
       await this.dataSource.query(
         `UPDATE reply_drafts d SET ${column} = now(), updated_at = now()
@@ -695,7 +703,7 @@ export class ReplyDraftsService implements OnModuleInit {
       ),
     );
     for (const row of rows) {
-      const sent = await this.telegram.replyIn(row.telegram_messages, text());
+      const sent = await this.telegram.replyIn(row.telegram_messages, text(row));
       if (sent.length > 0) {
         await this.dataSource.query(
           `UPDATE reply_drafts SET reminder_messages = reminder_messages || $2::jsonb WHERE id = $1`,
@@ -802,7 +810,13 @@ export class ReplyDraftsService implements OnModuleInit {
       reply: row.reply_text ?? '',
       extras: Array.isArray(row.extras) ? row.extras : [],
       round: row.round,
+      quietSince: row.quiet_since ? await this.quietLabel(row.tenant_id, new Date(row.quiet_since)) : null,
     };
+  }
+
+  /** Since when the contact hasn't answered a reminder's conversation, in the store's timezone. */
+  private async quietLabel(tenantId: string, at: Date): Promise<string> {
+    return sinceLabel(at, await this.timezone(tenantId));
   }
 
   private async contact(customerId: string): Promise<{ fullName: string | null; username: string | null }> {

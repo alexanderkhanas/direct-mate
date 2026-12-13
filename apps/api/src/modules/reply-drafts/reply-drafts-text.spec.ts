@@ -7,6 +7,7 @@ import {
   extraLines,
   feedbackAnswer,
   MAX_REWORKS,
+  sinceLabel,
   type DraftCopy,
 } from './reply-drafts-text';
 
@@ -148,5 +149,44 @@ describe('feedback the team asks to remember', () => {
       'https://platform.directmate.app/settings/conversation',
     ]);
     expect(feedbackAnswer.rememberHere(null).split('\n')).toHaveLength(2);
+  });
+});
+
+describe('a reminder held for approval (stage 7)', () => {
+  const REMINDER: DraftCopy = {
+    contact: { fullName: 'Олена', username: 'olena.cafe' },
+    contactWords: '',
+    reply: 'Олено, підкажіть, будь ласка, для якої ніші плануєте ролики?',
+    extras: [],
+    round: 0,
+    quietSince: '14:02',
+  };
+
+  it('says it is a reminder and since when the contact is quiet, instead of their words', () => {
+    expect(cardText(REMINDER, { is: 'pending' }, LINK)).toBe(
+      [
+        '🔔 Нагадування · Олена @olena.cafe',
+        '',
+        'Клієнт не відповідає з 14:02.',
+        '',
+        'AI-агент нагадає:',
+        '«Олено, підкажіть, будь ласка, для якої ніші плануєте ролики?»',
+        '',
+        'Щоб змінити, напишіть у відповідь на це повідомлення, що не так.',
+        LINK,
+      ].join('\n'),
+    );
+    expect(cardText({ ...REMINDER, round: 1 }, { is: 'sent', by: 'Оля', at: '18:15' }, null)).toBe(
+      ['🔔 Нагадування, варіант 2 · Олена @olena.cafe', '', 'Клієнт не відповідає з 14:02.', '', 'AI-агент нагадає:', `«${REMINDER.reply}»`, '', '✅ Надіслано о 18:15 · схвалено: Оля'].join('\n'),
+    );
+  });
+
+  it('names the time alone for today, and the day before it otherwise, in the store timezone', () => {
+    const now = new Date('2026-12-14T12:00:00Z');
+    expect(sinceLabel(new Date('2026-12-14T08:02:00Z'), 'Europe/Kyiv', now)).toBe('10:02');
+    expect(sinceLabel(new Date('2026-12-13T20:30:00Z'), 'Europe/Kyiv', now)).toBe('13 грудня, 22:30');
+    // 23:30 UTC on the 13th is already the 14th in Kyiv.
+    expect(sinceLabel(new Date('2026-12-13T23:30:00Z'), 'Europe/Kyiv', now)).toBe('01:30');
+    expect(sinceLabel(new Date('2026-12-14T08:02:00Z'), 'Mars/Olympus', now)).toBe('10:02');
   });
 });

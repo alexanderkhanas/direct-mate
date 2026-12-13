@@ -1672,6 +1672,8 @@ describe('TurnRunner: a reminder to a quiet lead (stage 7)', () => {
     expect(result).toMatchObject({ status: 'drafted', draft: { id: 'd1' } });
     const stored = t.replyDrafts.create.mock.calls[0][0].outcome as { followUpId: string };
     expect(stored.followUpId).toBe('f1');
+    // The card says it is a reminder; approved, it goes at once: it answers no message of the contact's.
+    expect(t.replyDrafts.create).toHaveBeenCalledWith(expect.objectContaining({ quietSince: QUIET_SINCE, delaySeconds: null }));
     expect(t.followUps.settle).toHaveBeenCalledWith('f1', { status: 'drafted', traceId: result.traceId, draftId: 'd1' });
   });
 

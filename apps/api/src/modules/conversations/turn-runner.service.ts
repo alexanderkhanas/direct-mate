@@ -1119,8 +1119,10 @@ export class TurnRunner {
       }),
       outcome: stored as unknown as Record<string, unknown>,
       replacesId: input.revise?.draftId ?? null,
-      // A demo draft (the simulator) is approved and sent at once: no delay to wait out.
-      delaySeconds: range && input.mode !== 'demo' ? drawReplyDelaySeconds(range) : null,
+      // A demo draft (the simulator) is approved and sent at once: no delay to wait out. A reminder (stage 7) answers
+      // no message of the contact's, so it has no delay either: approved, it goes at once.
+      delaySeconds: range && input.mode !== 'demo' && !outcome.followUp ? drawReplyDelaySeconds(range) : null,
+      quietSince: outcome.followUp?.quietSince ?? null,
     });
     const preview: OutgoingMessage[] = [
       ...(welcome ? [{ kind: 'welcome' as const, text: welcome }] : []),

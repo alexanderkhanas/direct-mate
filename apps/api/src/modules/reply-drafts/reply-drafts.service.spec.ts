@@ -171,6 +171,20 @@ describe('ReplyDraftsService: keeping a held reply', () => {
     expect(t.telegram.editMessages).not.toHaveBeenCalled();
   });
 
+  it('keeps a reminder as one (stage 7): its card says so, in every state it is rewritten to', async () => {
+    const t = setup();
+    const quietSince = new Date('2026-12-10T08:02:00Z');
+    const draft = await t.service.create({ ...INPUT, contactWords: '', delaySeconds: null, quietSince });
+    await flush();
+    expect(t.find('INSERT INTO reply_drafts')[0].params[14]).toEqual(quietSince);
+    expect(draft?.card.startsWith('🔔 Нагадування · Олена @olena.cafe\n\nКлієнт не відповідає з ')).toBe(true);
+    expect(draft?.card).toContain('AI-агент нагадає:');
+    // A reply's draft has none.
+    const reply = setup();
+    await reply.service.create(INPUT);
+    expect(reply.find('INSERT INTO reply_drafts')[0].params[14]).toBeNull();
+  });
+
   it('rewrites a card that arrived after its draft closed, so it never offers buttons for a dead draft', async () => {
     const t = setup({ afterPost: { ...row({ status: 'stale' }), close_reason: 'contact_wrote' } });
     await t.service.create(INPUT);
@@ -510,6 +524,14 @@ describe('ReplyDraftsService: the 10-minute check', () => {
     expect(t.telegram.replyIn).toHaveBeenNthCalledWith(2, [{ chatId: '111', messageId: 700 }], '⏰ Лишилося 4 год, щоб відповісти клієнту: потім Instagram не дасть AI-агенту написати.');
     // A reply to a reminder is feedback on the draft too.
     expect(t.find('UPDATE reply_drafts SET reminder_messages = reminder_messages ||')[0].params).toEqual([ID, JSON.stringify([{ chatId: '111', messageId: 801 }])]);
+  });
+
+  it("words the team's reminders for a reminder held for approval: nobody is waiting for it", async () => {
+    const quiet = new Date('2026-12-10T08:00:00Z');
+    const t = setup({ reminders: [row({ quiet_since: quiet })], lateReminders: [row({ id: OLD, quiet_since: quiet })] });
+    await t.service.tick();
+    expect(t.telegram.replyIn).toHaveBeenNthCalledWith(1, [{ chatId: '111', messageId: 700 }], reminderText.earlyFollowUp);
+    expect(t.telegram.replyIn).toHaveBeenNthCalledWith(2, [{ chatId: '111', messageId: 700 }], reminderText.lateFollowUp(4));
   });
 
   it("expires a draft past Instagram's 24 hours, closes one lost mid-send, and posts a card no chat got", async () => {

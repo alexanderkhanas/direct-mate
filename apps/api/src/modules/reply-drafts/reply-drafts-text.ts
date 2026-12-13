@@ -18,6 +18,11 @@ export interface DraftCopy {
   extras: string[];
   /** 0 for the first draft, 1 for its first rework. */
   round: number;
+  /**
+   * A reminder (stage 7): since when the contact hasn't answered the agent, as the card says it («14:02», «12 грудня,
+   * 22:00»). Absent for a reply.
+   */
+  quietSince?: string | null;
 }
 
 /** Where a draft is: what the card's last line says and which buttons it keeps. */
@@ -106,12 +111,17 @@ function stateLine(state: CardState): string {
   }
 }
 
-/** The card: who, what they wrote, what the AI agent would answer, what goes with it, then where the draft is. */
+/**
+ * The card: who, what they wrote, what the AI agent would answer, what goes with it, then where the draft is. A
+ * reminder (stage 7) says so instead, with since when the contact hasn't answered.
+ */
 export function cardText(draft: DraftCopy, state: CardState, link: string | null): string {
-  const title = draft.round > 0 ? `📝 Чернетка відповіді, варіант ${draft.round + 1}` : '📝 Чернетка відповіді';
+  const kind = draft.quietSince ? '🔔 Нагадування' : '📝 Чернетка відповіді';
+  const title = draft.round > 0 ? `${kind}, варіант ${draft.round + 1}` : kind;
   const lines = [`${title} · ${contactLabel(draft.contact)}`, ''];
-  if (draft.contactWords.trim()) lines.push('Клієнт:', `«${block(draft.contactWords, 1000)}»`, '');
-  lines.push('AI-агент відповість:', `«${block(draft.reply, 1800)}»`, '');
+  if (draft.quietSince) lines.push(`Клієнт не відповідає з ${draft.quietSince}.`, '');
+  else if (draft.contactWords.trim()) lines.push('Клієнт:', `«${block(draft.contactWords, 1000)}»`, '');
+  lines.push(draft.quietSince ? 'AI-агент нагадає:' : 'AI-агент відповість:', `«${block(draft.reply, 1800)}»`, '');
   if (draft.extras.length > 0) lines.push(...draft.extras, '');
   lines.push(stateLine(state));
   if (link) lines.push(link);
@@ -187,7 +197,24 @@ export const reminderText = {
   early: '⏰ Чернетка чекає вже годину: клієнт без відповіді.',
   late: (hoursLeft: number) =>
     `⏰ Лишилося ${hoursLeft} год, щоб відповісти клієнту: потім Instagram не дасть AI-агенту написати.`,
+  /** The same for a reminder held for approval (stage 7): nobody is waiting for it. */
+  earlyFollowUp: '⏰ Нагадування клієнту чекає вже годину.',
+  lateFollowUp: (hoursLeft: number) =>
+    `⏰ Лишилося ${hoursLeft} год, щоб надіслати нагадування: потім Instagram не дасть AI-агенту написати.`,
 };
+
+/** «14:02» when it was today in the store's timezone, else «12 грудня, 22:00». */
+export function sinceLabel(at: Date, timezone: string, now: Date = new Date()): string {
+  const day = (d: Date, timeZone: string) => new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'long', timeZone }).format(d);
+  let zone = timezone;
+  try {
+    day(at, zone);
+  } catch {
+    zone = 'Europe/Kyiv';
+  }
+  const clock = clockTime(at, zone);
+  return day(at, zone) === day(now, zone) ? clock : `${day(at, zone)}, ${clock}`;
+}
 
 /** «14:32» in the store's timezone. */
 export function clockTime(at: Date, timezone: string): string {
