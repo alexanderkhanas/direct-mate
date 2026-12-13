@@ -125,7 +125,9 @@ export default function Layout() {
             )}
           </header>
 
-          <main className="flex-1 overflow-y-auto">
+          {/* relative: the scroll area holds its absolutely positioned content too (an sr-only label far down a long page
+              would otherwise count against the page itself, which then scrolls the whole layout away). */}
+          <main className="relative flex-1 overflow-y-auto">
             <GlobalBanner status={setup} />
             <div className="max-w-5xl mx-auto px-4 py-5 md:px-8 md:py-8">
               <Outlet />

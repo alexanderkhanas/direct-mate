@@ -64,7 +64,7 @@ export function SetupShell({ intro, onIntroDone, skipFailed }: { intro: boolean;
 
             <div className="flex min-h-0 flex-1">
               <main className="flex min-w-0 flex-1 flex-col">
-                <div ref={scrollRef} className={cn('min-h-0 flex-1', fill ? 'flex flex-col' : 'overflow-y-auto')}>
+                <div ref={scrollRef} className={cn('min-h-0 flex-1', fill ? 'flex flex-col' : 'relative overflow-y-auto')}>
                   <div
                     className={cn(
                       'mx-auto flex w-full flex-col gap-4 px-4 pt-4 lg:gap-5 lg:px-12 lg:pb-8 lg:pt-10',
