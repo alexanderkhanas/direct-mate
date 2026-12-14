@@ -25,10 +25,9 @@ interface StoreConfigData {
 }
 
 /**
- * `agency`: under «Активний», until it is on, a reminder to fill in «Кому AI-агент не відповідає» first. The API
- * checks the agency's own requirements (`agency_config`, `telegram`) and the refusal names them. An agency store also
- * gets «Гібридний» (stage 6): the AI agent drafts, and each reply goes out only after the team's «Надіслати» in
- * Telegram. The API refuses it for a shop.
+ * `agency`: the API checks the agency's own requirements (`agency_config`, `telegram`) and the refusal names them.
+ * An agency store also gets «Гібридний» (stage 6): the AI agent drafts, and each reply goes out only after the team's
+ * «Надіслати» in Telegram. The API refuses it for a shop.
  */
 export function OperatingModeSection({ agency = false }: { agency?: boolean }) {
   const { t } = useT();
@@ -63,9 +62,6 @@ export function OperatingModeSection({ agency = false }: { agency?: boolean }) {
       <p className="text-xs text-gray-500 mb-4">{t('operating_mode.subtitle')}</p>
       <div className="space-y-2">
         {modes.map((m) => {
-          // Before the agent first answers real contacts, in either mode that sends.
-          const sends = (mode: OperatingMode) => mode === 'active' || mode === 'hybrid';
-          const agencyNote = agency && sends(m.value) && !sends(currentMode);
           return (
             <button
               key={m.value}
@@ -88,7 +84,6 @@ export function OperatingModeSection({ agency = false }: { agency?: boolean }) {
                 )}
               </div>
               <p className="text-xs text-gray-500 mt-0.5">{m.desc}</p>
-              {agencyNote && <p className="text-xs text-amber-700 mt-1">{t('operating_mode.agency_active_note')}</p>}
             </button>
           );
         })}

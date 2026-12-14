@@ -504,7 +504,6 @@ export const en = {
     requirement_telegram: 'connect Telegram, where the lead cards go (the «Connections» page)',
     requirement_profile_not_live: "wait for an update: this AI agent can't answer customers yet",
     requirement_hybrid_unavailable: 'pick another mode: hybrid works only for agencies for now',
-    agency_active_note: "Before turning it on, add the team and current clients to «Who the AI agent doesn't answer» (the «Contacts» section).",
   },
 
   // Testing (extended)
