@@ -139,6 +139,7 @@ export function ServicesCard({ draft, update, err, errUnder, superadmin, suggest
         {err('services') && <ErrorText>{err('services')}</ErrorText>}
         {noneReady && <p className="text-xs text-amber-700">{t('agency.services_none_ready')}</p>}
       </div>
+      {draft.services.length >= MAX.services && <Hint>{t('agency.service_limit', { max: MAX.services })}</Hint>}
       <AddButton
         label={t('agency.service_add')}
         hidden={draft.services.length >= MAX.services}

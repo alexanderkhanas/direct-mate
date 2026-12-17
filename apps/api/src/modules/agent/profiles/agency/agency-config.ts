@@ -41,6 +41,8 @@ export const DEFAULT_QUESTIONS_PER_MESSAGE = 2;
 
 /** How long a service's «Ціни» may be. */
 export const PRICES_MAX = 800;
+/** How many services a store may list. A draft costs nothing; a ready one adds its lines to every turn's prompt. */
+export const SERVICES_MAX = 30;
 
 const service = z.strictObject({
   key: KEY,
@@ -63,7 +65,7 @@ const service = z.strictObject({
 
 export const agencyConfigSchema = z
   .strictObject({
-    services: z.array(service).min(1).max(12),
+    services: z.array(service).min(1).max(SERVICES_MAX),
     notOffered: z
       .array(
         z.strictObject({
@@ -87,7 +89,7 @@ export const agencyConfigSchema = z
           label: text(40),
           ask: text(200),
           required: z.boolean(),
-          services: z.array(KEY).max(12).optional(),
+          services: z.array(KEY).max(SERVICES_MAX).optional(),
         }),
       )
       .min(1)

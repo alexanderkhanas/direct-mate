@@ -13,6 +13,7 @@ import {
   readyConfig,
   replyDelayOf,
   replyDelayRangeOf,
+  SERVICES_MAX,
   type AgencyConfig,
 } from './agency-config';
 
@@ -124,6 +125,17 @@ describe('parseAgencyConfig', () => {
       config.style = { questionsPerMessage: n };
       expect(errorsOf(config).some((e) => e.startsWith('style.questionsPerMessage'))).toBe(true);
     }
+  });
+
+  it(`takes up to ${SERVICES_MAX} services`, () => {
+    const config = copy();
+    const extra = (n: number) => ({ key: `extra_${n}`, title: `Послуга ${n}`, prices: 'від 1 000 грн', summary: 'Що це.' });
+    for (let n = config.services.length; n < SERVICES_MAX; n++) config.services.push(extra(n));
+    expect(config.services).toHaveLength(SERVICES_MAX);
+    expect(errorsOf(config)).toEqual([]);
+
+    config.services.push(extra(SERVICES_MAX));
+    expect(errorsOf(config).some((e) => e.startsWith('services'))).toBe(true);
   });
 
   it('lets a store allow a banned phrase, never a russism', () => {

@@ -103,7 +103,7 @@ export const LEN = {
 
 /** How many of each, as in the schema: the add buttons stop there. */
 export const MAX = {
-  services: 12,
+  services: 30,
   aliases: 20,
   notOffered: 20,
   cities: 10,
