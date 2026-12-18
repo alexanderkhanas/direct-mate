@@ -97,3 +97,6 @@ apps/api/test-assets/altamen/
 
 # Astro (apps/web): generated types
 apps/web/.astro
+
+# Scenario packs for real stores (their services and prices stay out of the repo): npm run simulate -- --scenarios
+apps/api/src/scripts/scenarios/private/

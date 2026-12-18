@@ -557,6 +557,20 @@ the account id; the paths are the same on both hosts.
   mode learning). The packs for
   `clothes-store`, `luxespace`, `pilot`, `men-demo-store` and `showcase-women-clothes` need those
   tenants' data locally (copied from prod).
+- **A real store's pack runs locally, on a copy of its settings, kept out of the repo.**
+  - **The copy:** `./scripts/sync-tenant-settings-from-prod.sh <slug>` copies the store's `tenants`, `tenant_settings` and
+    `store_configs` rows from prod and nothing else (no conversations, contacts, catalog, users or connections). It
+    drops the store's Telegram chats and Direct permissions locally, so no local turn reaches its people. It deletes the
+    previous copy first, and checks the settings match prod's.
+  - **Re-run it before every run:** stores keep editing their settings.
+  - **The pack:** lives in `apps/api/src/scripts/scenarios/private/` (gitignored: a store's services and prices stay out
+    of the repo). It runs with `npm run simulate -- --scenarios src/scripts/scenarios/private/<store>.ts`, which reads a
+    module exporting `SCENARIOS`; `--list` and `--scenario` work with it.
+  - **Why not on the store itself in prod:**
+    - the simulator's contacts are on channel `instagram`, so the live reminders worker could pick a simulated
+      conversation and post a real draft card;
+    - its conversations count toward the store's trial and show in its admin;
+    - `flowConfigOverride` rewrites the live `flow_config`.
 
 ## Reading what people meant
 

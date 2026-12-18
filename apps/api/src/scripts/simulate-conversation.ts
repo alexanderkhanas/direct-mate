@@ -21,6 +21,9 @@
  *   npm run simulate -- --list
  *   ... --model gpt-5.4          run every turn on another model
  *   ... --catalog-prompt overview  categories only instead of the product list (cost comparison)
+ *   npm run simulate -- --scenarios src/scripts/scenarios/private/<store>.ts [--list | --scenario <key>]
+ *       (a pack kept outside the repo, e.g. a real store's, run against a local copy of its settings:
+ *        scripts/sync-tenant-settings-from-prod.sh <slug> first. The file exports SCENARIOS or a default map.)
  *
  * Costs real model calls. Scenarios written for the classifier engine still
  * run: their route-only checks are dropped and listed per turn (see
@@ -156,6 +159,8 @@ interface CliArgs {
   out: string | null;
   model: string | null;
   catalogPrompt: 'list' | 'overview' | null;
+  /** A file of scenarios to use instead of the registry. */
+  scenarios: string | null;
 }
 
 function parseArgs(): CliArgs {
@@ -170,6 +175,7 @@ function parseArgs(): CliArgs {
     out: null,
     model: null,
     catalogPrompt: null,
+    scenarios: null,
   };
   for (let i = 0; i < args.length; i++) {
     const next = args[i + 1];
@@ -180,6 +186,7 @@ function parseArgs(): CliArgs {
     else if (args[i] === '--message' && next) result.message = args[++i];
     else if (args[i] === '--image' && next) result.image = args[++i];
     else if (args[i] === '--out' && next) result.out = args[++i];
+    else if (args[i] === '--scenarios' && next) result.scenarios = args[++i];
     else if (args[i] === '--model' && next) result.model = args[++i];
     else if (args[i] === '--catalog-prompt' && next) {
       const mode = args[++i];
@@ -347,15 +354,40 @@ function printTurn(log: ScenarioTurnLog): void {
 
 // ─── Main ────────────────────────────────────────────────────────
 
-function selectScenarios(args: CliArgs): Array<[string, SimulatorScenario]> | 'ad-hoc' | null {
+/**
+ * A pack kept outside the repo (`--scenarios`): a module exporting `SCENARIOS` or a default map of scenarios, in the
+ * registry's shape. ts-node compiles a .ts one, so it is type-checked like the packs.
+ */
+function loadScenarioFile(file: string): Record<string, SimulatorScenario> {
+  const full = path.resolve(process.cwd(), file);
+  if (!fs.existsSync(full)) {
+    console.error(`${c.red}No such scenario file: ${full}${c.reset}`);
+    process.exit(1);
+  }
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const loaded = require(full) as { SCENARIOS?: unknown; default?: unknown };
+  const map = (loaded.SCENARIOS ?? loaded.default) as Record<string, SimulatorScenario> | undefined;
+  const entries = map && typeof map === 'object' ? Object.entries(map) : [];
+  const malformed = entries.filter(([, s]) => !s || typeof s.tenantId !== 'string' || !Array.isArray(s.turns) || s.turns.length === 0);
+  if (entries.length === 0 || malformed.length > 0) {
+    console.error(
+      `${c.red}${file} must export SCENARIOS (or a default) mapping keys to scenarios with a tenantId and turns` +
+        `${malformed.length ? `; not one: ${malformed.map(([k]) => k).join(', ')}` : ''}.${c.reset}`,
+    );
+    process.exit(1);
+  }
+  return map!;
+}
+
+function selectScenarios(args: CliArgs, pool: Record<string, SimulatorScenario>): Array<[string, SimulatorScenario]> | 'ad-hoc' | null {
   if (args.message && !args.tenant) {
     console.error(`${c.red}--message requires --tenant.${c.reset}`);
     process.exit(1);
   }
   if (args.tenant && args.message) return 'ad-hoc';
-  if (args.all) return Object.entries(SCENARIOS);
+  if (args.all) return Object.entries(pool);
   if (args.scenario) {
-    const s = SCENARIOS[args.scenario];
+    const s = pool[args.scenario];
     if (!s) {
       console.error(`${c.red}Unknown scenario: "${args.scenario}". Use --list to see available scenarios.${c.reset}`);
       process.exit(1);
@@ -363,7 +395,7 @@ function selectScenarios(args: CliArgs): Array<[string, SimulatorScenario]> | 'a
     return [[args.scenario, s]];
   }
   if (args.tenant) {
-    const matching = Object.entries(SCENARIOS).filter(([, s]) => s.tenantId === args.tenant);
+    const matching = Object.entries(pool).filter(([, s]) => s.tenantId === args.tenant);
     if (matching.length === 0) {
       console.error(`${c.red}No scenarios for tenant "${args.tenant}". Pass --message for an ad-hoc run, or --list.${c.reset}`);
       process.exit(1);
@@ -371,6 +403,8 @@ function selectScenarios(args: CliArgs): Array<[string, SimulatorScenario]> | 'a
     console.log(`${c.dim}Tenant filter: ${args.tenant} → ${matching.length} scenario(s)${c.reset}`);
     return matching;
   }
+  // A file's scenarios run whole unless one is picked.
+  if (args.scenarios) return Object.entries(pool);
   return null;
 }
 
@@ -409,19 +443,20 @@ function printSummary(runs: ScenarioRunLog[]): void {
 
 async function main(): Promise<void> {
   const args = parseArgs();
+  const pool = args.scenarios ? loadScenarioFile(args.scenarios) : SCENARIOS;
 
   if (args.list) {
-    console.log(`\n${c.bold}Available scenarios:${c.reset}\n`);
-    for (const [key, s] of Object.entries(SCENARIOS)) {
+    console.log(`\n${c.bold}Available scenarios${args.scenarios ? ` in ${args.scenarios}` : ''}:${c.reset}\n`);
+    for (const [key, s] of Object.entries(pool)) {
       console.log(`  ${c.cyan}${key}${c.reset} ${c.dim}(${s.tenantId}, ${s.turns.length} turns)${c.reset}`);
       console.log(`    ${s.name}`);
     }
     return;
   }
 
-  const selection = selectScenarios(args);
+  const selection = selectScenarios(args, pool);
   if (!selection) {
-    console.log(`Usage: npm run simulate -- --scenario <name> | --all | --list | --tenant <slug> [--message <text> [--image <file|url>]] [--model <id>] [--catalog-prompt list|overview] [--out <file>]`);
+    console.log(`Usage: npm run simulate -- --scenario <name> | --all | --list | --tenant <slug> [--message <text> [--image <file|url>]] [--scenarios <file>] [--model <id>] [--catalog-prompt list|overview] [--out <file>]`);
     return;
   }
 
