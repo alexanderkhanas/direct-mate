@@ -274,7 +274,8 @@ function TurnMeta({ turn }: { turn: TurnLog }) {
 function Outbound({ turn }: { turn: TurnLog }) {
   const { t } = useT();
   const messages = turn.messages ?? (turn.replyText ? [{ kind: 'reply', text: turn.replyText }] : []);
-  const written = turn.attempts?.at(-1)?.text?.trim();
+  const attempts = turn.attempts ?? [];
+  const written = attempts[attempts.length - 1]?.text?.trim();
   const waiting = turn.status === 'silent' && turn.silentReason === 'waiting_for_team';
 
   return (
