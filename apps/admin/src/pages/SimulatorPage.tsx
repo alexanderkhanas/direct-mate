@@ -1,10 +1,9 @@
 import { useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Zap, Play, PlayCircle, Upload, ChevronDown, ChevronRight, CheckCircle2, Loader2, MessageSquare, Brain, Image, AlertTriangle } from '../components/icons';
+import { Zap, Play, PlayCircle, Upload, ChevronDown, ChevronRight, CheckCircle2, Loader2, MessageSquare, Image, AlertTriangle } from '../components/icons';
 import { api } from '../lib/api';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
-import { Badge } from '../components/ui/Badge';
 import { LoadingState } from '../components/ui/Spinner';
 import { EmptyState } from '../components/ui/EmptyState';
 import { cn } from '../lib/cn';
@@ -13,6 +12,10 @@ import { isSuperadmin } from '../lib/auth';
 import LiveDmConsole from './LiveDmConsole';
 
 // --- Types -----------------------------------------------------------
+//
+// The turn log the v2 agent's simulator writes (`ScenarioTurnLog` in apps/api/src/modules/testing/scenario-runner.service.ts):
+// the same shape from «Run» here and from a CLI run's JSON uploaded. Read like the CLI's transcript
+// (scenario-transcript.ts): what came in, what decided the turn, the tools, what went out, the facts, what to look for.
 
 interface AssertionResult {
   field: string;
@@ -22,32 +25,59 @@ interface AssertionResult {
   message?: string;
 }
 
+interface OutgoingMessage {
+  /** `reply`, `welcome`, `service_details` («що входить»), `handoff_announce`, `payment_details`. */
+  kind: string;
+  text: string;
+  imageUrls?: string[];
+}
+
 interface TurnLog {
   turnIndex: number;
-  message: string;
+  /** A burst of messages is an array (one turn). */
+  message: string | string[];
   mediaReference?: { mediaId: string; type: string };
-  classification: {
-    primaryIntent: string;
-    recommendedAction: string;
-    entities: Record<string, string>;
-    slotAction: string;
-    confidence: number;
+  advanceHours?: number;
+  status?: string;
+  messages?: OutgoingMessage[];
+  handoff?: { reason: string; summaryForManager: string | null } | null;
+  toolCalls?: Array<{ attempt: number; toolName: string; input: unknown }>;
+  attempts?: Array<{ text: string; grounding?: Array<{ kind: string; value: string }>; style?: Array<{ match?: string }> }>;
+  /** A shop's order draft after the turn. */
+  draft?: {
+    status: string;
+    items: Array<{ title: string; color: string | null; size: string | null; quantity: number }>;
+    missingFields: string[];
   } | null;
-  decision: string;
-  scenario: string | null;
-  replyText: string | null;
-  prefixReply?: string | null;
-  secondaryReply?: string | null;
-  /** Follow-up bot bubbles emitted alongside the primary reply.
-   *  Production Instagram sends each as a separate DM; the simulator
-   *  must render them too or it looks like content was lost. */
-  extraReplies?: Array<{ text: string; imageUrls?: string[] }>;
-  imageUrls?: string[];
-  state: Record<string, unknown>;
+  orderPlaced?: boolean;
+  paymentDetailsSent?: boolean;
+  silentReason?: string;
+  engagement?: { rule: string; verdict?: string };
+  lead?: {
+    status: string;
+    kind: string | null;
+    services: string[];
+    answers: Record<string, string>;
+    contact: { telegram: string | null; phone: string | null; instagramOk?: boolean };
+  } | null;
+  leadCard?: string;
+  leadUpdate?: string;
+  teamQuestion?: { number: number; question: string; text: string };
+  teamNotice?: { note: string; text: string };
+  team?: { message: string; reply: string; action: string; followUp: boolean };
+  relayed?: number[];
+  held?: { round: number; card: string };
+  review?: { feedback?: string; reply?: string; approved?: boolean };
+  secondContact?: boolean;
+  followUp?: string;
+  shortlist?: Array<{ title: string; via?: string }>;
+  durationMs?: number;
   /** The facts the turn expected, checked: one that doesn't match is a flag, where to look first, not a verdict. */
   assertions?: AssertionResult[];
   /** What to look for when reading the turn: the scenario's note and wording, in plain words. */
   lookFor?: string[];
+  /** The classifier engine's log (before the v2 agent): an old file's reply, shown as one message. */
+  replyText?: string | null;
 }
 
 interface Scenario {
@@ -66,19 +96,6 @@ interface ScenarioResult {
 
 // --- Helpers ---------------------------------------------------------
 
-function confidenceColor(confidence: number): string {
-  if (confidence > 0.9) return 'text-emerald-600';
-  if (confidence > 0.7) return 'text-yellow-600';
-  return 'text-red-600';
-}
-
-function decisionVariant(decision: string): 'success' | 'error' | 'active' | 'default' {
-  if (decision === 'reply') return 'success';
-  if (decision === 'handoff') return 'error';
-  if (decision === 'create_draft_order') return 'active';
-  return 'default';
-}
-
 function turnFlags(turn: TurnLog): AssertionResult[] {
   return (turn.assertions ?? []).filter((a) => !a.pass);
 }
@@ -88,141 +105,277 @@ function scenarioFlags(result: ScenarioResult): number {
   return result.turns.reduce((sum, turn) => sum + turnFlags(turn).length, 0);
 }
 
-// --- Classification panel --------------------------------------------
+function show(value: unknown, max: number): string {
+  const text = typeof value === 'string' ? value : JSON.stringify(value);
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
 
-function ClassificationPanel({ classification }: { classification: TurnLog['classification'] }) {
-  const { t } = useT();
-  const [expanded, setExpanded] = useState(false);
+/** What the agent sent besides its reply, labelled. */
+const KIND_LABEL: Record<string, string> = {
+  welcome: 'simulator.kind_welcome',
+  service_details: 'simulator.kind_service_details',
+  handoff_announce: 'simulator.kind_handoff_announce',
+  payment_details: 'simulator.kind_payment_details',
+};
 
-  if (!classification) return null;
+function statusText(turn: TurnLog, t: ReturnType<typeof useT>['t']): string | null {
+  switch (turn.status) {
+    case 'replied':
+      return t('simulator.status_replied');
+    case 'silent':
+      return t('simulator.status_silent', { reason: turn.silentReason ?? '—' });
+    case 'handed_off':
+      return t('simulator.status_handed_off', { reason: turn.handoff?.reason ?? '—' });
+    case 'drafted':
+      return t('simulator.status_drafted');
+    case 'skipped':
+      return t('simulator.status_skipped');
+    default:
+      return turn.status ?? null;
+  }
+}
 
+// --- Pieces of a turn ------------------------------------------------
+
+function Pre({ label, text }: { label: string; text: string }) {
   return (
-    <div className="mt-1.5">
-      <button
-        onClick={() => setExpanded((v) => !v)}
-        className="inline-flex items-center gap-1 text-[10px] text-indigo-600 hover:text-indigo-800 transition-colors"
-      >
-        <Brain className="h-2.5 w-2.5" />
-        {t('simulator.classification')}
-        {expanded ? (
-          <ChevronDown className="h-2.5 w-2.5" />
-        ) : (
-          <ChevronRight className="h-2.5 w-2.5" />
-        )}
-      </button>
-      {expanded && (
-        <div className="mt-1.5 p-2.5 rounded-lg bg-gray-50 border border-gray-100 text-[11px] space-y-1.5">
-          <div className="flex items-center gap-2">
-            <span className="text-gray-400 w-16 shrink-0">{t('simulator.intent')}</span>
-            <span className="font-medium text-gray-700">{classification.primaryIntent}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-gray-400 w-16 shrink-0">{t('simulator.action')}</span>
-            <span className="font-medium text-gray-700">{classification.recommendedAction}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-gray-400 w-16 shrink-0">{t('simulator.slot_action')}</span>
-            <span className="font-medium text-gray-700">{classification.slotAction}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-gray-400 w-16 shrink-0">{t('simulator.confidence')}</span>
-            <span className={cn('font-medium', confidenceColor(classification.confidence))}>
-              {(classification.confidence * 100).toFixed(0)}%
-            </span>
-          </div>
-          <div className="flex items-start gap-2">
-            <span className="text-gray-400 w-16 shrink-0">{t('simulator.entities')}</span>
-            <pre className="font-mono text-gray-600 whitespace-pre-wrap break-all">
-              {JSON.stringify(classification.entities, null, 2)}
-            </pre>
-          </div>
-        </div>
-      )}
+    <div className="text-[11px]">
+      <p className="text-gray-400 mb-0.5">{label}</p>
+      <pre className="p-2.5 rounded-lg bg-gray-50 border border-gray-100 text-gray-700 whitespace-pre-wrap break-words font-sans">{text}</pre>
     </div>
   );
 }
 
-// --- State panel -----------------------------------------------------
-
-function StatePanel({ state }: { state: Record<string, unknown> }) {
+/** What came in: the contact's words, the team's turn in Telegram, or the reminders check. */
+function Inbound({ turn }: { turn: TurnLog }) {
   const { t } = useT();
-  const [expanded, setExpanded] = useState(false);
+  const chips = [
+    turn.secondContact && t('simulator.second_contact'),
+    turn.advanceHours && t('simulator.hours_later', { h: turn.advanceHours }),
+    turn.mediaReference && `[${turn.mediaReference.type}]`,
+  ].filter(Boolean) as string[];
 
-  const keys = Object.keys(state);
-  if (keys.length === 0) return null;
-
-  const highlights = [
-    'selectionState',
-    'lastAction',
-    'selectedProductId',
-    'selectedVariantName',
-  ].filter((k) => state[k] !== undefined && state[k] !== null);
+  let body: React.ReactNode;
+  if (turn.team) {
+    body = (
+      <>
+        <p className="text-[10px] text-gray-400 mb-0.5">{t('simulator.team_telegram')}</p>
+        <div className="bg-sky-50 text-sky-900 border border-sky-100 px-3.5 py-2.5 rounded-2xl rounded-bl-sm text-sm whitespace-pre-wrap">
+          {turn.team.message}
+        </div>
+        <p className="text-[10px] text-gray-400 mt-1.5 mb-0.5">{t('simulator.bot_telegram')} · {turn.team.action}</p>
+        <div className="bg-white border border-gray-200 text-gray-700 px-3 py-2 rounded-xl text-xs whitespace-pre-wrap">{turn.team.reply}</div>
+      </>
+    );
+  } else if (turn.review) {
+    body = turn.review.approved ? (
+      <div className="inline-flex px-3 py-1.5 rounded-full bg-sky-50 text-sky-900 border border-sky-100 text-xs">{t('simulator.team_approved')}</div>
+    ) : (
+      <>
+        <p className="text-[10px] text-gray-400 mb-0.5">{t('simulator.team_telegram')}</p>
+        <div className="bg-sky-50 text-sky-900 border border-sky-100 px-3.5 py-2.5 rounded-2xl rounded-bl-sm text-sm whitespace-pre-wrap">
+          {turn.review.feedback}
+        </div>
+        {turn.review.reply && (
+          <>
+            <p className="text-[10px] text-gray-400 mt-1.5 mb-0.5">{t('simulator.bot_telegram')}</p>
+            <div className="bg-white border border-gray-200 text-gray-700 px-3 py-2 rounded-xl text-xs whitespace-pre-wrap">{turn.review.reply}</div>
+          </>
+        )}
+      </>
+    );
+  } else if (turn.followUp) {
+    body = (
+      <div className="inline-flex px-3 py-1.5 rounded-full bg-gray-50 text-gray-600 border border-dashed border-gray-300 text-xs">
+        {t('simulator.reminder', { result: turn.followUp })}
+      </div>
+    );
+  } else {
+    const text = Array.isArray(turn.message) ? turn.message.join('\n') : turn.message;
+    body = (
+      <>
+        <p className="text-[10px] text-gray-400 mb-0.5">{t('simulator.customer')}</p>
+        <div className="bg-gray-100 text-gray-900 px-3.5 py-2.5 rounded-2xl rounded-bl-sm text-sm leading-relaxed whitespace-pre-wrap">{text}</div>
+      </>
+    );
+  }
 
   return (
-    <div className="mt-1">
-      <button
-        onClick={() => setExpanded((v) => !v)}
-        className="inline-flex items-center gap-1 text-[10px] text-blue-600 hover:text-blue-800 transition-colors"
-      >
-        <span className="font-medium">{t('simulator.state')}</span>
-        {highlights.map((k) => (
-          <span key={k} className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700">
-            {k}={truncateValue(state[k])}
-          </span>
-        ))}
-        {expanded ? (
-          <ChevronDown className="h-2.5 w-2.5" />
-        ) : (
-          <ChevronRight className="h-2.5 w-2.5" />
+    <div className="flex justify-start">
+      <div className="max-w-[75%]">
+        {body}
+        {chips.length > 0 && (
+          <div className="flex gap-1 mt-1 flex-wrap">
+            {chips.map((c) => (
+              <span key={c} className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-50 text-purple-700 border border-purple-200">
+                {c}
+              </span>
+            ))}
+          </div>
         )}
-      </button>
-      {expanded && (
-        <div className="mt-1.5 p-2.5 rounded-lg bg-blue-50/50 border border-blue-100 text-[11px] space-y-1">
-          {renderStateKV(state, t)}
-        </div>
-      )}
+      </div>
     </div>
   );
 }
 
-function truncateValue(val: unknown): string {
-  const s = String(val);
-  if (s.length > 20) return s.slice(0, 17) + '...';
-  return s;
+/** What decided the turn and how it ended, then the tools it called (their input on a click) and any rewrite. */
+function TurnMeta({ turn }: { turn: TurnLog }) {
+  const { t } = useT();
+  const [open, setOpen] = useState(false);
+  const calls = turn.toolCalls ?? [];
+  const attempts = turn.attempts ?? [];
+  const retried = attempts.length > 1;
+  const decided = turn.engagement
+    ? t('simulator.decided_by', { rule: `${turn.engagement.rule}${turn.engagement.verdict ? ` (${turn.engagement.verdict})` : ''}` })
+    : null;
+  const line = [decided, statusText(turn, t), turn.durationMs != null && `${(turn.durationMs / 1000).toFixed(1)} s`].filter(Boolean).join(' · ');
+  const rewrites = attempts.slice(0, -1).map((a, i) => {
+    const problems = [...(a.grounding ?? []).map((g) => `${g.kind} «${g.value}»`), ...(a.style ?? []).map((s) => `«${s.match ?? '?'}»`)];
+    return t('simulator.retried', { n: i + 1, problems: problems.join(', ') || '—' });
+  });
+
+  if (!line && calls.length === 0 && rewrites.length === 0) return null;
+  return (
+    <div className="text-[11px] text-gray-500 space-y-1">
+      {line && <p className="italic">{line}</p>}
+      {calls.length > 0 && (
+        <div>
+          <button onClick={() => setOpen((v) => !v)} className="inline-flex items-center gap-1 flex-wrap text-left hover:text-gray-800">
+            {open ? <ChevronDown className="h-2.5 w-2.5" /> : <ChevronRight className="h-2.5 w-2.5" />}
+            <span>{t('simulator.tools')}:</span>
+            {calls.map((c, i) => (
+              <span key={i} className="px-1.5 py-0.5 rounded bg-gray-100 font-mono text-gray-700">
+                {retried ? `[${c.attempt}] ` : ''}
+                {c.toolName}
+              </span>
+            ))}
+          </button>
+          {open && (
+            <div className="mt-1 p-2.5 rounded-lg bg-gray-50 border border-gray-100 space-y-1">
+              {calls.map((c, i) => (
+                <div key={i} className="font-mono break-all">
+                  <span className="text-gray-700">{c.toolName}</span> <span className="text-gray-500">{show(c.input, 600)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {rewrites.map((r) => (
+        <p key={r} className="text-amber-700">
+          {r}
+        </p>
+      ))}
+    </div>
+  );
 }
 
-function renderStateKV(state: Record<string, unknown>, _t: ReturnType<typeof useT>['t']) {
-  const important = [
-    'selectionState',
-    'selectedProductId',
-    'selectedVariantName',
-    'cartItems',
-    'lastAction',
-    'preQualifyCollected',
-    'recommendedSize',
-    'orderCreated',
-  ];
+/** What went out (or would have, held for the team), and why nothing did when nothing did. */
+function Outbound({ turn }: { turn: TurnLog }) {
+  const { t } = useT();
+  const messages = turn.messages ?? (turn.replyText ? [{ kind: 'reply', text: turn.replyText }] : []);
+  const written = turn.attempts?.at(-1)?.text?.trim();
+  const waiting = turn.status === 'silent' && turn.silentReason === 'waiting_for_team';
 
-  return important
-    .filter((k) => state[k] !== undefined && state[k] !== null)
-    .map((k) => {
-      let display: string;
-      if (k === 'selectedProductId' && typeof state[k] === 'string') {
-        display = (state[k] as string).slice(0, 8) + '...';
-      } else if (k === 'cartItems' && Array.isArray(state[k])) {
-        display = `${(state[k] as unknown[]).length} item(s)`;
-      } else if (typeof state[k] === 'object') {
-        display = JSON.stringify(state[k]);
-      } else {
-        display = String(state[k]);
-      }
-      return (
-        <div key={k} className="flex items-center gap-2">
-          <span className="text-gray-400 w-36 shrink-0">{k}</span>
-          <span className="font-medium text-gray-700 break-all">{display}</span>
+  return (
+    <>
+      {messages.map((m, i) => (
+        <div key={i} className="flex justify-end">
+          <div className="max-w-[75%]">
+            <p className="text-[10px] text-gray-400 text-right mb-0.5">
+              {t('simulator.bot')}
+              {KIND_LABEL[m.kind] ? ` · ${t(KIND_LABEL[m.kind])}` : ''}
+            </p>
+            <div
+              className={cn(
+                'px-3.5 py-2.5 rounded-2xl rounded-br-sm text-sm leading-relaxed whitespace-pre-wrap',
+                m.kind === 'reply' ? 'bg-gray-900 text-white' : 'bg-gray-700 text-gray-100',
+              )}
+            >
+              {m.text}
+            </div>
+            {m.imageUrls && m.imageUrls.length > 0 && (
+              <div className="flex justify-end mt-1">
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-600">
+                  <Image className="h-2.5 w-2.5" />
+                  {t('simulator.images', { n: m.imageUrls.length })}
+                </span>
+              </div>
+            )}
+          </div>
         </div>
-      );
-    });
+      ))}
+
+      {turn.held && (
+        <div className="ml-auto max-w-[75%] space-y-1">
+          <p className="text-[11px] text-sky-800">{t('simulator.held', { n: turn.held.round + 1 })}</p>
+          <Pre label={t('simulator.card')} text={turn.held.card} />
+        </div>
+      )}
+
+      {waiting && (
+        <div className="ml-auto max-w-[75%] space-y-1">
+          <div className="px-3.5 py-2 rounded-2xl rounded-br-sm text-sm text-gray-500 border border-dashed border-gray-300">{t('simulator.waiting_team')}</div>
+          {written && <Pre label={t('simulator.written_not_sent')} text={written} />}
+        </div>
+      )}
+
+      {messages.length === 0 && !turn.held && !waiting && (turn.status === 'silent' || turn.status === 'handed_off') && (
+        <div className="flex justify-end">
+          <div className="max-w-[75%] px-3.5 py-2 rounded-2xl rounded-br-sm text-sm text-gray-500 border border-dashed border-gray-300">
+            {statusText(turn, t)}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** The facts after the turn: a handoff, the brief, an order, and what the team would get in Telegram. */
+function Facts({ turn }: { turn: TurnLog }) {
+  const { t } = useT();
+  const lines: string[] = [];
+  if (turn.handoff) lines.push(`${t('simulator.handoff')}: ${turn.handoff.reason}${turn.handoff.summaryForManager ? ` — ${turn.handoff.summaryForManager}` : ''}`);
+  if (turn.lead) {
+    const contact = [turn.lead.contact.telegram, turn.lead.contact.phone, turn.lead.contact.instagramOk && 'Instagram'].filter(Boolean);
+    const answers = Object.entries(turn.lead.answers ?? {}).map(([k, v]) => `${k}=${show(v, 60)}`);
+    lines.push(
+      `${t('simulator.brief')}: ${turn.lead.status}, ${turn.lead.kind ?? '?'} — ${turn.lead.services.join(', ') || '—'} — ` +
+        `${answers.join('; ') || '—'} — ${contact.join(', ') || t('simulator.no_contact')}`,
+    );
+  }
+  if (turn.draft) {
+    const items = turn.draft.items.map((i) => `${i.title} (${[i.color, i.size].filter(Boolean).join(', ')}) ×${i.quantity}`);
+    lines.push(`${t('simulator.order_draft')}: ${turn.draft.status} — ${items.join('; ') || '—'} — ${turn.draft.missingFields.join(', ') || '✓'}`);
+  }
+  if (turn.orderPlaced) lines.push(`${t('simulator.order_placed')}${turn.paymentDetailsSent ? `, ${t('simulator.payment_sent')}` : ''}`);
+  for (const item of turn.shortlist ?? []) lines.push(`${t('simulator.offered')}: ${item.title}${item.via ? ` (${item.via})` : ''}`);
+  if (turn.relayed?.length) lines.push(t('simulator.relayed', { numbers: turn.relayed.map((n) => `№${n}`).join(', ') }));
+
+  const blocks = [
+    turn.leadCard && { label: t('simulator.lead_card'), text: turn.leadCard },
+    turn.leadUpdate && { label: t('simulator.lead_update'), text: turn.leadUpdate },
+    turn.teamQuestion && { label: t('simulator.team_question'), text: turn.teamQuestion.text },
+    turn.teamNotice && { label: t('simulator.team_notice'), text: turn.teamNotice.text },
+  ].filter(Boolean) as Array<{ label: string; text: string }>;
+
+  if (lines.length === 0 && blocks.length === 0) return null;
+  return (
+    <div className="ml-auto max-w-[75%] space-y-1.5">
+      {lines.length > 0 && (
+        <div className="p-2.5 rounded-lg bg-gray-50 border border-gray-100 text-[11px] text-gray-700 space-y-0.5">
+          {lines.map((l) => (
+            <p key={l} className="break-words">
+              {l}
+            </p>
+          ))}
+        </div>
+      )}
+      {blocks.map((b) => (
+        <Pre key={b.label} label={b.label} text={b.text} />
+      ))}
+    </div>
+  );
 }
 
 // --- What to look for, and flags ------------------------------------
@@ -279,146 +432,12 @@ function ReviewPanel({ turn }: { turn: TurnLog }) {
 // --- Turn view -------------------------------------------------------
 
 function TurnView({ turn }: { turn: TurnLog }) {
-  const { t } = useT();
-
   return (
     <div className="space-y-2">
-      {/* Customer message — LEFT */}
-      <div className="flex justify-start">
-        <div className="max-w-[75%]">
-          <p className="text-[10px] text-gray-400 mb-0.5">{t('simulator.customer')}</p>
-          <div className="bg-gray-100 text-gray-900 px-3.5 py-2.5 rounded-2xl rounded-bl-sm text-sm leading-relaxed">
-            {turn.message}
-          </div>
-          {turn.mediaReference && (
-            <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-50 text-purple-700 border border-purple-200">
-              [{turn.mediaReference.type}]
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Prefix reply — RIGHT, lighter */}
-      {turn.prefixReply && (
-        <div className="flex justify-end">
-          <div className="max-w-[75%]">
-            <div className="bg-gray-700 text-gray-200 px-3.5 py-2.5 rounded-2xl rounded-br-sm text-sm leading-relaxed italic">
-              {turn.prefixReply}
-            </div>
-            <p className="text-[10px] text-gray-400 text-right mt-0.5">
-              {t('simulator.size_recommendation')}
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/* Bot reply — RIGHT */}
-      {turn.replyText && (
-        <div className="flex justify-end">
-          <div className="max-w-[75%]">
-            <p className="text-[10px] text-gray-400 text-right mb-0.5">{t('simulator.bot')}</p>
-            <div className="bg-gray-900 text-white px-3.5 py-2.5 rounded-2xl rounded-br-sm text-sm leading-relaxed">
-              {turn.replyText}
-            </div>
-
-            {/* Image badge */}
-            {turn.imageUrls && turn.imageUrls.length > 0 && (
-              <div className="flex justify-end mt-1">
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-600">
-                  <Image className="h-2.5 w-2.5" />
-                  {turn.imageUrls.length} image(s)
-                </span>
-              </div>
-            )}
-
-            {/* Decision + scenario badges */}
-            <div className="flex justify-end gap-1 mt-1 flex-wrap">
-              <Badge variant={decisionVariant(turn.decision)}>
-                {turn.decision}
-              </Badge>
-              {turn.scenario && (
-                <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-600">
-                  {turn.scenario}
-                </span>
-              )}
-            </div>
-
-            {/* Classification */}
-            <div className="flex justify-end">
-              <ClassificationPanel classification={turn.classification} />
-            </div>
-
-            {/* State */}
-            <div className="flex justify-end">
-              <StatePanel state={turn.state} />
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Extra replies (follow-up bot bubbles emitted by the engine).
-        * Mirrors what production Instagram sends as separate DMs. The
-        * AI-introduction welcome demotes the contextual reply to
-        * extraReplies[0]; without this block it would be invisible in
-        * the simulator. */}
-      {turn.extraReplies?.map((extra, idx) => (
-        <div key={`extra-${idx}`} className="flex justify-end">
-          <div className="max-w-[75%]">
-            <div className="bg-gray-900 text-white px-3.5 py-2.5 rounded-2xl rounded-br-sm text-sm leading-relaxed whitespace-pre-wrap">
-              {extra.text}
-            </div>
-            {extra.imageUrls && extra.imageUrls.length > 0 && (
-              <div className="flex justify-end mt-1">
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-600">
-                  <Image className="h-2.5 w-2.5" />
-                  {extra.imageUrls.length} image(s)
-                </span>
-              </div>
-            )}
-          </div>
-        </div>
-      ))}
-
-      {/* Secondary reply (cross-sell) — RIGHT, different shade */}
-      {turn.secondaryReply && (
-        <div className="flex justify-end">
-          <div className="max-w-[75%]">
-            <div className="bg-indigo-900 text-indigo-100 px-3.5 py-2.5 rounded-2xl rounded-br-sm text-sm leading-relaxed">
-              {turn.secondaryReply}
-            </div>
-            <p className="text-[10px] text-gray-400 text-right mt-0.5">
-              {t('simulator.cross_sell')}
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/* No reply case */}
-      {!turn.replyText && turn.decision === 'handoff' && (
-        <div className="flex justify-end">
-          <div className="max-w-[75%]">
-            <div className="bg-red-50 text-red-700 px-3.5 py-2.5 rounded-2xl rounded-br-sm text-sm border border-red-200">
-              Handoff to manager
-            </div>
-            <div className="flex justify-end gap-1 mt-1">
-              <Badge variant="error">handoff</Badge>
-            </div>
-            <div className="flex justify-end">
-              <ClassificationPanel classification={turn.classification} />
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* A turn that sent nothing on purpose (the agency's engagement rules, or its stay_silent) */}
-      {!turn.replyText && turn.decision === 'silent' && (
-        <div className="flex justify-end">
-          <div className="max-w-[75%] px-3.5 py-2 rounded-2xl rounded-br-sm text-sm text-gray-500 border border-dashed border-gray-300">
-            {t('simulator.silent')}
-          </div>
-        </div>
-      )}
-
+      <Inbound turn={turn} />
+      <TurnMeta turn={turn} />
+      <Outbound turn={turn} />
+      <Facts turn={turn} />
       <ReviewPanel turn={turn} />
     </div>
   );
