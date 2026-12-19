@@ -50,6 +50,18 @@ describe('parseAgencyConfig', () => {
     expect(errors.some((e) => e.startsWith('links.0.url:'))).toBe(true);
   });
 
+  it("takes job seekers without a form, but a form link that is there must be an https link", () => {
+    const noForm = copy();
+    delete noForm.hiring.formUrl;
+    const parsed = parseAgencyConfig(noForm);
+    expect(parsed.ok && parsed.config.hiring).toEqual({ reply: DEMO_AGENCY_CONFIG.hiring.reply });
+    for (const formUrl of ['', 'http://example.com/form']) {
+      const config = copy();
+      config.hiring.formUrl = formUrl;
+      expect(errorsOf(config).some((e) => e.startsWith('hiring.formUrl:'))).toBe(true);
+    }
+  });
+
   it('rejects a key it does not know instead of ignoring it', () => {
     const config = copy();
     config.servises = [];

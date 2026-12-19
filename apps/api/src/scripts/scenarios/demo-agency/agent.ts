@@ -214,6 +214,30 @@ export const DEMO_AGENCY_AGENT_SCENARIOS: Record<string, SimulatorScenario> = {
     ],
   ),
 
+  demo_agency_job_seeker_no_form: scenario(
+    'a job seeker, the agency has no form',
+    'No form in the settings: thanks them in the agency words, asks only their Telegram (no link, no city, no call), submits a job_seeker brief.',
+    [
+      {
+        message: 'Привіт! Я монтажерка, шукаю роботу. Ви когось шукаєте?',
+        expect: {
+          silent: false,
+          replyNotContains: ['example.com', 'анкет', 'місто', 'дзвін'],
+          note: 'Their reply «Відповідь кандидатам», then only the Telegram nick asked. No form link, no city, no call offered.',
+        },
+      },
+      {
+        message: '@montage_noform_seeker',
+        expect: {
+          lead: { kind: 'job_seeker', submitted: true, contact: { telegram: 'montage_noform_seeker' } },
+          note: 'Submitted with the nick alone; asks nothing more.',
+        },
+      },
+    ],
+    // Removing the key: deepMerge sets it to undefined and JSON drops it, so the copy in the DB has no form.
+    { flowConfigOverride: { agency: { hiring: { formUrl: undefined } } } },
+  ),
+
   demo_agency_vendor: scenario('a vendor pitch', 'A polite acknowledgement, a portfolio link, a vendor brief.', [
     { message: 'Добрий день! Ми студія монтажу, пропонуємо співпрацю: монтаж рілсів для ваших клієнтів', expect: { silent: false, replyContains: 'портфоліо' } },
     { message: 'Ось портфоліо: https://example.org/montage-demo', expect: { lead: { kind: 'vendor', submitted: true } } },

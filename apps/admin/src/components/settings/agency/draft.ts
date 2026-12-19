@@ -259,6 +259,7 @@ export function fromDraft(d: AgencyDraft): Record<string, unknown> {
       if (!q.services?.length) delete item.services;
       return item;
     }),
+    hiring: without(d.hiring, ['formUrl']),
     campaigns: d.campaigns.map((c) => without(c, [])),
     links: d.links.map((l) => without(l, ['key'])),
   };
@@ -304,9 +305,10 @@ export function validateDraft(d: AgencyDraft): DraftError[] {
   const required = (path: string, value: string | undefined) => {
     if (!value?.trim()) add(path, 'required');
   };
-  const https = (path: string, value: string | undefined) => {
-    if (!value?.trim()) add(path, 'required');
-    else if (!HTTPS.test(value.trim())) add(path, 'https');
+  const https = (path: string, value: string | undefined, optional = false) => {
+    if (!value?.trim()) {
+      if (!optional) add(path, 'required');
+    } else if (!HTTPS.test(value.trim())) add(path, 'https');
   };
   const whole = (path: string, value: number | '' | undefined, min: number, max: number, optional = false) => {
     if (value === '' || value === undefined) {
@@ -364,7 +366,8 @@ export function validateDraft(d: AgencyDraft): DraftError[] {
   whole('style.maxReplyChars', d.style.maxReplyChars, 300, 1500, true);
 
   // «Кандидати і підрядники», «Дзвінки», «Кому AI-агент не відповідає»
-  https('hiring.formUrl', d.hiring.formUrl);
+  // The form is optional: without it the agent asks a job seeker only for their Telegram.
+  https('hiring.formUrl', d.hiring.formUrl, true);
   required('hiring.reply', d.hiring.reply);
   required('vendor.reply', d.vendor.reply);
   required('call.with', d.call.with);

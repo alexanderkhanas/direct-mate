@@ -33,21 +33,24 @@ export function QuietCard({ draft, update, err }: CardProps) {
   );
 }
 
-/** «Кандидати і підрядники»: the form link and the two fixed replies. */
+/** «Кандидати і підрядники»: the form link (optional) and the two fixed replies. */
 export function HiringCard({ draft, update, err, suggested }: CardProps) {
   const { t } = useT();
   return (
     <AgencyCard title={t('agency.hiring_title')} description={t('agency.hiring_desc')}>
-      <Input
-        id={fieldId('hiring.formUrl')}
-        label={t('agency.hiring_form')}
-        placeholder="https://"
-        maxLength={LEN.url}
-        value={draft.hiring.formUrl}
-        aria-invalid={!!err('hiring.formUrl')}
-        error={err('hiring.formUrl')}
-        onChange={(e) => update((d) => void (d.hiring.formUrl = e.target.value))}
-      />
+      <div>
+        <Input
+          id={fieldId('hiring.formUrl')}
+          label={t('agency.hiring_form')}
+          placeholder="https://"
+          maxLength={LEN.url}
+          value={draft.hiring.formUrl}
+          aria-invalid={!!err('hiring.formUrl')}
+          error={err('hiring.formUrl')}
+          onChange={(e) => update((d) => void (d.hiring.formUrl = e.target.value))}
+        />
+        <Hint>{t('agency.hiring_form_hint')}</Hint>
+      </div>
       <Textarea
         id={fieldId('hiring.reply')}
         label={t('agency.hiring_reply')}

@@ -50,6 +50,18 @@ describe('missingFor with questions tied to services', () => {
   });
 });
 
+describe('a job seeker', () => {
+  const seeker = (config: AgencyConfig, answers: Record<string, string> = {}) =>
+    missingFor({ ...brief([], answers), kind: 'job_seeker' }, config);
+
+  it('is asked their city and Telegram when the agency has a form, and only their Telegram without one', () => {
+    expect(seeker(SCOPED)).toEqual({ stillToAsk: ['city', 'contact'], beforeSubmit: ['contact'] });
+    expect(seeker(SCOPED, { city: 'Львів' }).stillToAsk).toEqual(['contact']);
+    const noForm: AgencyConfig = { ...SCOPED, hiring: { reply: SCOPED.hiring.reply } };
+    expect(seeker(noForm)).toEqual({ stillToAsk: ['contact'], beforeSubmit: ['contact'] });
+  });
+});
+
 describe('questions the team said not to ask (stage 6)', () => {
   it('leaves a skipped question out of what is still to ask, required or not, and names it in the context', () => {
     const plain = parseAgencyConfig(DEMO_AGENCY_CONFIG);

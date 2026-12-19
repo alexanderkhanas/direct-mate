@@ -106,7 +106,8 @@ export const agencyConfigSchema = z
       perDay: z.number().int().min(1).max(20).optional(),
       afterBooking: text(300).optional(),
     }),
-    hiring: z.strictObject({ reply: text(500), formUrl: HTTPS_URL }),
+    /** Job seekers: the agency's reply, and its form when it has one (without it, the agent asks only their Telegram). */
+    hiring: z.strictObject({ reply: text(500), formUrl: HTTPS_URL.optional() }),
     vendor: z.strictObject({ reply: text(500) }),
     campaigns: z
       .array(z.strictObject({ keywords: z.array(text(40)).min(1).max(5), instruction: text(500) }))
@@ -342,7 +343,7 @@ export function configTexts(config: AgencyConfig): string[] {
     config.call.with,
     config.call.afterBooking ?? '',
     config.hiring.reply,
-    config.hiring.formUrl,
+    config.hiring.formUrl ?? '',
     config.vendor.reply,
     ...config.campaigns.flatMap((c) => [...c.keywords, c.instruction]),
     ...config.links.flatMap((l) => [l.title, l.url]),

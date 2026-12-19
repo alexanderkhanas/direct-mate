@@ -69,6 +69,20 @@ describe('buildAgencyPrompt', () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
+  it("tells it what to ask a job seeker from the agency's settings, and never to offer them the call", () => {
+    const seekers = (p: string) => p.slice(p.indexOf('## Job seekers\n'), p.indexOf('## Vendors\n'));
+    expect(seekers(prompt)).toBe(
+      `## Job seekers\nGive them the form: ${CONFIG.hiring.formUrl}, and ask their city (save it under city) and their Telegram.\n` +
+        `Reply in these words: «${CONFIG.hiring.reply}»\n\n`,
+    );
+    const noForm = buildAgencyPrompt(AGENCY, { ...CONFIG, hiring: { reply: CONFIG.hiring.reply } });
+    expect(seekers(noForm)).toBe(`## Job seekers\nThere is no form: ask only for their Telegram nick.\nReply in these words: «${CONFIG.hiring.reply}»\n\n`);
+    expect(noForm).not.toContain('undefined');
+    const rule = prompt.slice(prompt.indexOf('## Job seekers and vendors'), prompt.indexOf('## Asking the team'));
+    expect(rule).toContain('do what «Job seekers» says');
+    expect(rule).toContain('Never offer them the call: it is for clients.');
+  });
+
   it('keeps the rules identical whatever the services, so the prefix stays cacheable', () => {
     const other = buildAgencyPrompt(AGENCY, { ...CONFIG, services: CONFIG.services.slice(0, 2), links: [] });
     const rules = (p: string) => p.slice(0, p.indexOf("## This agency's voice"));

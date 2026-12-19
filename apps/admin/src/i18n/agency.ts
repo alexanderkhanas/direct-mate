@@ -149,8 +149,9 @@ const uk = {
 
   // «Кандидати і підрядники»
   hiring_title: 'Кандидати і підрядники',
-  hiring_desc: 'Тим, хто хоче працювати з вами, AI-агент дає анкету; підрядникам відповідає й просить портфоліо.',
-  hiring_form: 'Посилання на анкету для кандидатів',
+  hiring_desc: 'Тим, хто хоче працювати з вами, AI-агент дає анкету або бере їхній Telegram; підрядникам відповідає й просить портфоліо.',
+  hiring_form: 'Посилання на анкету для кандидатів (необов’язково)',
+  hiring_form_hint: 'Без анкети AI-агент попросить у кандидата нік у Telegram і передасть його команді.',
   hiring_reply: 'Відповідь кандидатам',
   vendor_reply: 'Відповідь підрядникам',
 
@@ -593,8 +594,9 @@ const en: typeof uk = {
   welcome_off_hint: "Not sent now: the AI agent doesn't introduce itself as an AI assistant (the switch above).",
 
   hiring_title: 'Job seekers and vendors',
-  hiring_desc: 'People who want to work with you get the form; vendors get a reply and a request for their portfolio.',
-  hiring_form: 'Link to the job seekers’ form',
+  hiring_desc: 'People who want to work with you get the form, or are asked for their Telegram; vendors get a reply and a request for their portfolio.',
+  hiring_form: 'Link to the job seekers’ form (optional)',
+  hiring_form_hint: 'Without a form, the AI agent asks a job seeker for their Telegram nick and passes it to the team.',
   hiring_reply: 'Reply to job seekers',
   vendor_reply: 'Reply to vendors',
 

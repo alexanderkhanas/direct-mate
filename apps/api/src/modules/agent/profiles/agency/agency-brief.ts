@@ -31,7 +31,8 @@ export function missingFor(
     case 'vendor':
       return answers.portfolio ? { stillToAsk: [], beforeSubmit: [] } : { stillToAsk: ['portfolio'], beforeSubmit: [] };
     case 'job_seeker': {
-      const city = answers.city ? [] : ['city'];
+      // Their city is asked only with the agency's form; without one, only their Telegram (the contact).
+      const city = answers.city || !config.hiring.formUrl ? [] : ['city'];
       return { stillToAsk: [...city, ...contact], beforeSubmit: contact };
     }
     default: {

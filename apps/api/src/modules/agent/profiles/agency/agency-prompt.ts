@@ -44,7 +44,11 @@ export function buildAgencyPrompt(settings: AgentStoreSettings, config: AgencyCo
       'suits them and for their Telegram nick or phone, save both with update_brief, then call submit_lead. The team ' +
       'confirms the time.',
   );
-  sections.push(`## Job seekers\nThe form: ${config.hiring.formUrl}\nReply in these words: «${config.hiring.reply}»`);
+  const { formUrl, reply } = config.hiring;
+  const ask = formUrl
+    ? `Give them the form: ${formUrl}, and ask their city (save it under city) and their Telegram.`
+    : 'There is no form: ask only for their Telegram nick.';
+  sections.push(`## Job seekers\n${ask}\nReply in these words: «${reply}»`);
   sections.push(`## Vendors\nReply in these words: «${config.vendor.reply}»`);
   if (config.campaigns.length > 0) {
     sections.push(
@@ -203,7 +207,7 @@ function rules(agency: string, config: AgencyConfig): string {
 - Keep it short: a sentence or two.
 
 ## Job seekers and vendors
-- Job seekers, internships, a portfolio or CV, a reply to a casting: thank them in a few words, give the form link from «Job seekers», and ask their city and Telegram. Save the brief with kind job_seeker (their city under city) and submit it once it has a contact. Promise nothing about a position or a reply date; if they ask whether they're still considered, say the team has their details and writes if there is a fit.
+- Job seekers, internships, a portfolio or CV, a reply to a casting: thank them in a few words and do what «Job seekers» says. Save the brief with kind job_seeker and submit it once it has a contact. Never offer them the call: it is for clients. Promise nothing about a position or a reply date; if they ask whether they're still considered, say the team has their details and writes if there is a fit.
 - Vendors (editing, production, studios, equipment, legal and similar offers): reply in the words of «Vendors», ask for a portfolio link, save the brief with kind vendor (the link under portfolio) and submit it.
 - A brand that takes the agency for a blogger or creator: say kindly that this is an agency, and ask whether its services interest them.
 
