@@ -422,7 +422,7 @@ describe('EngagementService: taps', () => {
   it('mutes on «Не лід» and «Ні», answers on «Так», each with its code and a line quoting the button, who tapped and when', async () => {
     jest.useFakeTimers({ now: new Date('2026-12-19T12:40:00Z') });
     try {
-      const undo = 'Повернути: Налаштування → Контакти → «Не відповідає».';
+      const undo = 'Повернути: Налаштування → Контакти → «Кому AI-агент не відповідає».';
       const cases = [
         ['m', 'mute', 'team_not_lead', `🔇 «Не лід — не відповідати» (Вікторія, 14:40). AI-агент більше не відповідатиме цьому контакту. ${undo}`],
         ['n', 'mute', 'team_no', `🔇 Відповідь: «Ні, не відповідати» (Вікторія, 14:40). AI-агент не відповідатиме цьому контакту. ${undo}`],
@@ -596,7 +596,7 @@ describe('EngagementService: a manager in the chat (stage 3b)', () => {
           'https://platform.directmate.app/conversations/c1',
           '',
           '🔇 Відповідь: «Так, завжди менеджер» (Вікторія, 14:40).',
-          'AI-агент не відповідатиме цьому контакту. Повернути: Налаштування → Контакти → «Не відповідає».',
+          'AI-агент не відповідатиме цьому контакту. Повернути: Налаштування → Контакти → «Кому AI-агент не відповідає».',
         ].join('\n'),
       });
       expect(t.writes().map((w) => w.params)).toEqual([[CUSTOMER, 't1', 'mute', 'manager_owned']]);

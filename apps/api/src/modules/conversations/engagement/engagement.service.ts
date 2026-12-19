@@ -119,8 +119,8 @@ export interface EngagementContact {
 const TAP_BUTTONS = { m: 'Не лід — не відповідати', y: 'Так, відповідати', n: 'Ні, не відповідати' } as const;
 /** The ownership question's buttons (`own:`). */
 const OWNERSHIP_BUTTONS = { y: 'Так, завжди менеджер', n: 'Ні, AI-агент може відповідати' } as const;
-/** Where the team undoes a mute: the admin's list. */
-const UNDO_MUTE = 'Повернути: Налаштування → Контакти → «Не відповідає».';
+/** Where the team undoes a mute: the Settings card of that title (Контакти), its list «Не відповідає». */
+const UNDO_MUTE = 'Повернути: Налаштування → Контакти → «Кому AI-агент не відповідає».';
 
 /**
  * Who tapped and when: «(Вікторія, 14:40)», «(14:40)» when Telegram gave no name. No verb, so no «відповів» or
