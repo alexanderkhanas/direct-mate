@@ -6,8 +6,7 @@ import {
   EngagementService,
   MAX_ENGAGE_QUESTIONS_PER_DAY,
   MAX_OWNERSHIP_QUESTIONS_PER_DAY,
-  OWNERSHIP_TAP_LINES,
-  TAP_LINES,
+  answeredOwnershipText,
   type EngagementDecision,
   type EngagementTurn,
   type ManagerReply,
@@ -16,6 +15,17 @@ import type { ScreenResult } from './engagement-screen';
 
 const CUSTOMER = '6f1c2b1e-8a43-4c5e-9f0a-1b2c3d4e5f60';
 const AGENCY = { ...structuredClone(DEMO_AGENCY_CONFIG), engagement: { neverAnswer: ['@olya_team'] } };
+/** Who tapped a button, as Telegram tells the handler. */
+const VIKTORIIA = { by: 'Вікторія' };
+/** The ownership question as the chat shows it when someone taps it. */
+const QUESTION = [
+  '👤 Менеджер відповів контакту Олена @olena.cafe',
+  'Цей чат завжди вестиме менеджер?',
+  '',
+  'Без відповіді AI-агент мовчатиме в цьому чаті 6 год після останнього повідомлення менеджера.',
+  '',
+  'https://platform.directmate.app/conversations/c1',
+].join('\n');
 
 interface Options {
   facts?: { username?: string | null; agent_standing?: string | null; agent_standing_reason?: string | null; replied?: boolean; asked_team?: boolean } | null;
@@ -28,6 +38,8 @@ interface Options {
   sent?: number;
   /** The tapped contact's store, or null for an unknown contact. */
   tapTenant?: string | null;
+  /** That store's timezone (null: none set). */
+  tapTimezone?: string | null;
   chats?: string[];
   cleared?: boolean;
   existing?: { reason: string | null } | null;
@@ -54,7 +66,9 @@ function setup(opts: Options = {}) {
       if (s.startsWith('UPDATE customers cu SET engage_asked_at = now()')) {
         return opts.claim === false ? [[], 0] : [[{ id: CUSTOMER, username: 'olena.cafe', full_name: 'Олена' }], 1];
       }
-      if (s.startsWith('SELECT tenant_id FROM customers')) return opts.tapTenant === null ? [] : [{ tenant_id: opts.tapTenant ?? 't1' }];
+      if (s.startsWith('SELECT cu.tenant_id, t.timezone FROM customers cu JOIN tenants t')) {
+        return opts.tapTenant === null ? [] : [{ tenant_id: opts.tapTenant ?? 't1', timezone: opts.tapTimezone === undefined ? 'Europe/Kyiv' : opts.tapTimezone }];
+      }
       if (s.startsWith('UPDATE conversations c SET reply_due_at')) return [[{ id: 'c1' }], 1];
       if (s.startsWith('SELECT name, slug FROM tenants')) return [{ name: 'Пробний кадр', slug: 'demo-agency' }];
       if (s.startsWith('UPDATE customers SET agent_standing = NULL')) return opts.cleared === false ? [[], 0] : [[{ id: CUSTOMER }], 1];
@@ -405,26 +419,45 @@ describe('EngagementService: taps', () => {
     expect(t.telegram.onCallback).toHaveBeenCalledWith('eg', expect.any(Function));
   });
 
-  it('mutes on «Не лід» and «Ні», answers on «Так», each with its code and its line', async () => {
-    const cases = [
-      ['m', 'mute', 'team_not_lead'],
-      ['n', 'mute', 'team_no'],
-      ['y', 'engage', 'team_yes'],
-    ] as const;
-    for (const [action, standing, reason] of cases) {
-      const t = setup();
-      expect(await t.service.answerTap(`eg:${action}:${CUSTOMER}`, '111')).toBe(TAP_LINES[action]);
-      expect(t.writes().map((w) => w.params)).toEqual([[CUSTOMER, 't1', standing, reason]]);
-      expect(t.telegram.chatIdsFor).toHaveBeenCalledWith('t1');
+  it('mutes on «Не лід» and «Ні», answers on «Так», each with its code and a line quoting the button, who tapped and when', async () => {
+    jest.useFakeTimers({ now: new Date('2026-12-19T12:40:00Z') });
+    try {
+      const undo = 'Повернути: Налаштування → Контакти → «Не відповідає».';
+      const cases = [
+        ['m', 'mute', 'team_not_lead', `🔇 «Не лід — не відповідати» (Вікторія, 14:40). AI-агент більше не відповідатиме цьому контакту. ${undo}`],
+        ['n', 'mute', 'team_no', `🔇 Відповідь: «Ні, не відповідати» (Вікторія, 14:40). AI-агент не відповідатиме цьому контакту. ${undo}`],
+        ['y', 'engage', 'team_yes', '✅ Відповідь: «Так, відповідати» (Вікторія, 14:40). AI-агент відповідатиме цьому контакту.'],
+      ] as const;
+      for (const [action, standing, reason, line] of cases) {
+        const t = setup();
+        expect(await t.service.answerTap(`eg:${action}:${CUSTOMER}`, '111', VIKTORIIA)).toBe(line);
+        expect(t.writes().map((w) => w.params)).toEqual([[CUSTOMER, 't1', standing, reason]]);
+        expect(t.telegram.chatIdsFor).toHaveBeenCalledWith('t1');
+      }
+    } finally {
+      jest.useRealTimers();
     }
-    expect(TAP_LINES.m).toBe(
-      '🔇 Не лід. AI-агент більше не відповідатиме цьому контакту. Повернути можна в налаштуваннях: «Кому AI-агент не відповідає».',
-    );
+  });
+
+  it("gives the time in the store's timezone (Kyiv when it has none), and only the time when Telegram gave no name", async () => {
+    jest.useFakeTimers({ now: new Date('2026-12-19T12:40:00Z') });
+    try {
+      const london = setup({ tapTimezone: 'Europe/London' });
+      expect(await london.service.answerTap(`eg:y:${CUSTOMER}`, '111', { by: '@max' })).toBe(
+        '✅ Відповідь: «Так, відповідати» (@max, 12:40). AI-агент відповідатиме цьому контакту.',
+      );
+      const none = setup({ tapTimezone: null });
+      expect(await none.service.answerTap(`eg:y:${CUSTOMER}`, '111', { by: null })).toBe(
+        '✅ Відповідь: «Так, відповідати» (14:40). AI-агент відповідатиме цьому контакту.',
+      );
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('on «Так» re-arms the reply of their latest Instagram conversation, only while their last message is under 24 hours old', async () => {
     const t = setup();
-    await t.service.answerTap(`eg:y:${CUSTOMER}`, '111');
+    await t.service.answerTap(`eg:y:${CUSTOMER}`, '111', VIKTORIIA);
     const rearm = t.queries.find((q) => q.sql.startsWith('UPDATE conversations c SET reply_due_at = now()'))!;
     expect(rearm.params).toEqual(['t1', CUSTOMER, 'active', 'user']);
     expect(rearm.sql).toContain("channel = 'instagram'");
@@ -432,28 +465,34 @@ describe('EngagementService: taps', () => {
     expect(rearm.sql).toContain('ORDER BY m.created_at DESC, m.id DESC LIMIT 1');
 
     const no = setup();
-    await no.service.answerTap(`eg:n:${CUSTOMER}`, '111');
+    await no.service.answerTap(`eg:n:${CUSTOMER}`, '111', VIKTORIIA);
     expect(no.queries.some((q) => q.sql.includes('reply_due_at'))).toBe(false);
   });
 
   it("ignores a tap from a chat the contact's store didn't connect, an unknown contact and a stranger's button", async () => {
     const otherChat = setup({ chats: ['111'] });
-    expect(await otherChat.service.answerTap(`eg:m:${CUSTOMER}`, '999')).toBeNull();
+    expect(await otherChat.service.answerTap(`eg:m:${CUSTOMER}`, '999', VIKTORIIA)).toBeNull();
     expect(otherChat.writes()).toHaveLength(0);
 
     const unknown = setup({ tapTenant: null });
-    expect(await unknown.service.answerTap(`eg:m:${CUSTOMER}`, '111')).toBeNull();
+    expect(await unknown.service.answerTap(`eg:m:${CUSTOMER}`, '111', VIKTORIIA)).toBeNull();
     expect(unknown.writes()).toHaveLength(0);
 
     const garbage = setup();
-    expect(await garbage.service.answerTap('eg:x:not-an-id', '111')).toBeNull();
+    expect(await garbage.service.answerTap('eg:x:not-an-id', '111', VIKTORIIA)).toBeNull();
     expect(garbage.queries).toHaveLength(0);
   });
 
-  it('gives the same line to a second tap', async () => {
-    const t = setup();
-    const first = await t.service.answerTap(`eg:n:${CUSTOMER}`, '111');
-    expect(await t.service.answerTap(`eg:n:${CUSTOMER}`, '111')).toBe(first);
+  it('names whoever tapped a second time (two people at once): the same standing, their own line', async () => {
+    jest.useFakeTimers({ now: new Date('2026-12-19T12:40:00Z') });
+    try {
+      const t = setup();
+      await t.service.answerTap(`eg:n:${CUSTOMER}`, '111', VIKTORIIA);
+      expect(await t.service.answerTap(`eg:n:${CUSTOMER}`, '111', { by: 'Макс' })).toContain('«Ні, не відповідати» (Макс, 14:40)');
+      expect(t.writes().map((w) => w.params[2])).toEqual(['mute', 'mute']);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 
@@ -544,16 +583,53 @@ describe('EngagementService: a manager in the chat (stage 3b)', () => {
     expect(t.telegram.onCallback).toHaveBeenCalledWith('own', expect.any(Function));
   });
 
-  it('on «Так» mutes the contact as manager-owned, and touches no conversation', async () => {
-    const t = setup();
-    expect(await t.service.answerOwnershipTap(`own:y:${CUSTOMER}`, '111')).toBe(OWNERSHIP_TAP_LINES.y);
-    expect(t.writes().map((w) => w.params)).toEqual([[CUSTOMER, 't1', 'mute', 'manager_owned']]);
-    expect(t.queries.some((q) => q.sql.startsWith('UPDATE conversations'))).toBe(false);
+  it('on «Так» mutes the contact as manager-owned, touches no conversation, and rewrites the question with the answer', async () => {
+    jest.useFakeTimers({ now: new Date('2026-12-19T12:40:00Z') });
+    try {
+      const t = setup();
+      expect(await t.service.answerOwnershipTap(`own:y:${CUSTOMER}`, '111', { by: 'Вікторія', text: QUESTION })).toEqual({
+        toast: 'Збережено: AI-агент не відповідатиме цьому контакту',
+        text: [
+          '👤 Менеджер відповів контакту Олена @olena.cafe',
+          'Цей чат завжди вестиме менеджер?',
+          '',
+          'https://platform.directmate.app/conversations/c1',
+          '',
+          '🔇 Відповідь: «Так, завжди менеджер» (Вікторія, 14:40).',
+          'AI-агент не відповідатиме цьому контакту. Повернути: Налаштування → Контакти → «Не відповідає».',
+        ].join('\n'),
+      });
+      expect(t.writes().map((w) => w.params)).toEqual([[CUSTOMER, 't1', 'mute', 'manager_owned']]);
+      expect(t.queries.some((q) => q.sql.startsWith('UPDATE conversations'))).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('appends the answer as a line when Telegram sent no text, and names nobody when it gave no name', async () => {
+    jest.useFakeTimers({ now: new Date('2026-12-19T12:40:00Z') });
+    try {
+      const t = setup();
+      expect(await t.service.answerOwnershipTap(`own:n:${CUSTOMER}`, '111', { by: null, text: null })).toBe(
+        '✅ Відповідь: «Ні, AI-агент може відповідати» (14:40).\nПісля повідомлення менеджера AI-агент мовчить у цьому чаті 30 хвилин.',
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('takes out only the line about the wait without an answer, wherever it is, and keeps a question without it whole', () => {
+    expect(answeredOwnershipText(QUESTION, 'A')).toBe(
+      ['👤 Менеджер відповів контакту Олена @olena.cafe', 'Цей чат завжди вестиме менеджер?', '', 'https://platform.directmate.app/conversations/c1', '', 'A'].join('\n'),
+    );
+    const noLink = QUESTION.split('\n').slice(0, 4).join('\n');
+    expect(answeredOwnershipText(noLink, 'A')).toBe('👤 Менеджер відповів контакту Олена @olena.cafe\nЦей чат завжди вестиме менеджер?\n\nA');
+    expect(answeredOwnershipText('Інший текст', 'A')).toBe('Інший текст\n\nA');
   });
 
   it('on «Ні» lets the agent answer, releases their latest Instagram conversation from the pause, and re-arms the reply', async () => {
     const t = setup();
-    expect(await t.service.answerOwnershipTap(`own:n:${CUSTOMER}`, '111')).toBe(OWNERSHIP_TAP_LINES.n);
+    const outcome = await t.service.answerOwnershipTap(`own:n:${CUSTOMER}`, '111', { by: 'Вікторія', text: QUESTION });
     expect(t.writes().map((w) => w.params)).toEqual([[CUSTOMER, 't1', 'engage', 'manager_released']]);
 
     const release = t.queries.find((q) => q.sql.startsWith('UPDATE conversations c SET status'))!;
@@ -564,25 +640,26 @@ describe('EngagementService: a manager in the chat (stage 3b)', () => {
     expect(order.findIndex((s) => s.startsWith('UPDATE conversations c SET status'))).toBeLessThan(
       order.findIndex((s) => s.startsWith('UPDATE conversations c SET reply_due_at')),
     );
-    expect(OWNERSHIP_TAP_LINES.n).toBe('✅ AI-агент може відповідати цьому контакту. Після повідомлення менеджера він мовчить 30 хвилин.');
+    expect(outcome).toEqual({ toast: 'Збережено: AI-агент може відповідати цьому контакту', text: expect.any(String) });
+    const text = (outcome as { text: string }).text;
+    expect(text).not.toContain('Без відповіді');
+    expect(text).toMatch(
+      /\n\n✅ Відповідь: «Ні, AI-агент може відповідати» \(Вікторія, \d\d:\d\d\)\.\nПісля повідомлення менеджера AI-агент мовчить у цьому чаті 30 хвилин\.$/,
+    );
   });
 
-  it("ignores a tap from a chat the contact's store didn't connect, an unknown contact and a stranger's button; repeats the line", async () => {
+  it("ignores a tap from a chat the contact's store didn't connect, an unknown contact and a stranger's button", async () => {
     const otherChat = setup({ chats: ['111'] });
-    expect(await otherChat.service.answerOwnershipTap(`own:y:${CUSTOMER}`, '999')).toBeNull();
+    expect(await otherChat.service.answerOwnershipTap(`own:y:${CUSTOMER}`, '999', { by: 'Вікторія', text: QUESTION })).toBeNull();
     expect(otherChat.writes()).toHaveLength(0);
 
     const unknown = setup({ tapTenant: null });
-    expect(await unknown.service.answerOwnershipTap(`own:n:${CUSTOMER}`, '111')).toBeNull();
+    expect(await unknown.service.answerOwnershipTap(`own:n:${CUSTOMER}`, '111', { by: 'Вікторія', text: QUESTION })).toBeNull();
     expect(unknown.queries.some((q) => q.sql.startsWith('UPDATE'))).toBe(false);
 
     const garbage = setup();
-    expect(await garbage.service.answerOwnershipTap('own:x:not-an-id', '111')).toBeNull();
+    expect(await garbage.service.answerOwnershipTap('own:x:not-an-id', '111', { by: 'Вікторія', text: QUESTION })).toBeNull();
     expect(garbage.queries).toHaveLength(0);
-
-    const twice = setup();
-    const first = await twice.service.answerOwnershipTap(`own:y:${CUSTOMER}`, '111');
-    expect(await twice.service.answerOwnershipTap(`own:y:${CUSTOMER}`, '111')).toBe(first);
   });
 });
 

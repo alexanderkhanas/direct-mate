@@ -70,6 +70,8 @@ export interface TelegramTap {
   messageId: number | null;
   /** The person's first name, else «@username»; null when Telegram didn't say. */
   by: string | null;
+  /** That message's text (or caption) as the chat shows it now; null when Telegram didn't send the message. */
+  text: string | null;
 }
 
 /**
@@ -560,7 +562,11 @@ export class TelegramService implements OnApplicationBootstrap {
     const handler = this.callbackHandlers.get(data.split(':')[0]);
     let outcome: TapOutcome = null;
     if (handler && chatId) {
-      const tap: TelegramTap = { messageId: query.message?.message_id ?? null, by: telegramName(query.from) };
+      const tap: TelegramTap = {
+        messageId: query.message?.message_id ?? null,
+        by: telegramName(query.from),
+        text: query.message?.text ?? query.message?.caption ?? null,
+      };
       outcome = await handler(data, chatId, tap).catch((err) => {
         this.logger.error(`Telegram callback ${data} failed: ${(err as Error).message}`);
         return null;

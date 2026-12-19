@@ -64,7 +64,7 @@ describe('TelegramService: questions with buttons', () => {
       message: { message_id: 7, chat: { id: 111 }, caption: 'У сторіс саме цей товар?', photo: [{}] },
     });
 
-    expect(handler).toHaveBeenCalledWith('cl:l1:y', '111', { messageId: 7, by: null });
+    expect(handler).toHaveBeenCalledWith('cl:l1:y', '111', { messageId: 7, by: null, text: 'У сторіс саме цей товар?' });
     expect(calls).toEqual([
       { method: 'answerCallbackQuery', body: { callback_query_id: 'q1', text: '✅ Підтверджено.' } },
       { method: 'editMessageCaption', body: { chat_id: '111', message_id: 7, caption: 'У сторіс саме цей товар?\n\n✅ Підтверджено.' } },
@@ -476,14 +476,16 @@ describe('TelegramService: cards with buttons, edits and replies (stage 6)', () 
     expect(gone.calls[0].body).toEqual({ chat_id: '111', message_id: 7, text: 'x' });
   });
 
-  it('tells a tap handler which message was tapped and by whom', async () => {
+  it('tells a tap handler which message was tapped, its text as the chat shows it, and by whom', async () => {
     const { service } = setup();
     const handler = jest.fn(async () => null);
     service.onCallback('rd', handler);
     await service.handleCallback({ id: 'q1', data: 'rd:a:1', from: { id: 5, first_name: 'Оля', username: 'olya' }, message: { message_id: 7, chat: { id: 111 }, text: 'Чернетка' } });
-    await service.handleCallback({ id: 'q2', data: 'rd:a:1', from: { id: 6, username: 'max' }, message: { message_id: 7, chat: { id: 111 }, text: 'Чернетка' } });
-    expect(handler).toHaveBeenNthCalledWith(1, 'rd:a:1', '111', { messageId: 7, by: 'Оля' });
-    expect(handler).toHaveBeenNthCalledWith(2, 'rd:a:1', '111', { messageId: 7, by: '@max' });
+    await service.handleCallback({ id: 'q2', data: 'rd:a:1', from: { id: 6, username: 'max' }, message: { message_id: 8, chat: { id: 111 }, caption: 'Підпис', photo: [{}] } });
+    await service.handleCallback({ id: 'q3', data: 'rd:a:1', from: { id: 7 }, message: { message_id: 9, chat: { id: 111 } } });
+    expect(handler).toHaveBeenNthCalledWith(1, 'rd:a:1', '111', { messageId: 7, by: 'Оля', text: 'Чернетка' });
+    expect(handler).toHaveBeenNthCalledWith(2, 'rd:a:1', '111', { messageId: 8, by: '@max', text: 'Підпис' });
+    expect(handler).toHaveBeenNthCalledWith(3, 'rd:a:1', '111', { messageId: 9, by: null, text: null });
   });
 
   it('lets a handler answer with a toast alone, leaving the message and its buttons', async () => {

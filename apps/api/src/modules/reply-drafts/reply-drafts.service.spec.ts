@@ -296,7 +296,7 @@ describe('ReplyDraftsService: what a conversation needs next', () => {
 });
 
 describe('ReplyDraftsService: the taps', () => {
-  const tap = { messageId: 700, by: 'Оля' };
+  const tap = { messageId: 700, by: 'Оля', text: null };
 
   it('approves a waiting draft: it goes at once when no delay is left, and the card says who approved', async () => {
     const t = setup();

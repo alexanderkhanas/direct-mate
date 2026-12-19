@@ -100,7 +100,9 @@ rules: the classifier + template engine was deleted in Phase 5 (Nov 2026). Histo
   The first time a manager replies to a contact, the team is asked once «Цей чат завжди вестиме менеджер?» (active and
   learning, not paused; 10 contacts a day per store; `customers.ownership_asked_at`): «Так, завжди менеджер» mutes
   (`manager_owned`), «Ні, AI-агент може відповідати» engages (`manager_released`) and releases the chat at once. Taps
-  (`own:`) count only from the store's chats (`EngagementService.managerReplied`, `answerOwnershipTap`). For any contact
+  (`own:`) count only from the store's chats (`EngagementService.managerReplied`, `answerOwnershipTap`). A tap rewrites
+  the question with its answer: the button quoted, who tapped (Telegram's name) and when, the line about the wait
+  without an answer taken out; the engagement taps (`eg:`) add the same kind of line. Who tapped is shown, not stored. For any contact
   with standing `engage` the agent's turn context says the team asked it to answer (`ENGAGED_NOTE`); what a manager
   arranged it checks with the team (3c), never confirms itself. Since 3e a manager's messages are context, not a reason
   for silence.

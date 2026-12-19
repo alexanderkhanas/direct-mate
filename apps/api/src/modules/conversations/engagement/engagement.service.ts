@@ -12,7 +12,8 @@ import { backgroundTrace, type BackgroundTrace, type ContactBackgroundView } fro
 import { ContactBackgroundsService } from '../../contact-backgrounds/contact-backgrounds.service';
 import { FirstContactReader, type FirstContactOutcome } from '../../contact-backgrounds/first-contact-reader';
 import { LeadBriefService } from '../../leads/lead-brief.service';
-import { TelegramService, type TelegramButton } from '../../notifications/telegram.service';
+import { TelegramService, type TapOutcome, type TelegramButton, type TelegramTap } from '../../notifications/telegram.service';
+import { clockTime } from '../../reply-drafts/reply-drafts-text';
 import {
   ANSWERED_VERDICTS,
   applyRules,
@@ -114,18 +115,46 @@ export interface EngagementContact {
   conversationId: string | null;
 }
 
-/** «🔇 …», «✅ …»: what a tap changed, appended to the Telegram message in place of its buttons. */
-export const TAP_LINES = {
-  m: '🔇 Не лід. AI-агент більше не відповідатиме цьому контакту. Повернути можна в налаштуваннях: «Кому AI-агент не відповідає».',
-  y: '✅ AI-агент відповідатиме цьому контакту.',
-  n: '🔇 AI-агент не відповідатиме цьому контакту. Повернути можна в налаштуваннях.',
+/** The engagement buttons' labels (`eg:`), quoted in the line a tap adds. */
+const TAP_BUTTONS = { m: 'Не лід — не відповідати', y: 'Так, відповідати', n: 'Ні, не відповідати' } as const;
+/** The ownership question's buttons (`own:`). */
+const OWNERSHIP_BUTTONS = { y: 'Так, завжди менеджер', n: 'Ні, AI-агент може відповідати' } as const;
+/** Where the team undoes a mute: the admin's list. */
+const UNDO_MUTE = 'Повернути: Налаштування → Контакти → «Не відповідає».';
+
+/**
+ * Who tapped and when: «(Вікторія, 14:40)», «(14:40)» when Telegram gave no name. No verb, so no «відповів» or
+ * «відповіла» guessed, and the name never declined. Tapping says nothing about who leads the chat, so the line quotes
+ * the button, not a person.
+ */
+function byAt(by: string | null, at: string): string {
+  return by ? `(${by}, ${at})` : `(${at})`;
+}
+
+/** «🔇 …», «✅ …»: what a tap changed, who tapped and when, appended to the Telegram message in place of its buttons. */
+export function tapLine(action: keyof typeof TAP_BUTTONS, by: string | null, at: string): string {
+  const said = `«${TAP_BUTTONS[action]}» ${byAt(by, at)}.`;
+  if (action === 'm') return `🔇 ${said} AI-агент більше не відповідатиме цьому контакту. ${UNDO_MUTE}`;
+  if (action === 'y') return `✅ Відповідь: ${said} AI-агент відповідатиме цьому контакту.`;
+  return `🔇 Відповідь: ${said} AI-агент не відповідатиме цьому контакту. ${UNDO_MUTE}`;
+}
+
+/** The answer under the ownership question: which button, who tapped and when, and what it changed. */
+export function ownershipTapLine(action: keyof typeof OWNERSHIP_BUTTONS, by: string | null, at: string): string {
+  const said = `«${OWNERSHIP_BUTTONS[action]}» ${byAt(by, at)}.`;
+  return action === 'y'
+    ? `🔇 Відповідь: ${said}\nAI-агент не відповідатиме цьому контакту. ${UNDO_MUTE}`
+    : `✅ Відповідь: ${said}\nПісля повідомлення менеджера AI-агент мовчить у цьому чаті ${RELEASED_PAUSE_MINUTES} хвилин.`;
+}
+
+/** The toast the person who tapped the ownership question sees. */
+export const OWNERSHIP_TAP_TOASTS = {
+  y: 'Збережено: AI-агент не відповідатиме цьому контакту',
+  n: 'Збережено: AI-агент може відповідати цьому контакту',
 } as const;
 
-/** What a tap on the ownership question changed, appended in place of its buttons. */
-export const OWNERSHIP_TAP_LINES = {
-  y: '🔇 Цей чат веде менеджер. AI-агент не відповідатиме цьому контакту. Повернути можна в налаштуваннях.',
-  n: `✅ AI-агент може відповідати цьому контакту. Після повідомлення менеджера він мовчить ${RELEASED_PAUSE_MINUTES} хвилин.`,
-} as const;
+/** The ownership question's line about the wait while nobody answered; the answer takes it out. */
+const UNANSWERED_PAUSE = 'Без відповіді AI-агент мовчатиме';
 
 /** «Менеджер відповів…»: the team's question after a manager's first reply to a contact. */
 export function ownershipQuestionText(p: { name: string | null; username: string | null; pauseHours: number; link: string | null }): string {
@@ -134,14 +163,28 @@ export function ownershipQuestionText(p: { name: string | null; username: string
     `👤 Менеджер відповів контакту ${who}`,
     'Цей чат завжди вестиме менеджер?',
     '',
-    `Без відповіді AI-агент мовчатиме в цьому чаті ${p.pauseHours} год після останнього повідомлення менеджера.`,
+    `${UNANSWERED_PAUSE} в цьому чаті ${p.pauseHours} год після останнього повідомлення менеджера.`,
     ...(p.link ? ['', p.link] : []),
   ].join('\n');
 }
 
+/**
+ * The ownership question once answered: the line about the wait without an answer goes (with the blank line before
+ * it), and the answer ends the message. The question and the link stay.
+ */
+export function answeredOwnershipText(question: string, answer: string): string {
+  const lines = question.split('\n');
+  const at = lines.findIndex((line) => line.startsWith(UNANSWERED_PAUSE));
+  if (at >= 0) {
+    const withBlank = at > 0 && lines[at - 1].trim() === '';
+    lines.splice(withBlank ? at - 1 : at, withBlank ? 2 : 1);
+  }
+  return `${lines.join('\n').trimEnd()}\n\n${answer}`;
+}
+
 /** «Не лід — не відповідати» under a lead card: mutes the contact. */
 export function notALeadButton(customerId: string): TelegramButton {
-  return { text: 'Не лід — не відповідати', data: `eg:m:${customerId}` };
+  return { text: TAP_BUTTONS.m, data: `eg:m:${customerId}` };
 }
 
 /** «🤔 AI-агент промовчав»: the team's question about a silenced contact who seems to ask about the services. */
@@ -201,8 +244,8 @@ export class EngagementService implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
-    this.telegram.onCallback('eg', (data, chatId) => this.answerTap(data, chatId));
-    this.telegram.onCallback('own', (data, chatId) => this.answerOwnershipTap(data, chatId));
+    this.telegram.onCallback('eg', (data, chatId, tap) => this.answerTap(data, chatId, tap));
+    this.telegram.onCallback('own', (data, chatId, tap) => this.answerOwnershipTap(data, chatId, tap));
   }
 
   async decide(turn: EngagementTurn): Promise<EngagementDecision> {
@@ -358,8 +401,8 @@ export class EngagementService implements OnModuleInit {
           link: this.conversationLink(turn.conversationId),
         }),
         buttons: [
-          { text: 'Так, відповідати', data: `eg:y:${turn.customerId}` },
-          { text: 'Ні, не відповідати', data: `eg:n:${turn.customerId}` },
+          { text: TAP_BUTTONS.y, data: `eg:y:${turn.customerId}` },
+          { text: TAP_BUTTONS.n, data: `eg:n:${turn.customerId}` },
         ],
       });
       if (sent === 0) {
@@ -379,29 +422,36 @@ export class EngagementService implements OnModuleInit {
 
   /**
    * A tap on «Не лід — не відповідати» (`eg:m:`), «Так, відповідати» (`eg:y:`) or «Ні, не відповідати» (`eg:n:`).
-   * Null (nothing changes) for an unknown contact or a chat the contact's store didn't connect. A second tap gives
-   * the same line.
+   * Null (nothing changes) for an unknown contact or a chat the contact's store didn't connect. The line appended
+   * quotes the button and names who tapped and when (`tapLine`).
    */
-  async answerTap(data: string, chatId: string): Promise<string | null> {
+  async answerTap(data: string, chatId: string, tap: Pick<TelegramTap, 'by'>): Promise<string | null> {
     const match = TAP.exec(data);
     if (!match) return null;
-    const action = match[1].toLowerCase() as keyof typeof TAP_LINES;
+    const action = match[1].toLowerCase() as 'm' | 'y' | 'n';
     const customerId = match[2];
-    const [customer]: Array<{ tenant_id: string }> = await this.dataSource.query(`SELECT tenant_id FROM customers WHERE id = $1`, [
-      customerId,
-    ]);
+    const customer = await this.tappedContact(customerId);
     if (!customer) return null;
-    if (!(await this.telegram.chatIdsFor(customer.tenant_id)).includes(chatId)) {
+    if (!(await this.telegram.chatIdsFor(customer.tenantId)).includes(chatId)) {
       this.logger.warn(`Engagement tap for contact ${customerId}: from chat ${chatId}, which isn't the store's`);
       return null;
     }
     if (action === 'y') {
-      await this.writeStanding(customer.tenant_id, customerId, 'engage', 'team_yes');
-      await this.rearm(customer.tenant_id, customerId);
+      await this.writeStanding(customer.tenantId, customerId, 'engage', 'team_yes');
+      await this.rearm(customer.tenantId, customerId);
     } else {
-      await this.writeStanding(customer.tenant_id, customerId, 'mute', action === 'm' ? 'team_not_lead' : 'team_no');
+      await this.writeStanding(customer.tenantId, customerId, 'mute', action === 'm' ? 'team_not_lead' : 'team_no');
     }
-    return TAP_LINES[action];
+    return tapLine(action, tap.by, clockTime(new Date(), customer.timezone));
+  }
+
+  /** The store of a contact whose button was tapped, and its timezone for the time the answer line gives. */
+  private async tappedContact(customerId: string): Promise<{ tenantId: string; timezone: string } | null> {
+    const [row]: Array<{ tenant_id: string; timezone: string | null }> = await this.dataSource.query(
+      `SELECT cu.tenant_id, t.timezone FROM customers cu JOIN tenants t ON t.id = cu.tenant_id WHERE cu.id = $1`,
+      [customerId],
+    );
+    return row ? { tenantId: row.tenant_id, timezone: row.timezone || 'Europe/Kyiv' } : null;
   }
 
   /**
@@ -435,29 +485,31 @@ export class EngagementService implements OnModuleInit {
    * A tap on «Так, завжди менеджер» (`own:y:`: muted, `manager_owned`) or «Ні, AI-агент може відповідати» (`own:n:`:
    * engaged, `manager_released`; the contact's latest Instagram conversation is released from the manager's pause and
    * answered now when their last message is theirs and recent). Null (nothing changes) for an unknown contact or a
-   * chat the contact's store didn't connect. A second tap gives the same line.
+   * chat the contact's store didn't connect. The question is rewritten with the answer (`answeredOwnershipText`):
+   * which button, who tapped and when, the line about the wait without an answer gone. When Telegram didn't send the
+   * question's text, the answer is appended as a line.
    */
-  async answerOwnershipTap(data: string, chatId: string): Promise<string | null> {
+  async answerOwnershipTap(data: string, chatId: string, tap: Pick<TelegramTap, 'by' | 'text'>): Promise<TapOutcome> {
     const match = OWN_TAP.exec(data);
     if (!match) return null;
-    const action = match[1].toLowerCase() as keyof typeof OWNERSHIP_TAP_LINES;
+    const action = match[1].toLowerCase() as 'y' | 'n';
     const customerId = match[2];
-    const [customer]: Array<{ tenant_id: string }> = await this.dataSource.query(`SELECT tenant_id FROM customers WHERE id = $1`, [
-      customerId,
-    ]);
+    const customer = await this.tappedContact(customerId);
     if (!customer) return null;
-    if (!(await this.telegram.chatIdsFor(customer.tenant_id)).includes(chatId)) {
+    if (!(await this.telegram.chatIdsFor(customer.tenantId)).includes(chatId)) {
       this.logger.warn(`Ownership tap for contact ${customerId}: from chat ${chatId}, which isn't the store's`);
       return null;
     }
     if (action === 'y') {
-      await this.writeStanding(customer.tenant_id, customerId, 'mute', 'manager_owned');
+      await this.writeStanding(customer.tenantId, customerId, 'mute', 'manager_owned');
     } else {
-      await this.writeStanding(customer.tenant_id, customerId, 'engage', 'manager_released');
-      await this.releaseLatest(customer.tenant_id, customerId);
-      await this.rearm(customer.tenant_id, customerId);
+      await this.writeStanding(customer.tenantId, customerId, 'engage', 'manager_released');
+      await this.releaseLatest(customer.tenantId, customerId);
+      await this.rearm(customer.tenantId, customerId);
     }
-    return OWNERSHIP_TAP_LINES[action];
+    const answer = ownershipTapLine(action, tap.by, clockTime(new Date(), customer.timezone));
+    if (!tap.text) return answer;
+    return { toast: OWNERSHIP_TAP_TOASTS[action], text: answeredOwnershipText(tap.text, answer) };
   }
 
   /**
@@ -581,8 +633,8 @@ export class EngagementService implements OnModuleInit {
         link: this.conversationLink(reply.conversationId),
       }),
       buttons: [
-        { text: 'Так, завжди менеджер', data: `own:y:${reply.customerId}` },
-        { text: 'Ні, AI-агент може відповідати', data: `own:n:${reply.customerId}` },
+        { text: OWNERSHIP_BUTTONS.y, data: `own:y:${reply.customerId}` },
+        { text: OWNERSHIP_BUTTONS.n, data: `own:n:${reply.customerId}` },
       ],
     });
     if (sent === 0) {
