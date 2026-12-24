@@ -18,6 +18,7 @@ import { diskStorage } from 'multer';
 import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { IMAGE_EXTENSIONS } from '../../common/uploads';
 import {
   CurrentUser,
   JwtPayload,
@@ -27,18 +28,10 @@ import { SizeChartReaderService } from './size-chart-reader.service';
 
 const uploadsDir = join(process.cwd(), 'uploads');
 
-/** The extension comes from the type, not the file's name, so a saved chart always matches `uploads/<uuid>.<ext>`. */
-const EXTENSIONS: Record<string, string> = {
-  'image/png': '.png',
-  'image/jpeg': '.jpg',
-  'image/jpg': '.jpg',
-  'image/webp': '.webp',
-};
-
 const storage = diskStorage({
   destination: uploadsDir,
   filename: (_req, file, cb) => {
-    cb(null, `${randomUUID()}${EXTENSIONS[file.mimetype] ?? '.jpg'}`);
+    cb(null, `${randomUUID()}${IMAGE_EXTENSIONS[file.mimetype] ?? '.jpg'}`);
   },
 });
 
@@ -99,7 +92,7 @@ export class SizeChartsController {
     FileInterceptor('file', {
       storage,
       fileFilter: (_req, file, cb) => {
-        if (!EXTENSIONS[file.mimetype]) {
+        if (!IMAGE_EXTENSIONS[file.mimetype]) {
           return cb(
             new BadRequestException(`Unsupported file type: ${file.mimetype}`),
             false,

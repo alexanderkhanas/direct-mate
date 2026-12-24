@@ -5,6 +5,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { join } from 'path';
 import { AppModule } from './app.module';
+import { setUploadHeaders } from './common/uploads';
 import { AllExceptionsFilter } from './common/filters/http-exception.filter';
 import { createDemoCorsMiddleware } from './modules/demo/demo-cors.middleware';
 import { McpHttpService } from './modules/mcp/mcp-http.service';
@@ -71,7 +72,7 @@ async function bootstrap() {
   app.useStaticAssets(join(__dirname, '..', 'src'), { prefix: '/static' });
 
   // Serve uploaded files
-  app.useStaticAssets(join(process.cwd(), 'uploads'), { prefix: '/uploads' });
+  app.useStaticAssets(join(process.cwd(), 'uploads'), { prefix: '/uploads', setHeaders: setUploadHeaders });
 
   const port = process.env.PORT ?? 3000;
   await app.listen(port);

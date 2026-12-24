@@ -11,11 +11,12 @@ import {
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { diskStorage } from 'multer';
-import { extname, join } from 'path';
+import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { IMAGE_EXTENSIONS } from '../../common/uploads';
 import { CurrentUser, JwtPayload } from '../../common/decorators/current-user.decorator';
 import { ScreenshotImportJob } from './entities/screenshot-import-job.entity';
 import { ScreenshotImportFile } from './entities/screenshot-import-file.entity';
@@ -26,9 +27,7 @@ const uploadsDir = join(process.cwd(), 'uploads');
 const storage = diskStorage({
   destination: uploadsDir,
   filename: (_req, file, cb) => {
-    const unique = randomUUID();
-    const ext = extname(file.originalname);
-    cb(null, `${unique}${ext}`);
+    cb(null, `${randomUUID()}${IMAGE_EXTENSIONS[file.mimetype] ?? '.jpg'}`);
   },
 });
 
@@ -51,8 +50,7 @@ export class ScreenshotUploadController {
     FilesInterceptor('files', 20, {
       storage,
       fileFilter: (_req, file, cb) => {
-        const allowed = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
-        if (!allowed.includes(file.mimetype)) {
+        if (!IMAGE_EXTENSIONS[file.mimetype]) {
           return cb(new BadRequestException(`Unsupported file type: ${file.mimetype}`), false);
         }
         cb(null, true);
