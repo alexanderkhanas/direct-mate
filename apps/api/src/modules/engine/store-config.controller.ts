@@ -68,7 +68,7 @@ export class StoreConfigController {
   /**
    * `knowledgeDocBase`: the notes as the owner's edit began. When the notes changed since (the agency team's answers in
    * Telegram add, replace and remove numbered lines), the Save is merged line by line (`mergeNotes`) instead of
-   * overwriting them.
+   * overwriting them. An agency store's notes aren't saved without it; a shop's form sends none and replaces them.
    */
   @Patch('config')
   async updateConfig(
@@ -80,6 +80,11 @@ export class StoreConfigController {
     });
     if (!config) {
       config = this.configRepo.create({ tenantId: user.tenantId });
+    }
+    // An agency's notes also hold what its team answered in Telegram. A save that doesn't say which text it began from
+    // (the shop's form, or a tab whose settings never loaded) would replace them all, so it is refused.
+    if (config.agentProfile === 'agency' && body.knowledgeDoc !== undefined && body.knowledgeDocBase === undefined) {
+      throw new BadRequestException("An agency store's notes need the text the edit began from (knowledgeDocBase)");
     }
     // Shallow-merge jsonb configs instead of replacing them. Admin forms
     // model only a subset of each blob's keys (e.g. FlowConfigSection knows

@@ -44,6 +44,8 @@ export const en = {
     add: 'Add',
     search: 'Search',
     loading: 'Loading...',
+    load_failed: 'Couldn\'t load the data. Check your connection and try again.',
+    retry: 'Try again',
     no_data: 'No data',
     clear: 'Clear',
     back: 'Back',

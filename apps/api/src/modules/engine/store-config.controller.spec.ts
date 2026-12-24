@@ -179,6 +179,7 @@ describe('StoreConfigController and the agency settings', () => {
     const { controller, repo } = agencyStore('agency', { services: [] });
     const saved = await controller.updateConfig(OWNER, {
       knowledgeDoc: 'New notes',
+      knowledgeDocBase: 'Notes',
       flowConfig: { conversationIdleHours: 12 },
       agentProfile: 'shop',
     } as never);
@@ -196,11 +197,24 @@ describe('StoreConfigController and the agency settings', () => {
     const saved = await controller.updateConfig(OWNER, { knowledgeDoc: 'Notes, edited', knowledgeDocBase: 'Notes' } as never);
     expect(saved.knowledgeDoc).toBe('Notes, edited\n\n# Відповіді команди\n- №7 · Сім');
 
-    // Nothing changed meanwhile, or no base sent (another client): the text as sent; empty clears.
+    // Nothing changed meanwhile: the text as sent; empty clears.
     const plain = agencyStore('agency').controller;
     expect((await plain.updateConfig(OWNER, { knowledgeDoc: 'Mine', knowledgeDocBase: 'Notes' } as never)).knowledgeDoc).toBe('Mine');
-    expect((await plain.updateConfig(OWNER, { knowledgeDoc: 'Only mine' } as never)).knowledgeDoc).toBe('Only mine');
-    expect((await plain.updateConfig(OWNER, { knowledgeDoc: '  ' } as never)).knowledgeDoc).toBeNull();
+    expect((await plain.updateConfig(OWNER, { knowledgeDoc: '  ', knowledgeDocBase: 'Mine' } as never)).knowledgeDoc).toBeNull();
+  });
+
+  it("refuses an agency's notes sent without the text the edit began from; a shop's form sends none", async () => {
+    const agency = agencyStore('agency');
+    for (const knowledgeDoc of ['', 'Only mine']) {
+      const err = await agency.controller.updateConfig(OWNER, { knowledgeDoc } as never).catch((e) => e);
+      expect(err).toBeInstanceOf(BadRequestException);
+    }
+    expect(agency.repo.save).not.toHaveBeenCalled();
+    expect(((await agency.repo.findOne()) as { knowledgeDoc: string }).knowledgeDoc).toBe('Notes');
+
+    const shop = agencyStore('shop').controller;
+    expect((await shop.updateConfig(OWNER, { knowledgeDoc: 'Only mine' } as never)).knowledgeDoc).toBe('Only mine');
+    expect((await shop.updateConfig(OWNER, { knowledgeDoc: '  ' } as never)).knowledgeDoc).toBeNull();
   });
 
   it("marks a broken stored config for an agency store's admin, and adds nothing for a shop", async () => {

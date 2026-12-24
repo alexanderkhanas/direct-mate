@@ -6,3 +6,4 @@ export { Textarea } from './Textarea';
 export { Select } from './Select';
 export { Spinner, LoadingState } from './Spinner';
 export { EmptyState } from './EmptyState';
+export { LoadError } from './LoadError';
