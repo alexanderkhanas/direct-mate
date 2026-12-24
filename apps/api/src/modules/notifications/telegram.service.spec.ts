@@ -623,3 +623,71 @@ describe('TelegramService: cards with buttons, edits and replies (stage 6)', () 
     expect(cli.calls).toEqual([]);
   });
 });
+
+describe('TelegramService: connecting a chat', () => {
+  /** A store with one valid code («good») and its own chats, against fake repositories. */
+  function connecting() {
+    const t = setup(['111']);
+    const saved: Array<Record<string, unknown>> = [];
+    const updates: Array<Record<string, unknown>> = [];
+    const tokens = {
+      create: (entity: Record<string, unknown>) => entity,
+      save: async (entity: Record<string, unknown>) => void saved.push(entity),
+      findOne: async ({ where }: { where: { token: string } }) => (where.token === 'good' ? { token: 'good', tenantId: 't1', usedAt: null } : null),
+    };
+    const configs = {
+      findOne: async () => ({ id: 'sc1', handoffConfig: { telegramChatIds: ['111'] } }),
+      update: async (_id: string, patch: Record<string, unknown>) => void updates.push(patch),
+      manager: { query: async () => [{ name: 'Студія «Ранок»' }] },
+    };
+    const values: Record<string, unknown> = { 'telegram.botUsername': 'DirectMateBot', 'telegram.botToken': 'token' };
+    const service = new TelegramService({ get: (key: string) => values[key] } as never, tokens as never, configs as never);
+    return { service, calls: t.calls, saved, updates };
+  }
+
+  it('makes two links from one code: a private chat and a group to pick', async () => {
+    const { service, saved } = connecting();
+    const { token, deepLink, groupLink } = await service.generateConnectToken('t1');
+    expect(deepLink).toBe(`https://t.me/DirectMateBot?start=${token}`);
+    expect(groupLink).toBe(`https://t.me/DirectMateBot?startgroup=${token}`);
+    expect(saved).toHaveLength(1);
+  });
+
+  it('connects a private chat («/start code») and a group («/start@DirectMateBot code»), and names the store', async () => {
+    for (const [text, id] of [['/start good', 222], ['/start@DirectMateBot good', -333]] as const) {
+      const { service, calls, updates } = connecting();
+      await service.handleUpdate({ message: { message_id: 1, chat: { id }, text } });
+      expect(updates).toEqual([{ handoffConfig: { telegramChatIds: ['111', String(id)] } }]);
+      expect(calls).toEqual([
+        { method: 'sendMessage', body: { chat_id: String(id), text: '✅ Telegram підключено до «Студія «Ранок»». Сюди надходитимуть сповіщення AI-агента.' } },
+      ]);
+    }
+  });
+
+  it('says so when the code is no longer good, and ignores a bare /start and one for another bot', async () => {
+    const { service, calls, updates } = connecting();
+    await service.handleUpdate({ message: { message_id: 1, chat: { id: 222 }, text: '/start used' } });
+    expect(calls).toHaveLength(1);
+    expect((calls[0].body as { text: string }).text).toContain('Код підключення недійсний');
+    await service.handleUpdate({ message: { message_id: 2, chat: { id: 222 }, text: '/start' } });
+    await service.handleUpdate({ message: { message_id: 3, chat: { id: -333 }, text: '/start@OtherBot good' } });
+    expect(calls).toHaveLength(1);
+    expect(updates).toEqual([]);
+  });
+
+  it('routes every other update: a tap, a command, a reply; plain talk and unknown updates go nowhere', async () => {
+    const { service } = connecting();
+    const tap = jest.spyOn(service, 'handleCallback').mockResolvedValue();
+    const command = jest.spyOn(service, 'handleCommand').mockResolvedValue(true);
+    const reply = jest.spyOn(service, 'handleReply').mockResolvedValue(true);
+    const chat = { id: 111 };
+    await service.handleUpdate({ callback_query: { id: 'q1' } });
+    await service.handleUpdate({ message: { message_id: 1, chat, text: '/answer так' } });
+    await service.handleUpdate({ message: { message_id: 2, chat, text: 'коротше', reply_to_message: { message_id: 7 } } });
+    await service.handleUpdate({ message: { message_id: 3, chat, text: 'просто розмова' } });
+    await service.handleUpdate({ message: { message_id: 4, chat } });
+    await service.handleUpdate({});
+    await service.handleUpdate(undefined);
+    expect([tap.mock.calls.length, command.mock.calls.length, reply.mock.calls.length]).toEqual([1, 1, 1]);
+  });
+});

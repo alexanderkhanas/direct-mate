@@ -124,6 +124,12 @@ export interface TelegramIncomingMessage {
   reply_to_message?: { message_id: number };
 }
 
+/** What Telegram sends the bot: a tap on a button, or a message. Other kinds of update are ignored. */
+export interface TelegramUpdate {
+  callback_query?: TelegramCallbackQuery;
+  message?: TelegramIncomingMessage;
+}
+
 /** A command a chat sent the bot («/answer …»). */
 export interface TelegramCommand {
   /** Without «/» and «@bot», lower case: `answer`. */
@@ -171,6 +177,10 @@ export function parseCommand(text: string, botUsername: string): { name: string;
   if (addressedTo && addressedTo !== botUsername.replace(/^@/, '').toLowerCase()) return null;
   return { name: match[1].toLowerCase(), text: match[3].trim() };
 }
+
+/** The bot's answer to «/start» with a code that is unknown, used, or past its ten minutes. */
+const START_CODE_INVALID =
+  '⚠️ Код підключення недійсний або минули його 10 хвилин. Візьміть нове посилання на сторінці «Підключення».';
 
 /** The bot's answer when a command's handler fails. */
 const COMMAND_FAILED = '⚠️ Не вдалося виконати команду. Нічого не змінено, спробуйте ще раз за хвилину.';
@@ -231,7 +241,11 @@ export class TelegramService implements OnApplicationBootstrap {
     private readonly storeConfigRepo: Repository<StoreConfig>,
   ) {}
 
-  async generateConnectToken(tenantId: string): Promise<{ token: string; deepLink: string }> {
+  /**
+   * A one-time code that connects a chat to the store, as two links: `deepLink` opens a private chat with the bot,
+   * `groupLink` has Telegram ask which group to add it to. The code is the same, so the first link used takes it.
+   */
+  async generateConnectToken(tenantId: string): Promise<{ token: string; deepLink: string; groupLink: string }> {
     const token = crypto.randomBytes(16).toString('hex');
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
@@ -242,12 +256,12 @@ export class TelegramService implements OnApplicationBootstrap {
     });
     await this.connectTokenRepo.save(entity);
 
-    const botUsername = this.config.get<string>('telegram.botUsername') ?? 'DirectMateBot';
-    const deepLink = `https://t.me/${botUsername}?start=${token}`;
+    const bot = `https://t.me/${this.botUsername()}`;
 
-    return { token, deepLink };
+    return { token, deepLink: `${bot}?start=${token}`, groupLink: `${bot}?startgroup=${token}` };
   }
 
+  /** «/start <code>» from a private chat or a group: connects the chat to the code's store, and says so there. */
   async handleStart(token: string, chatId: string): Promise<boolean> {
     const connectToken = await this.connectTokenRepo.findOne({
       where: {
@@ -258,6 +272,7 @@ export class TelegramService implements OnApplicationBootstrap {
     });
 
     if (!connectToken) {
+      await this.sendMessage(chatId, START_CODE_INVALID);
       return false;
     }
 
@@ -288,10 +303,13 @@ export class TelegramService implements OnApplicationBootstrap {
       await this.storeConfigRepo.save(newConfig);
     }
 
-    // Send confirmation message
+    // Named, since one group may serve several stores.
+    const [tenant]: Array<{ name: string }> = await this.storeConfigRepo.manager.query(`SELECT name FROM tenants WHERE id = $1`, [
+      connectToken.tenantId,
+    ]);
     await this.sendMessage(
       chatId,
-      '✅ Telegram підключено! Тепер ви будете отримувати сповіщення про нові звернення.',
+      `✅ Telegram підключено${tenant?.name ? ` до «${tenant.name}»` : ''}. Сюди надходитимуть сповіщення AI-агента.`,
     );
 
     return true;
@@ -535,6 +553,35 @@ export class TelegramService implements OnApplicationBootstrap {
     return false;
   }
 
+  /** One update from Telegram, routed to whoever handles it. The webhook's only entry point. */
+  async handleUpdate(update: TelegramUpdate | undefined): Promise<void> {
+    // A tap on an inline button (an owner answering «У сторіс саме цей товар?»).
+    if (update?.callback_query) {
+      await this.handleCallback(update.callback_query);
+      return;
+    }
+    const message = update?.message;
+    if (typeof message?.text !== 'string') return;
+    if (message.text.startsWith('/')) {
+      // «/start <code>» from a private chat; a group sends it as «/start@DirectMateBot <code>».
+      const start = parseCommand(message.text, this.botUsername());
+      if (start?.name === 'start') {
+        if (start.text && message.chat?.id != null) await this.handleStart(start.text, String(message.chat.id));
+        return;
+      }
+      // A command another module registered (`onCommand`): the team's «/answer …» to the AI agent's question.
+      await this.handleCommand(message);
+    } else if (message.reply_to_message) {
+      // A plain reply to a message, for the module that sent it (`onReply`): the team's words on a drafted reply.
+      // Plain talk that replies to nothing is never read.
+      await this.handleReply(message);
+    }
+  }
+
+  private botUsername(): string {
+    return this.config.get<string>('telegram.botUsername') ?? 'DirectMateBot';
+  }
+
   /**
    * A chat message from the webhook. A registered command goes to its handler, whose answer is sent back as a reply to
    * the command. True when a registered command was handled; anything else (plain talk, another bot's command, a
@@ -542,7 +589,7 @@ export class TelegramService implements OnApplicationBootstrap {
    */
   async handleCommand(message: TelegramIncomingMessage): Promise<boolean> {
     if (typeof message.text !== 'string' || message.chat?.id == null) return false;
-    const parsed = parseCommand(message.text, this.config.get<string>('telegram.botUsername') ?? 'DirectMateBot');
+    const parsed = parseCommand(message.text, this.botUsername());
     const handler = parsed ? this.commandHandlers.get(parsed.name) : undefined;
     if (!parsed || !handler) return false;
     const chatId = String(message.chat.id);

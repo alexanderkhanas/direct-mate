@@ -342,6 +342,13 @@ in (XXL ≡ 2XL), so one table may hold two size systems (trousers 42–58 and j
   elsewhere in a message can slip through, so the owner reviews the examples before «Застосувати». Notes facts feed
   the notes draft, which the owner saves. Consent off stops a running read and clears everything drawn from it.
 
+### Telegram chats (`modules/notifications/`)
+Підключення gives two links with one 10-minute code (`generateConnectToken`): `?start=` for a private chat and
+`?startgroup=` for a group, which joins the bot as an ordinary member (privacy mode on: it gets only commands, taps and
+replies to its own messages; never ask for admin rights). The group's Telegram sends `/start@DirectMateBot <code>`; the
+bot names the store in its answer, or says the code is no longer good. Setup and the Claude connector give the private link
+only. Every update goes through `TelegramService.handleUpdate`.
+
 ### Pausing from Telegram: `/stop` and `/resume`
 Any store with a connected chat (`StoreConfigService`, copy in `engine/store-stop-text.ts`). `/stop` sets the store to
 `paused` in one UPDATE and remembers the mode it had (`store_configs.stopped_from_mode`, `stopped_at`). It reaches work

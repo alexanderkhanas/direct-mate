@@ -14,7 +14,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser, JwtPayload } from '../../common/decorators/current-user.decorator';
-import { TelegramService } from './telegram.service';
+import { TelegramService, type TelegramUpdate } from './telegram.service';
 
 @ApiTags('connections')
 @Controller()
@@ -30,8 +30,8 @@ export class TelegramController {
   @ApiBearerAuth()
   @Post('connections/telegram/connect')
   async connect(@CurrentUser() user: JwtPayload) {
-    const { deepLink } = await this.telegramService.generateConnectToken(user.tenantId);
-    return { deepLink, expiresInSeconds: 600 };
+    const { deepLink, groupLink } = await this.telegramService.generateConnectToken(user.tenantId);
+    return { deepLink, groupLink, expiresInSeconds: 600 };
   }
 
   @UseGuards(JwtAuthGuard)
@@ -55,38 +55,14 @@ export class TelegramController {
   @HttpCode(200)
   async webhook(
     @Headers('x-telegram-bot-api-secret-token') secretToken: string,
-    @Body() body: any,
+    @Body() body: TelegramUpdate,
   ) {
     const expectedSecret = this.config.get<string>('telegram.webhookSecret');
     if (expectedSecret && secretToken !== expectedSecret) {
       throw new ForbiddenException('Invalid webhook secret');
     }
 
-    // A tap on an inline button (an owner answering «У сторіс саме цей товар?»).
-    if (body?.callback_query) {
-      await this.telegramService.handleCallback(body.callback_query);
-      return { ok: true };
-    }
-
-    const message = body?.message;
-    if (message?.text && typeof message.text === 'string') {
-      const text: string = message.text;
-      if (text.startsWith('/start ')) {
-        const token = text.slice('/start '.length).trim();
-        if (token) {
-          const chatId = String(message.chat?.id);
-          await this.telegramService.handleStart(token, chatId);
-        }
-      } else if (text.startsWith('/')) {
-        // A command another module registered (`onCommand`): the team's «/answer …» to the AI agent's question.
-        await this.telegramService.handleCommand(message);
-      } else if (message.reply_to_message) {
-        // A plain reply to a message, for the module that sent it (`onReply`): the team's words on a drafted reply.
-        // Plain talk that replies to nothing is never read.
-        await this.telegramService.handleReply(message);
-      }
-    }
-
+    await this.telegramService.handleUpdate(body);
     return { ok: true };
   }
 }
