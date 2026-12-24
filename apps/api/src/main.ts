@@ -23,8 +23,8 @@ async function bootstrap() {
   app.useBodyParser('urlencoded', { limit: '50mb', extended: true });
 
   // Honor X-Forwarded-For from the upstream proxy (nginx / Cloudflare) so
-  // req.ip and the @Ip() decorator see the real client IP. Required for the
-  // /demo endpoint's per-IP rate limiter. Permissive for now; tighten to a
+  // req.ip sees the client's address. A caller can write that header too, so
+  // rate limits key on nginx's X-Real-IP (clientIp()). Permissive for now; tighten to a
   // specific hop count once the deploy topology is fixed.
   app.set('trust proxy', true);
 

@@ -5,15 +5,18 @@ import {
   HttpCode,
   HttpException,
   HttpStatus,
-  Ip,
   NotFoundException,
   Post,
   Query,
+  Req,
   Res,
   ServiceUnavailableException,
+  UseGuards,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { Response } from 'express';
+import { Request, Response } from 'express';
+import { clientIp } from '../../common/guards/client-ip-throttler.guard';
+import { DemoEnabledGuard } from './demo-enabled.guard';
 import { DemoMessageDto } from './dto/demo-message.dto';
 import { DemoService, DEFAULT_DEMO_TENANT_SLUG } from './demo.service';
 import { DemoMessageBufferService, DemoReplyPayload } from './demo-message-buffer.service';
@@ -21,6 +24,7 @@ import { DemoRateLimiterService } from './demo-rate-limiter.service';
 import { CatalogService } from '../catalog/catalog.service';
 
 @ApiTags('demo')
+@UseGuards(DemoEnabledGuard)
 @Controller('demo')
 export class DemoController {
   constructor(
@@ -34,7 +38,7 @@ export class DemoController {
   @HttpCode(200)
   async message(
     @Body() dto: DemoMessageDto,
-    @Ip() ip: string,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<DemoReplyPayload> {
     if (!this.demoService.hasAnyTenant()) {
@@ -49,7 +53,7 @@ export class DemoController {
       throw new NotFoundException(`Demo tenant not found: ${slug}`);
     }
 
-    const decision = this.rateLimiter.acceptSession(ip, dto.sessionKey, slug);
+    const decision = this.rateLimiter.acceptSession(clientIp(req), dto.sessionKey, slug);
     if (!decision.ok) {
       res.setHeader('Retry-After', String(decision.retryAfterSeconds));
       throw new HttpException(

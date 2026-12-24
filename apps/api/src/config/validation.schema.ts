@@ -24,6 +24,7 @@ export const validationSchema = Joi.object({
   INTERNAL_API_KEY: Joi.string().required(),
   HISTORY_IMPORT_WORKER_ENABLED: Joi.string().valid('true', 'false').default('true'),
   CONTENT_FETCH_WORKER_ENABLED: Joi.string().valid('true', 'false').default('true'),
+  DEMO_ENABLED: Joi.string().valid('true', 'false').default('false'),
   DEMO_DEBOUNCE_MS: Joi.number().default(1500),
   DEMO_MAX_MESSAGE_LENGTH: Joi.number().default(500),
   DEMO_RATE_LIMIT_SESSIONS_PER_HOUR: Joi.number().default(5),

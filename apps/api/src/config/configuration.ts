@@ -203,6 +203,8 @@ export default () => ({
     merchantToken: process.env.MONO_MERCHANT_TOKEN ?? '',
   },
   demo: {
+    /** The public demo routes: off unless switched on (`DemoEnabledGuard`). */
+    enabled: process.env.DEMO_ENABLED === 'true',
     debounceMs: parseInt(process.env.DEMO_DEBOUNCE_MS ?? '1500', 10),
     maxMessageLength: parseInt(process.env.DEMO_MAX_MESSAGE_LENGTH ?? '500', 10),
     rateLimit: {

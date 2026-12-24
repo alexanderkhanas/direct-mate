@@ -41,6 +41,8 @@ Do NOT trigger it for unrelated commits. Each run hard-deletes existing demo ten
 3. `docker compose restart api` — `DemoService.onModuleInit` reads `is_demo=true` tenants once at boot, so the api MUST be restarted after the seed for the controller to find the new tenants.
 4. Prints verification SQL output to the action log.
 
+The demo routes themselves are off (404) unless `DEMO_ENABLED=true` is in the server's `.env`: the widget is on no page.
+
 ### Verifying the seed run
 
 The last step of `seed-demo` runs:

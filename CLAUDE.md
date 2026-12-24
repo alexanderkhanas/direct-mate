@@ -368,7 +368,8 @@ registered with a description).
 ### Demo widget, simulator, manual API
 `modules/demo/` (debounce buffer, rate limiter, daily budget per model), `modules/testing/` (admin
 Simulator page, Live DM console with photo upload), `POST /conversation/reply` (manual). The widget itself is in
-`apps/web/src/components/demo/`, on no page for now (hidden until a better one replaces it).
+`apps/web/src/components/demo/`, on no page for now (hidden until a better one replaces it), so its routes are off:
+`/demo/*` answers 404 unless `DEMO_ENABLED=true` (`DemoEnabledGuard`; set it locally to work on the widget).
 
 ## Marketing site (`apps/web/`)
 
@@ -790,6 +791,7 @@ SIZE_CHART_MODEL (vision; reads uploaded size charts, defaults to ATTRIBUTES_MOD
 TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_BOT_USERNAME
 TELEGRAM_TEST_BOT_TOKEN (local only: a test bot for `npm run telegram:cards`)
 MAIL_API_KEY (Resend; the password reset email, none sent without it), MAIL_FROM (default «DirectMate <no-reply@directmate.app>»)
+DEMO_ENABLED (the public demo routes, paid model calls; default false: they answer 404)
 DEMO_DEBOUNCE_MS, DEMO_MAX_MESSAGE_LENGTH, DEMO_RATE_LIMIT_SESSIONS_PER_HOUR, DEMO_BUDGET_CENTS_GPT54_MINI, DEMO_BUDGET_CENTS_GPT54
 ENCRYPTION_KEY (64-char hex), INTERNAL_API_KEY, ANTHROPIC_API_KEY (Phase 6)
 MCP_ENABLED, MCP_PUBLIC_URL (the MCP host's origin; the connector is `${MCP_PUBLIC_URL}/mcp`), MCP_COOKIE_DOMAIN (production:
