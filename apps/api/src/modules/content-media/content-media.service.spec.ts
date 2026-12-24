@@ -15,6 +15,10 @@ const frames = extractFrames as jest.MockedFunction<typeof extractFrames>;
 jest.mock('../../common/safe-fetch', () => ({ ...jest.requireActual('../../common/safe-fetch'), safeFetch: jest.fn() }));
 const safeFetchMock = safeFetch as jest.MockedFunction<typeof safeFetch>;
 
+/** The real clock, taken before a test fakes it. */
+const realNow = performance.now.bind(performance);
+jest.setTimeout(30_000);
+
 const W = 180;
 const H = 320;
 /** Test pictures whose difference hashes are far apart (solid colours all hash alike). */
@@ -490,8 +494,12 @@ describe('ContentMediaService', () => {
   });
 });
 
-/** Let real I/O (files, sharp) run until `done` holds, without relying on timers (they may be faked). */
+/**
+ * Let real I/O (files, sharp) run until `done` holds, without relying on timers (they may be faked). Bounded by time,
+ * not by turns of the event loop: on Linux 20,000 of them pass in 30 ms, before sharp is done.
+ */
 async function until(done: () => boolean): Promise<void> {
-  for (let i = 0; i < 20_000 && !done(); i++) await new Promise((r) => setImmediate(r));
+  const giveUpAt = realNow() + 10_000;
+  while (!done() && realNow() < giveUpAt) await new Promise((r) => setImmediate(r));
   if (!done()) throw new Error('condition never met');
 }
