@@ -136,6 +136,7 @@ function setup(opts: {
   const recovery = {
     settled: jest.fn(async (_conversationId: string, _owedSince: string) => undefined),
     rearm: jest.fn(async (_running: string[]) => undefined),
+    unsent: jest.fn(async (_running: string[]): Promise<unknown[]> => []),
   };
 
   const service = new InstagramService(
@@ -580,6 +581,26 @@ describe('InstagramService answering', () => {
       await u.answer();
       expect(u.recovery.settled.mock.calls).toEqual([['conv1', OWED]]);
     }
+  });
+
+  it('once a minute hands a reply that was cut off before its send to a manager, and goes on when one fails', async () => {
+    const t = setup();
+    t.recovery.unsent.mockResolvedValueOnce([
+      { id: 'conv1', tenant_id: 't1', customer_id: 'cust1', text: 'Перша' },
+      { id: 'conv2', tenant_id: 't1', customer_id: 'cust1', text: 'Монтаж від 300 $' },
+    ]);
+    t.conversations.escalate.mockRejectedValueOnce(new Error('db'));
+    const inner = t.service as unknown as { poll: () => Promise<void> };
+    await inner.poll();
+    await inner.poll();
+
+    expect(t.recovery.rearm).toHaveBeenCalledTimes(1);
+    expect(t.recovery.unsent).toHaveBeenCalledTimes(1);
+    expect(t.conversations.escalate.mock.calls).toEqual([['conv1', 'send_failed'], ['conv2', 'send_failed']]);
+    expect(t.telegram.notifyHandoff).toHaveBeenCalledTimes(1);
+    expect(t.telegram.notifyHandoff).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv2', summary: expect.stringContaining('могла не дійти в Instagram') }),
+    );
   });
 
   it('leaves the reply owed when the turn itself broke', async () => {

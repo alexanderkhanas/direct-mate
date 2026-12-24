@@ -246,8 +246,10 @@ function setup(opts: {
   );
   const run = (mode: TurnMode = 'demo', extra: Partial<Parameters<TurnRunner['run']>[0]> = {}) =>
     runner.run({ tenantId: 't1', conversationId: 'c1', mode, source: 'simulator_cli', ...extra });
+  /** The delivery status each message was saved with. */
+  const savedAs = () => (conversations.saveMessage.mock.calls as unknown[][]).map((call) => call[8]);
   const sendDraft = (draftId = 'd1') => runner.sendDraft({ tenantId: 't1', conversationId: 'c1', draftId, source: 'instagram' });
-  return { run, sendDraft, queries, saved, conversations, agent, drafts, telegram, traces, subscriptions, contentMedia, voice, media, order, contentLinks, contentQuestions, leads, engagement, teamQuestions, replyDrafts, history, followUps };
+  return { run, sendDraft, queries, saved, savedAs, conversations, agent, drafts, telegram, traces, subscriptions, contentMedia, voice, media, order, contentLinks, contentQuestions, leads, engagement, teamQuestions, replyDrafts, history, followUps };
 }
 
 describe('TurnRunner: evidence for content links', () => {
@@ -287,6 +289,20 @@ describe('TurnRunner: evidence for content links', () => {
 });
 
 describe('TurnRunner', () => {
+  it('saves what the Instagram channel sends next as being sent, and marks nothing elsewhere', async () => {
+    const live = setup();
+    await live.run('live', { source: 'instagram' });
+    expect(live.savedAs().length).toBeGreaterThan(0);
+    expect(new Set(live.savedAs())).toEqual(new Set(['sending']));
+
+    // The manual reply API returns the reply and nobody sends it; the demo widget and the simulator send nothing.
+    for (const [mode, source] of [['live', 'manual_api'], ['demo', 'demo_widget'], ['demo', 'instagram']] as const) {
+      const t = setup();
+      await t.run(mode, { source: source as never });
+      expect(new Set(t.savedAs())).toEqual(new Set([null]));
+    }
+  });
+
   it("waits for the images of the stories and posts and the voice transcripts in the new messages before reading the history", async () => {
     const t = setup();
     await t.run();

@@ -636,7 +636,7 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
       await this.autoResumeExpired();
       if (Date.now() - this.lastSweep > SWEEP_EVERY_MS) {
         this.lastSweep = Date.now();
-        await this.recovery.rearm([...this.running]);
+        await this.recoverLost();
       }
       if (Date.now() - this.lastPrune > PRUNE_EVERY_MS) {
         this.lastPrune = Date.now();
@@ -646,6 +646,19 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
       this.logger.error(`Poll failed: ${(err as Error).message}`);
     } finally {
       this.polling = false;
+    }
+  }
+
+  /** What a crash or an outage left undone: replies never written, and replies written but never sent. */
+  private async recoverLost(): Promise<void> {
+    const running = [...this.running];
+    await this.recovery.rearm(running);
+    for (const reply of await this.recovery.unsent(running)) {
+      this.logger.warn(`A reply in conversation ${reply.id} was cut off before it was sent`);
+      await this.handOffUndelivered(
+        reply,
+        `Відповідь AI-агента могла не дійти в Instagram: надсилання перервалося. Перевірте чат. Текст: «${reply.text.slice(0, 300)}»`,
+      ).catch((err) => this.logger.error(`Handing over ${reply.id} failed: ${(err as Error).message}`));
     }
   }
 
@@ -864,7 +877,9 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
         }
         this.logger.error(`Sending to Instagram failed for conversation ${conversation.id}: ${(err as Error).message}`);
         await this.markFailed(result.messages.slice(i).flatMap((m) => (m.messageId ? [m.messageId] : [])));
-        if (!result.handoff) await this.handOffUndelivered(conversation, message.text);
+        if (!result.handoff) {
+          await this.handOffUndelivered(conversation, `AI-агент не зміг надіслати відповідь в Instagram: «${message.text.slice(0, 300)}»`);
+        }
         return 'failed';
       }
     }
@@ -885,7 +900,10 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
     await this.dataSource.query(`UPDATE messages SET delivery_status = 'failed' WHERE id = ANY($1)`, [messageIds]);
   }
 
-  private async handOffUndelivered(conversation: DueConversation, text: string): Promise<void> {
+  private async handOffUndelivered(
+    conversation: Pick<DueConversation, 'id' | 'tenant_id' | 'customer_id'>,
+    summary: string,
+  ): Promise<void> {
     await this.conversationsService.escalate(conversation.id, 'send_failed');
     const [customer]: Array<{ full_name: string | null; username: string | null }> = await this.dataSource.query(
       `SELECT full_name, username FROM customers WHERE id = $1`,
@@ -897,7 +915,7 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
       reason: 'send_failed',
       conversationId: conversation.id,
       lastMessage: '',
-      summary: `AI-агент не зміг надіслати відповідь в Instagram: «${text.slice(0, 300)}»`,
+      summary,
     });
   }
 

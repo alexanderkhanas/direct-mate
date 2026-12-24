@@ -290,7 +290,9 @@ in (XXL ≡ 2XL), so one table may hold two size systems (trousers 42–58 and j
 - **Delivery** (`InstagramSender`): images first, several as one album (`message.attachments`, up to 10); if Meta
   refuses the album they go one by one, and a refusal of the form itself (not of one file) keeps them one by one
   until restart. Then text split at Instagram's **1,000-byte** limit (~500 Cyrillic characters). Every returned id
-  goes into `instagram_sent_mids`. A failed send is marked `delivery_status='failed'` (left out of the agent's
+  goes into `instagram_sent_mids`. A reply is saved as `delivery_status='sending'` and becomes `sent` or `failed`; one
+  still `sending` after 5 min was cut off by a crash: it is marked failed and a manager is told to check the chat
+  (`ReplyRecoveryService.unsent`; never sent again by itself). A failed send is marked `delivery_status='failed'` (left out of the agent's
   history) and hands off to a manager.
 - **Echoes:** ours if the id is in `instagram_sent_mids`, the `app_id` is ours, the text equals a recent
   bot message (rechecked after 3s), or it is image-only within 2 min of an album to that conversation (an album may

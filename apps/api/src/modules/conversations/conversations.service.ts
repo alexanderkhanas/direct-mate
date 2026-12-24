@@ -131,6 +131,7 @@ export class ConversationsService {
     externalMessageId?: string,
     rawPayload?: Record<string, unknown> | null,
     attachments?: MessageAttachment[] | null,
+    deliveryStatus?: Message['deliveryStatus'],
   ): Promise<Message> {
     const msg = this.messageRepo.create({
       conversationId,
@@ -141,6 +142,7 @@ export class ConversationsService {
       externalMessageId,
       rawPayload: rawPayload ?? null,
       attachments: attachments ?? null,
+      deliveryStatus: deliveryStatus ?? null,
     });
     await this.conversationRepo.update(conversationId, { lastMessageAt: new Date() });
     return this.messageRepo.save(msg);

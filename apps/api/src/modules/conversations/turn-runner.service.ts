@@ -943,6 +943,9 @@ export class TurnRunner {
             ...(m.imageUrls && { imageUrls: m.imageUrls }),
             ...(m.kind === 'reply' && products.length > 0 && { products }),
           },
+          undefined,
+          // The channel sends it next and marks it sent or failed. The manual reply API only returns it.
+          input.mode === 'live' && input.source === 'instagram' ? 'sending' : null,
         );
         if (saved?.id) m.messageId = saved.id;
       }

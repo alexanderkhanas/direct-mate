@@ -121,9 +121,13 @@ export class Message {
   @Column({ type: 'jsonb', nullable: true })
   attachments!: MessageAttachment[] | null;
 
-  /** For bot messages sent to Instagram: whether they reached the customer. A failed one is left out of the agent's history. */
+  /**
+   * For bot messages sent to Instagram: whether they reached the customer. Saved as `sending`; one that stays so was
+   * cut off by a crash and is marked failed within minutes (`ReplyRecoveryService.unsent`). A failed one is left out of
+   * the agent's history.
+   */
   @Column({ type: 'text', nullable: true })
-  deliveryStatus!: 'sent' | 'failed' | null;
+  deliveryStatus!: 'sending' | 'sent' | 'failed' | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;
