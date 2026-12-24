@@ -12,23 +12,6 @@ import { TelegramService } from '../notifications/telegram.service';
 import { SetupEventsService } from '../mcp/setup-events.service';
 import type { InstagramLoginMethod } from '../../common/meta-graph';
 
-class ConnectInstagramDto {
-  @ApiProperty({ example: '123456789' })
-  @IsString()
-  @IsNotEmpty()
-  pageId!: string;
-
-  @ApiProperty({ example: 'EAABwzLix...' })
-  @IsString()
-  @IsNotEmpty()
-  accessToken!: string;
-
-  @ApiProperty({ example: 'My Store', required: false })
-  @IsString()
-  @IsOptional()
-  accountName?: string;
-}
-
 class ConnectShopifyDto {
   @ApiProperty({ example: 'my-store.myshopify.com' })
   @IsString()
@@ -65,20 +48,6 @@ export class IntegrationsController {
   @Get('instagram/login-method')
   instagramLoginMethod() {
     return { method: this.integrationsService.loginMethod() };
-  }
-
-  @Post('instagram')
-  async connectInstagram(
-    @CurrentUser() user: JwtPayload,
-    @Body() dto: ConnectInstagramDto,
-  ) {
-    const connection = await this.integrationsService.connectInstagram(
-      user.tenantId,
-      dto.pageId,
-      dto.accessToken,
-      dto.accountName,
-    );
-    return withoutTokens(connection);
   }
 
   @Post('shopify')
