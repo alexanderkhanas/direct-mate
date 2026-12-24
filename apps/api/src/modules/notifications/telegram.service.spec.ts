@@ -691,3 +691,101 @@ describe('TelegramService: connecting a chat', () => {
     expect([tap.mock.calls.length, command.mock.calls.length, reply.mock.calls.length]).toEqual([1, 1, 1]);
   });
 });
+
+describe('TelegramService: a group that becomes a supergroup', () => {
+  const OLD = '-55';
+  const NEW = '-100777';
+
+  /** Telegram refuses the old id with the new one; the database records moves like the real table. */
+  function moving(opts: { moved?: boolean } = {}) {
+    const calls: Array<{ method: string; body: Record<string, unknown> }> = [];
+    let nextId = 900;
+    global.fetch = jest.fn(async (url: string, init: RequestInit) => {
+      const body = init.body instanceof FormData ? Object.fromEntries(init.body.entries()) : JSON.parse(String(init.body));
+      calls.push({ method: String(url).split('/').pop()!, body });
+      if (body.chat_id === OLD) {
+        const refusal = { ok: false, error_code: 400, description: 'Bad Request: group chat was upgraded', parameters: { migrate_to_chat_id: Number(NEW) } };
+        return { ok: false, status: 400, text: async () => JSON.stringify(refusal) };
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, result: { message_id: nextId++ } }) };
+    }) as never;
+    const moves = new Map<string, string>(opts.moved ? [[OLD, NEW]] : []);
+    const writes: Array<{ sql: string; params: unknown[] }> = [];
+    const query = async (sql: string, params: string[]) => {
+      const s = sql.replace(/\s+/g, ' ').trim();
+      if (s.startsWith('SELECT to_chat_id FROM telegram_chat_moves')) return moves.has(params[0]) ? [{ to_chat_id: moves.get(params[0]) }] : [];
+      writes.push({ sql: s, params });
+      if (s.startsWith('INSERT INTO telegram_chat_moves')) {
+        if (moves.has(params[0])) return [];
+        moves.set(params[0], params[1]);
+        return [{ from_chat_id: params[0] }];
+      }
+      return [[], 0];
+    };
+    const configs = {
+      findOne: async () => ({ handoffConfig: { telegramChatIds: [moves.get(OLD) ?? OLD] } }),
+      manager: { query, transaction: async (work: (m: { query: typeof query }) => unknown) => work({ query }) },
+    };
+    const config = { get: (key: string) => (key === 'telegram.botToken' ? 'token' : undefined) };
+    return { service: new TelegramService(config as never, {} as never, configs as never), calls, writes };
+  }
+
+  it('records the move once, swaps the id in every store, and drops the old card from drafts still waiting', async () => {
+    const { service, writes } = moving();
+    // Telegram says it in both chats.
+    await service.handleUpdate({ message: { message_id: 1, chat: { id: Number(OLD) }, migrate_to_chat_id: Number(NEW) } });
+    expect(writes.map((w) => w.sql.split(' ').slice(0, 3).join(' '))).toEqual([
+      'INSERT INTO telegram_chat_moves',
+      'UPDATE store_configs SET',
+      'UPDATE store_configs SET',
+      'UPDATE reply_drafts SET',
+    ]);
+    expect(writes[1].params).toEqual([OLD, NEW]);
+    expect(writes[1].sql).toContain("(handoff_config -> 'telegramChatIds') @> jsonb_build_array($1::text)");
+    expect(writes[3].params).toEqual([OLD]);
+    expect(writes[3].sql).toContain("WHERE status = 'pending'");
+    await service.handleUpdate({ message: { message_id: 1, chat: { id: Number(NEW) }, migrate_from_chat_id: Number(OLD) } });
+    // The second notice finds the move recorded and changes nothing.
+    expect(writes).toHaveLength(5);
+  });
+
+  it('sends a refused message once more to the new chat, no longer a reply, and says where it went', async () => {
+    const { service, calls, writes } = moving();
+    expect(await service.replyIn([{ chatId: OLD, messageId: 7 }], '⏰ Чернетка чекає')).toEqual([{ chatId: NEW, messageId: 900 }]);
+    expect(calls).toEqual([
+      { method: 'sendMessage', body: { chat_id: OLD, text: '⏰ Чернетка чекає', reply_parameters: { message_id: 7, allow_sending_without_reply: true } } },
+      { method: 'sendMessage', body: { chat_id: NEW, text: '⏰ Чернетка чекає' } },
+    ]);
+    expect(writes[0].params).toEqual([OLD, NEW]);
+    const cards = moving();
+    expect(await cards.service.postToTenant('t1', 'Чернетка')).toEqual([{ chatId: NEW, messageId: 900 }]);
+    const asked = moving();
+    expect(await asked.service.askInReply({ chatId: OLD, messageId: 7 }, { text: 'Що змінити?', hint: 'x' }, null)).toEqual({ chatId: NEW, messageId: 900 });
+  });
+
+  it('does not repeat an edit in the new chat: the message is not there', async () => {
+    const { service, calls, writes } = moving();
+    await service.editMessages([{ chatId: OLD, messageId: 7 }], '✅ Схвалено');
+    expect(calls).toHaveLength(1);
+    expect(writes[0].sql).toContain('INSERT INTO telegram_chat_moves');
+  });
+
+  it("hands a tap, a command and a reply from the old id over under the new one; the tapped message is edited where it is", async () => {
+    const { service, calls } = moving({ moved: true });
+    const tap = jest.fn(async () => '✅ Готово');
+    const command = jest.fn(async () => null);
+    const reply = jest.fn(async () => null);
+    service.onCallback('rd', tap);
+    service.onCommand('answer', command);
+    service.onReply(reply);
+    const chat = { id: Number(OLD) };
+    await service.handleUpdate({ callback_query: { id: 'q1', data: 'rd:a:1', message: { message_id: 7, chat, text: 'Чернетка' } } });
+    // No message id: 7 is another message in the new chat.
+    expect(tap).toHaveBeenCalledWith('rd:a:1', NEW, { messageId: null, by: null, userId: null, text: 'Чернетка' });
+    expect(calls[1]).toMatchObject({ method: 'editMessageText', body: { chat_id: OLD, message_id: 7 } });
+    await service.handleUpdate({ message: { message_id: 8, chat, text: '/answer так' } });
+    expect(command).toHaveBeenCalledWith(expect.objectContaining({ chatId: NEW }));
+    await service.handleUpdate({ message: { message_id: 9, chat, text: 'коротше', reply_to_message: { message_id: 7 } } });
+    expect(reply).toHaveBeenCalledWith(expect.objectContaining({ chatId: NEW }));
+  });
+});

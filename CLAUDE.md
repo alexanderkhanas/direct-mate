@@ -348,6 +348,9 @@ in (XXL ≡ 2XL), so one table may hold two size systems (trousers 42–58 and j
 replies to its own messages; never ask for admin rights). The group's Telegram sends `/start@DirectMateBot <code>`; the
 bot names the store in its answer, or says the code is no longer good. Setup and the Claude connector give the private link
 only. Every update goes through `TelegramService.handleUpdate`.
+A group that becomes a supergroup gets a new chat id: `chatMoved` records it (`telegram_chat_moves`), swaps it in every
+store and drops the old card from waiting drafts (reposted by their 10-minute check). We hear of it from Telegram's service
+messages or from a refused send, which goes once more to the new chat; updates under the old id are handled as the new one's.
 
 ### Pausing from Telegram: `/stop` and `/resume`
 Any store with a connected chat (`StoreConfigService`, copy in `engine/store-stop-text.ts`). `/stop` sets the store to

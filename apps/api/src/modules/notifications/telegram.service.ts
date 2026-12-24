@@ -67,6 +67,7 @@ export type TelegramButtons = TelegramButton[] | TelegramButton[][];
 
 /** What a tap handler may need beyond the data and the chat: the message the button is under, and who tapped. */
 export interface TelegramTap {
+  /** Null when the message can't be replied to: it is in a group that became a supergroup, the chat has a new id. */
   messageId: number | null;
   /** The person's first name, else «@username»; null when Telegram didn't say. */
   by: string | null;
@@ -122,6 +123,9 @@ export interface TelegramIncomingMessage {
   from?: TelegramUser;
   text?: string;
   reply_to_message?: { message_id: number };
+  /** Service messages: this group became the supergroup with that id, or this supergroup was the group with that id. */
+  migrate_to_chat_id?: number | string;
+  migrate_from_chat_id?: number | string;
 }
 
 /** What Telegram sends the bot: a tap on a button, or a message. Other kinds of update are ignored. */
@@ -222,6 +226,26 @@ function messageIdOf(raw: string): number | null {
   } catch {
     return null;
   }
+}
+
+/** The new id a refused call names when its group became a supergroup; null for any other refusal. */
+function movedToOf(raw: string): string | null {
+  try {
+    const id = (JSON.parse(raw) as { parameters?: { migrate_to_chat_id?: unknown } })?.parameters?.migrate_to_chat_id;
+    return typeof id === 'number' || typeof id === 'string' ? String(id) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The same message for another chat, no longer a reply. */
+function inChat(body: Record<string, unknown> | FormData, chatId: string): Record<string, unknown> | FormData {
+  if (body instanceof FormData) {
+    body.set('chat_id', chatId);
+    return body;
+  }
+  const { reply_parameters: _dropped, ...rest } = body;
+  return { ...rest, chat_id: chatId };
 }
 
 @Injectable()
@@ -359,15 +383,17 @@ export class TelegramService implements OnApplicationBootstrap {
 
   /** Send once; never throws (logs the failure). The sent message's id, or null when nothing went out. */
   async sendMessage(chatId: string, text: string, parseMode?: 'HTML'): Promise<number | null> {
-    return this.post(chatId, text, parseMode).catch((err) => {
+    try {
+      return (await this.post(chatId, text, parseMode))?.messageId ?? null;
+    } catch (err) {
       this.logger.error(`Telegram sendMessage failed: ${(err as Error).message}`);
       return null;
-    });
+    }
   }
 
   /**
-   * Throws on failure, so `withRetry` can retry it. Returns the sent message's id (null without a bot token, or when
-   * the answer can't be read). Without buttons or a reply the body is the plain message it always was.
+   * Throws on failure, so `withRetry` can retry it. Returns the sent message (null without a bot token, or when
+   * the answer can't be read), with the chat it really went to: a group may have moved. Without buttons or a reply the body is the plain message it always was.
    */
   private async post(
     chatId: string,
@@ -375,8 +401,8 @@ export class TelegramService implements OnApplicationBootstrap {
     parseMode?: 'HTML',
     buttons?: TelegramButtons,
     replyTo?: number,
-  ): Promise<number | null> {
-    const body: Record<string, unknown> = { chat_id: chatId, text };
+  ): Promise<SentTelegramMessage | null> {
+    const body: Record<string, unknown> & { chat_id: string } = { chat_id: chatId, text };
     if (parseMode) body.parse_mode = parseMode;
     if (buttons?.length) body.reply_markup = inlineKeyboard(buttons);
     // A reply whose message is gone is still sent, as a plain message.
@@ -384,20 +410,105 @@ export class TelegramService implements OnApplicationBootstrap {
     return this.send(body);
   }
 
-  /** One `sendMessage` call. Throws on failure; the sent message's id as `post` says. */
-  private async send(body: Record<string, unknown>): Promise<number | null> {
+  /** One `sendMessage` call. Throws on failure; the sent message as `post` says. */
+  private async send(body: Record<string, unknown> & { chat_id: string }): Promise<SentTelegramMessage | null> {
+    const { raw, chatId } = await this.request('sendMessage', body);
+    const messageId = raw === null ? null : messageIdOf(raw);
+    return messageId == null ? null : { chatId: chatId ?? body.chat_id, messageId };
+  }
+
+  /**
+   * One Bot API call: its answer, and the chat it went to. Throws «<status> — <answer>» on failure; `raw` is null
+   * without a bot token. A group that became a supergroup refuses with its new id: the move is recorded, and a message
+   * being sent goes there instead (without its reply, whose message stayed in the old chat). An edit isn't repeated:
+   * the message it is for isn't in the new chat.
+   */
+  private async request(
+    method: string,
+    body: Record<string, unknown> | FormData,
+  ): Promise<{ raw: string | null; chatId: string | null }> {
     const botToken = this.config.get<string>('telegram.botToken');
     if (!botToken) {
-      this.logger.warn('Telegram bot token not configured — skipping message send');
-      return null;
+      this.logger.warn(`Telegram bot token not configured — skipping ${method}`);
+      return { raw: null, chatId: null };
     }
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+    const attempt = (payload: Record<string, unknown> | FormData) =>
+      fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
+        method: 'POST',
+        ...(payload instanceof FormData
+          ? { body: payload }
+          : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
+      });
+    const target = body instanceof FormData ? body.get('chat_id') : body.chat_id;
+    const chatId = target == null ? null : String(target);
+
+    const res = await attempt(body);
+    if (res.ok) return { raw: await res.text().catch(() => ''), chatId };
+    const refusal = await res.text();
+    const movedTo = movedToOf(refusal);
+    if (movedTo && chatId) {
+      await this.chatMoved(chatId, movedTo).catch((err) =>
+        this.logger.error(`Recording that chat ${chatId} moved failed: ${(err as Error).message}`),
+      );
+      if (method.startsWith('send')) {
+        const again = await attempt(inChat(body, movedTo));
+        if (again.ok) return { raw: await again.text().catch(() => ''), chatId: movedTo };
+        throw new Error(`${again.status} — ${await again.text()}`);
+      }
+    }
+    throw new Error(`${res.status} — ${refusal}`);
+  }
+
+  /**
+   * A group became a supergroup, with a new chat id. In one transaction: the move is recorded, every store connected to
+   * the old id is connected to the new one, and drafts still waiting for the team forget their card in the old chat; one
+   * left with no card is posted again by the drafts' 10-minute check. A move already recorded changes nothing: we hear of
+   * it from both chats, and from any send that was refused.
+   */
+  async chatMoved(from: string, to: string): Promise<void> {
+    if (from === to) return;
+    const recorded = await this.storeConfigRepo.manager.transaction(async (m) => {
+      const [first]: Array<{ from_chat_id: string }> = await m.query(
+        `INSERT INTO telegram_chat_moves (from_chat_id, to_chat_id) VALUES ($1, $2)
+         ON CONFLICT (from_chat_id) DO NOTHING RETURNING from_chat_id`,
+        [from, to],
+      );
+      if (!first) return false;
+      await m.query(
+        `UPDATE store_configs
+            SET handoff_config = jsonb_set(handoff_config, '{telegramChatIds}',
+                  (SELECT jsonb_agg(DISTINCT CASE WHEN chat = $1::text THEN $2::text ELSE chat END)
+                     FROM jsonb_array_elements_text(handoff_config -> 'telegramChatIds') chat)),
+                updated_at = now()
+          WHERE (handoff_config -> 'telegramChatIds') @> jsonb_build_array($1::text)`,
+        [from, to],
+      );
+      await m.query(
+        `UPDATE store_configs SET handoff_config = jsonb_set(handoff_config, '{telegramChatId}', to_jsonb($2::text)), updated_at = now()
+          WHERE handoff_config ->> 'telegramChatId' = $1::text`,
+        [from, to],
+      );
+      await m.query(
+        `UPDATE reply_drafts
+            SET telegram_messages = (SELECT COALESCE(jsonb_agg(card), '[]'::jsonb)
+                                       FROM jsonb_array_elements(telegram_messages) card WHERE card ->> 'chatId' <> $1::text)
+          WHERE status = 'pending' AND telegram_messages @> jsonb_build_array(jsonb_build_object('chatId', $1::text))`,
+        [from],
+      );
+      return true;
     });
-    if (!res.ok) throw new Error(`${res.status} — ${await res.text()}`);
-    return messageIdOf(await res.text().catch(() => ''));
+    if (recorded) this.logger.log(`Telegram group ${from} became a supergroup: ${to}`);
+  }
+
+  /** The chat's id now: a group's updates may still come under the id it had before it became a supergroup. */
+  private async currentChat(chatId: string): Promise<string> {
+    // Only a group can move, and only groups have negative ids.
+    if (!chatId.startsWith('-')) return chatId;
+    const [move]: Array<{ to_chat_id: string }> = await this.storeConfigRepo.manager.query(
+      `SELECT to_chat_id FROM telegram_chat_moves WHERE from_chat_id = $1`,
+      [chatId],
+    );
+    return move?.to_chat_id ?? chatId;
   }
 
   /** A bot token is configured: messages can go out at all. */
@@ -416,12 +527,12 @@ export class TelegramService implements OnApplicationBootstrap {
     await Promise.all(
       chatIds.map(async (chatId) => {
         try {
-          const messageId = await withRetry(() => this.post(chatId, text, undefined, buttons), {
+          const message = await withRetry(() => this.post(chatId, text, undefined, buttons), {
             label: `telegram-${chatId}`,
             maxAttempts: 3,
             baseDelayMs: 1000,
           });
-          if (messageId != null) sent.push({ chatId, messageId });
+          if (message) sent.push(message);
         } catch (err) {
           this.logger.error(`Telegram message to ${chatId} failed after retries: ${(err as Error).message}`);
         }
@@ -435,8 +546,8 @@ export class TelegramService implements OnApplicationBootstrap {
     const sent: SentTelegramMessage[] = [];
     for (const message of messages) {
       try {
-        const messageId = await this.post(message.chatId, text, undefined, buttons, message.messageId);
-        if (messageId != null) sent.push({ chatId: message.chatId, messageId });
+        const reply = await this.post(message.chatId, text, undefined, buttons, message.messageId);
+        if (reply) sent.push(reply);
       } catch (err) {
         this.logger.error(`Telegram reply in ${message.chatId} failed: ${(err as Error).message}`);
       }
@@ -457,14 +568,13 @@ export class TelegramService implements OnApplicationBootstrap {
     const at = person ? question.text.indexOf(person.name) : -1;
     const mention = person && at >= 0 ? { type: 'text_mention', offset: at, length: person.name.length, user: { id: person.id } } : null;
     try {
-      const messageId = await this.send({
+      return await this.send({
         chat_id: message.chatId,
         text: question.text,
         ...(mention && { entities: [mention] }),
         reply_markup: { force_reply: true, input_field_placeholder: question.hint, ...(mention && { selective: true }) },
         reply_parameters: { message_id: message.messageId, allow_sending_without_reply: true },
       });
-      return messageId == null ? null : { chatId: message.chatId, messageId };
     } catch (err) {
       this.logger.error(`Telegram question in ${message.chatId} failed: ${(err as Error).message}`);
       return null;
@@ -529,7 +639,7 @@ export class TelegramService implements OnApplicationBootstrap {
   async handleReply(message: TelegramIncomingMessage): Promise<boolean> {
     const replyTo = message.reply_to_message?.message_id;
     if (typeof message.text !== 'string' || !message.text.trim() || message.chat?.id == null || replyTo == null) return false;
-    const chatId = String(message.chat.id);
+    const chatId = await this.currentChat(String(message.chat.id));
     const reply: TelegramReply = {
       chatId,
       messageId: message.message_id,
@@ -561,6 +671,15 @@ export class TelegramService implements OnApplicationBootstrap {
       return;
     }
     const message = update?.message;
+    // A group became a supergroup: said in the old chat and in the new one.
+    if (message?.chat?.id != null && message.migrate_to_chat_id != null) {
+      await this.chatMoved(String(message.chat.id), String(message.migrate_to_chat_id));
+      return;
+    }
+    if (message?.chat?.id != null && message.migrate_from_chat_id != null) {
+      await this.chatMoved(String(message.migrate_from_chat_id), String(message.chat.id));
+      return;
+    }
     if (typeof message?.text !== 'string') return;
     if (message.text.startsWith('/')) {
       // «/start <code>» from a private chat; a group sends it as «/start@DirectMateBot <code>».
@@ -592,7 +711,7 @@ export class TelegramService implements OnApplicationBootstrap {
     const parsed = parseCommand(message.text, this.botUsername());
     const handler = parsed ? this.commandHandlers.get(parsed.name) : undefined;
     if (!parsed || !handler) return false;
-    const chatId = String(message.chat.id);
+    const chatId = await this.currentChat(String(message.chat.id));
     const answer = await handler({
       name: parsed.name,
       chatId,
@@ -643,13 +762,14 @@ export class TelegramService implements OnApplicationBootstrap {
     const handler = this.callbackHandlers.get(data.split(':')[0]);
     let outcome: TapOutcome = null;
     if (handler && chatId) {
+      const current = await this.currentChat(chatId);
       const tap: TelegramTap = {
-        messageId: query.message?.message_id ?? null,
+        messageId: current === chatId ? (query.message?.message_id ?? null) : null,
         by: telegramName(query.from),
         userId: query.from?.id ?? null,
         text: query.message?.text ?? query.message?.caption ?? null,
       };
-      outcome = await handler(data, chatId, tap).catch((err) => {
+      outcome = await handler(data, current, tap).catch((err) => {
         this.logger.error(`Telegram callback ${data} failed: ${(err as Error).message}`);
         return null;
       });
@@ -706,20 +826,11 @@ export class TelegramService implements OnApplicationBootstrap {
     return sent;
   }
 
-  /** One Bot API call; throws on failure. Without a bot token it does nothing. */
+  /** One Bot API call whose answer isn't needed; throws on failure. Without a bot token it does nothing. */
   private async call(method: string, body: Record<string, unknown> | FormData): Promise<void> {
-    const botToken = this.config.get<string>('telegram.botToken');
-    if (!botToken) {
-      this.logger.warn(`Telegram bot token not configured — skipping ${method}`);
-      return;
-    }
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
-      method: 'POST',
-      ...(body instanceof FormData
-        ? { body }
-        : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    await this.request(method, body).catch((err) => {
+      throw new Error(`${method}: ${(err as Error).message}`);
     });
-    if (!res.ok) throw new Error(`${method}: ${res.status} — ${await res.text()}`);
   }
 
   /** The chats a store connected (handoff notices, orders, questions). */
