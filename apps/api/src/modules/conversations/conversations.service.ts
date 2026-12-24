@@ -250,6 +250,11 @@ export class ConversationsService {
       .map((m) => ({ role: m.role, text: m.text }));
   }
 
+  /**
+   * A person has the chat: the agent stays out until «Release». An auto-resume time left from an earlier manager's
+   * message goes too, or it would hand this chat back to the agent; a manager writing from the Instagram app sets a
+   * new one right after (`InstagramService.setAutoResumeDeadline`).
+   */
   async takeover(id: string, tenantId: string | null, managerUserId: string): Promise<Conversation> {
     const where: any = { id };
     if (tenantId) where.tenantId = tenantId;
@@ -258,6 +263,7 @@ export class ConversationsService {
     await this.conversationRepo.update(id, {
       status: ConversationStatus.HumanInControl,
       needsHandoff: false,
+      autoResumeAt: null,
     });
     return this.conversationRepo.findOneOrFail({ where: { id } });
   }

@@ -49,10 +49,7 @@ export default function ConversationDetailPage() {
   }, [data?.messages?.length]);
 
   const takeover = useMutation({
-    mutationFn: () =>
-      api.post(`/conversations/${id}/takeover`, {
-        managerUserId: 'current-user',
-      }),
+    mutationFn: () => api.post(`/conversations/${id}/takeover`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['conversations', id] }),
   });
 
@@ -97,7 +94,7 @@ export default function ConversationDetailPage() {
             </span>
           </div>
         </div>
-        <div>
+        <div className="flex flex-col items-end gap-1">
           {data.status !== 'human_in_control' ? (
             <Button
               onClick={() => takeover.mutate()}
@@ -115,6 +112,13 @@ export default function ConversationDetailPage() {
             >
               Release
             </Button>
+          )}
+          {(data.status !== 'human_in_control' ? takeover : release).isError && (
+            <p role="alert" className="text-xs text-red-600">
+              {data.status !== 'human_in_control'
+                ? "Couldn't take over the conversation. Try again."
+                : "Couldn't release the conversation. Try again."}
+            </p>
           )}
         </div>
       </div>

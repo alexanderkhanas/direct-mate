@@ -1,5 +1,4 @@
 import {
-  Body,
   Controller,
   ForbiddenException,
   Get,
@@ -13,7 +12,6 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser, JwtPayload } from '../../common/decorators/current-user.decorator';
 import { ConversationsService } from './conversations.service';
 import { ConversationTracesService } from './conversation-traces.service';
-import { TakeoverDto } from './dto/takeover.dto';
 
 @ApiTags('conversations')
 @UseGuards(JwtAuthGuard)
@@ -51,8 +49,8 @@ export class ConversationsController {
   }
 
   @Post(':id/takeover')
-  takeover(@CurrentUser() user: JwtPayload, @Param('id') id: string, @Body() dto: TakeoverDto) {
-    return this.conversationsService.takeover(id, user.tenantId, dto.managerUserId);
+  takeover(@CurrentUser() user: JwtPayload, @Param('id') id: string) {
+    return this.conversationsService.takeover(id, user.tenantId, user.sub);
   }
 
   @Post(':id/release')
