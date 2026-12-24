@@ -49,6 +49,7 @@
     "agent:try": "ts-node -r tsconfig-paths/register src/scripts/agent-try.ts",
     "attributes:extract": "ts-node -r tsconfig-paths/register src/scripts/extract-attributes.ts",
     "content:eval": "ts-node -r tsconfig-paths/register src/scripts/content-eval.ts",
+    "telegram:cards": "ts-node -r tsconfig-paths/register src/scripts/telegram-cards.ts",
     "connect-link": "ts-node -r tsconfig-paths/register src/scripts/connect-link.ts",
     "connect-link:prod": "node dist/scripts/connect-link.js",
     "password-link": "ts-node -r tsconfig-paths/register src/scripts/password-link.ts",

@@ -540,6 +540,10 @@ the account id; the paths are the same on both hosts.
 ## Testing
 
 - **Unit tests** (`cd apps/api && npm test`): mock models, free, run on every commit by the pre-commit hook.
+- **Telegram cards** (`npm run telegram:cards`, `scripts/telegram-cards.ts`): a temporary hybrid store, the real
+  `TelegramService` and `ReplyDraftsService`, and a test bot it polls itself, so cards, buttons, replies and group links
+  can be tried on a phone before a deploy. The local `.env` holds the real bot's token, whose webhook is production's:
+  the script refuses it. The agent's words are canned (no model calls).
 - **Simulator** (`npm run simulate`): real model calls through the same `TurnRunner`, in `demo` mode
   against the local DB. **It costs money — suggest the command; run it only when asked.** Scenario packs
   live in `apps/api/src/scripts/scenarios/<tenant>/`. **A run is judged by reading it**, not by checks: the
@@ -742,6 +746,9 @@ cd apps/api && npm run content:eval -- --tenant demo-altamen   # visual check vs
 # Unit tests (free)
 cd apps/api && npm test
 
+# See and tap the Telegram cards locally with a test bot (free; TELEGRAM_TEST_BOT_TOKEN, never the real bot)
+cd apps/api && npm run telegram:cards
+
 # Two-factor sign-in: turn it off for someone who lost their phone and codes (or --unlock after failed attempts)
 cd apps/api && npm run 2fa:reset -- --email <email>
 
@@ -779,6 +786,7 @@ CONTENT_VISION_MODEL (the visual check of content, defaults to ATTRIBUTES_MODEL)
 TRANSCRIBE_MODEL (customers' voice messages, default gpt-4o-mini-transcribe)
 SIZE_CHART_MODEL (vision; reads uploaded size charts, defaults to ATTRIBUTES_MODEL), SIZE_CHART_REASONING_EFFORT (default low)
 TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_BOT_USERNAME
+TELEGRAM_TEST_BOT_TOKEN (local only: a test bot for `npm run telegram:cards`)
 MAIL_API_KEY (Resend; the password reset email, none sent without it), MAIL_FROM (default «DirectMate <no-reply@directmate.app>»)
 DEMO_DEBOUNCE_MS, DEMO_MAX_MESSAGE_LENGTH, DEMO_RATE_LIMIT_SESSIONS_PER_HOUR, DEMO_BUDGET_CENTS_GPT54_MINI, DEMO_BUDGET_CENTS_GPT54
 ENCRYPTION_KEY (64-char hex), INTERNAL_API_KEY, ANTHROPIC_API_KEY (Phase 6)
