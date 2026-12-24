@@ -20,6 +20,7 @@ import { LeadBriefService } from '../leads/lead-brief.service';
 import { OrderDraftService } from '../orders/order-draft.service';
 import { OrdersService } from '../orders/orders.service';
 import { Order } from '../orders/entities/order.entity';
+import { HandoffNoticesService } from '../notifications/handoff-notices.service';
 import { TelegramService } from '../notifications/telegram.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { ContentMediaService } from '../content-media/content-media.service';
@@ -268,6 +269,7 @@ export class TurnRunner {
     private readonly replyDrafts: ReplyDraftsService,
     private readonly followUps: FollowUpsService,
     private readonly leadCards: LeadCardsService,
+    private readonly handoffNotices: HandoffNoticesService,
   ) {}
 
   async run(input: TurnRunInput): Promise<TurnRunResult> {
@@ -1342,17 +1344,15 @@ export class TurnRunner {
       `SELECT full_name, username FROM customers WHERE id = $1`,
       [conversation.customer_id],
     );
-    void this.telegram
-      .notifyHandoff({
-        tenantId: input.tenantId,
-        customerName:
-          [customer?.full_name, customer?.username && `@${customer.username}`].filter(Boolean).join(' ') || 'Клієнт',
-        reason: handoff.reason,
-        conversationId: conversation.id,
-        lastMessage: trailingCustomerText(history),
-        summary: handoff.summaryForManager ?? undefined,
-      })
-      .catch((err) => this.logger.error(`Telegram handoff notification failed: ${err}`));
+    void this.handoffNotices.send({
+      tenantId: input.tenantId,
+      customerName:
+        [customer?.full_name, customer?.username && `@${customer.username}`].filter(Boolean).join(' ') || 'Клієнт',
+      reason: handoff.reason,
+      conversationId: conversation.id,
+      lastMessage: trailingCustomerText(history),
+      summary: handoff.summaryForManager ?? undefined,
+    });
   }
 
   /** «Лід написав знову», once per conversation, for a contact whose brief went to the team before this turn. */

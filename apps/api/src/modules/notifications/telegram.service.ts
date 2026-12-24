@@ -31,7 +31,7 @@ const LEAD_HEADERS: Record<LeadCardParams['kind'], string> = {
 
 const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
-interface HandoffParams {
+export interface HandoffParams {
   tenantId: string;
   customerName: string;
   reason: string;
@@ -865,10 +865,10 @@ export class TelegramService implements OnApplicationBootstrap {
     );
   }
 
-  async notifyHandoff(params: HandoffParams): Promise<void> {
-    const now = new Date();
-    const dateStr = now.toLocaleDateString('uk-UA', { day: '2-digit', month: '2-digit', year: 'numeric' });
-    const timeStr = now.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
+  /** `HandoffNoticesService` sends it. `at`: when the handoff was, for one sent late. Whether a chat got it. */
+  async notifyHandoff(params: HandoffParams, at: Date = new Date()): Promise<boolean> {
+    const dateStr = at.toLocaleDateString('uk-UA', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    const timeStr = at.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
 
     const adminBase = (this.config.get<string>('admin.baseUrl') ?? '').replace(/\/$/, '');
     const said = params.lastMessage?.trim();
@@ -885,7 +885,7 @@ export class TelegramService implements OnApplicationBootstrap {
       ...(adminBase ? ['', `${adminBase}/conversations/${params.conversationId}`] : []),
     ].join('\n');
 
-    await this.sendToAll(params.tenantId, message);
+    return (await this.postToTenant(params.tenantId, message)).length > 0;
   }
 
   async notifyNewOrder(params: NewOrderParams): Promise<void> {

@@ -131,10 +131,11 @@ export interface NoticeCopy {
  * store's Telegram chats. No answer is expected: the team replies to the client in Direct. The client's words are the
  * edits themselves, so they are quoted at up to 1000 characters.
  */
-export function noticeText(n: NoticeCopy, link: string | null): string {
+export function noticeText(n: NoticeCopy, link: string | null, { late = false }: { late?: boolean } = {}): string {
   const said = n.contactWords ? wordsBlock(n.contactWords, 1000) : '';
   return cutMessage(
     [
+      ...(late ? ['⏰ Надіслано із запізненням: Telegram не прийняв одразу'] : []),
       `📌 Клієнт пише: ${n.contact}`,
       cut(n.note, 500),
       ...(said ? [`💬 «${said}»`] : []),

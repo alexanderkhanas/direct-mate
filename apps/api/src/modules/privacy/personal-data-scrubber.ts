@@ -282,7 +282,13 @@ export class PersonalDataScrubber {
         counts.teamNotices += returnedRows(await runner.query(CLEAR_TEAM_NOTICES, [conversation.id, store.id])).length;
         counts.replyDrafts += returnedRows(await runner.query(CLEAR_REPLY_DRAFTS, [conversation.id, store.id])).length;
         counts.learningPairs += await this.scrubLearningPairs(runner, store.id, conversation.id, about);
-        await runner.query(`UPDATE conversations SET personal_data_scrubbed_at = now() WHERE id = $1`, [conversation.id]);
+        // With it, a handoff notice no chat ever got: it quotes the contact.
+        await runner.query(
+          `UPDATE conversations
+              SET personal_data_scrubbed_at = now(), handoff_notice = NULL, handoff_notice_at = NULL, handoff_notice_due_at = NULL
+            WHERE id = $1`,
+          [conversation.id],
+        );
         counts.conversations += 1;
       }
 

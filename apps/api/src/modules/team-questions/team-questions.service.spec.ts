@@ -111,6 +111,8 @@ interface Options {
   earlyReminders?: unknown[];
   expiries?: unknown[];
   undelivered?: QuestionRow[];
+  /** Live messages about a client that no chat got. */
+  undeliveredNotices?: Array<Record<string, unknown>>;
   listed?: unknown[];
   removed?: boolean;
   workerEnabled?: boolean;
@@ -172,6 +174,7 @@ function setup(opts: Options = {}) {
     if (s.includes('WHERE q.id = $1 AND q.tenant_id = $2')) return opts.byId ? [opts.byId] : [];
     if (s.includes('WHERE q.tenant_id = $1 AND q.number = $2')) return opts.byNumber ? [opts.byNumber] : [];
     if (s.includes("q.telegram_messages = '[]'::jsonb")) return opts.undelivered ?? [];
+    if (s.includes("n.telegram_messages = '[]'::jsonb")) return opts.undeliveredNotices ?? [];
     if (s.startsWith('SELECT f.id, f.number, f.scope, f.customer_id')) return (opts.facts ?? []).filter((f) => f.scope === 'contact');
     if (s.startsWith('SELECT f.id, f.number, f.scope, f.text, f.kept_at')) return opts.listed ?? [];
     if (s.startsWith('SELECT name FROM tenants')) return [{ name: 'Пробний кадр (demo)' }];
@@ -209,9 +212,10 @@ function setup(opts: Options = {}) {
   };
   const values: Record<string, unknown> = { 'admin.baseUrl': 'https://platform.directmate.app/', 'teamQuestions.workerEnabled': opts.workerEnabled ?? true };
   const config = { get: (key: string) => values[key] };
-  const service = new TeamQuestionsService(dataSource as never, telegram as never, reader as never, config as never);
+  const alerts = { undelivered: jest.fn(async (_report: Record<string, unknown>) => undefined) };
+  const service = new TeamQuestionsService(dataSource as never, telegram as never, reader as never, config as never, alerts as never);
   const find = (prefix: string) => queries.filter((q) => q.sql.startsWith(prefix));
-  return { service, queries, telegram, reader, find, dataSource, notes };
+  return { service, queries, telegram, reader, find, dataSource, notes, alerts };
 }
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -835,6 +839,24 @@ describe('TeamQuestionsService: no answer', () => {
     expect(t.telegram.postToTenant).toHaveBeenCalledWith(T, expect.stringContaining('❓ AI-агенту потрібна відповідь (№12)'));
     const tokenless = setup({ undelivered: [question({ telegram_messages: [] })], configured: false });
     expect((await tokenless.service.checkOpen()).resent).toBe(0);
+  });
+
+  it("sends again a client's message that reached no chat, marked late, and reports what still doesn't go", async () => {
+    const at = new Date(Date.now() - 40 * 60_000);
+    const notice = {
+      id: 'n1', tenant_id: T, conversation_id: CONV, text: 'Просить змінити обкладинку.', contact_words: 'Замініть обкладинку',
+      created_at: at, full_name: 'Олена', username: 'olena.cafe',
+    };
+    const t = setup({ undeliveredNotices: [notice] });
+    expect((await t.service.checkOpen()).resent).toBe(1);
+    expect(t.telegram.postToTenant).toHaveBeenCalledWith(T, expect.stringMatching(/^⏰ Надіслано із запізненням[^\n]*\n📌 Клієнт пише: Олена @olena\.cafe\nПросить змінити обкладинку\./));
+    expect(t.find('UPDATE team_notices SET telegram_messages')).toHaveLength(1);
+    expect(t.alerts.undelivered).not.toHaveBeenCalled();
+
+    const down = setup({ undeliveredNotices: [notice] });
+    down.telegram.postToTenant.mockResolvedValue([]);
+    expect((await down.service.checkOpen()).resent).toBe(0);
+    expect(down.alerts.undelivered).toHaveBeenCalledWith({ tenantId: T, what: 'Повідомлення клієнта для команди', since: at });
   });
 
   it('runs every 10 minutes only with the worker on, never twice at once', async () => {

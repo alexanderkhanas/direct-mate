@@ -6,6 +6,7 @@ import { StoreConfig } from '../engine/entities/store-config.entity';
 import { TelegramController } from './telegram.controller';
 import { TelegramService } from './telegram.service';
 import { TeamDeliveryAlerts } from './team-delivery-alerts.service';
+import { HandoffNoticesService } from './handoff-notices.service';
 
 @Module({
   imports: [
@@ -13,7 +14,7 @@ import { TeamDeliveryAlerts } from './team-delivery-alerts.service';
     ConfigModule,
   ],
   controllers: [TelegramController],
-  providers: [TelegramService, TeamDeliveryAlerts],
-  exports: [TelegramService, TeamDeliveryAlerts],
+  providers: [TelegramService, TeamDeliveryAlerts, HandoffNoticesService],
+  exports: [TelegramService, TeamDeliveryAlerts, HandoffNoticesService],
 })
 export class NotificationsModule {}

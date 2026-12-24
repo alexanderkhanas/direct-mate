@@ -81,6 +81,19 @@ export class Conversation {
   replyRecoveries!: number;
 
   /**
+   * What the team is to be told about the handoff, until a Telegram chat has it (`HandoffNoticesService`): the
+   * contact's name and last words, the reason, the agent's summary.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  handoffNotice!: Record<string, unknown> | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  handoffNoticeAt!: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  handoffNoticeDueAt!: Date | null;
+
+  /**
    * When the store's personal-data scrub last went through this conversation
    * (`modules/privacy`): its messages, traces and checkout details no longer
    * hold the customer's personal data, as of then.

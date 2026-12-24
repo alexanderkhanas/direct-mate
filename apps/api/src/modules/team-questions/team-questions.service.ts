@@ -6,6 +6,7 @@ import { ConversationStatus, MessageRole } from '@direct-mate/shared';
 import { returnedRows } from '../../common/db';
 import { profileRunner } from '../agent/profiles/agent-profile';
 import { usernameKey } from '../conversations/engagement/engagement-rules';
+import { TeamDeliveryAlerts } from '../notifications/team-delivery-alerts.service';
 import {
   TelegramService,
   type SentTelegramMessage,
@@ -292,6 +293,7 @@ export class TeamQuestionsService implements OnModuleInit {
     private readonly telegram: TelegramService,
     private readonly reader: TeamMessageReader,
     private readonly config: ConfigService,
+    private readonly alerts: TeamDeliveryAlerts,
   ) {}
 
   /**
@@ -842,7 +844,7 @@ export class TeamQuestionsService implements OnModuleInit {
   }
 
   async checkOpen(): Promise<{ resent: number; remindedEarly: number; reminded: number; expired: number }> {
-    const resent = await this.resendUndelivered();
+    const resent = (await this.resendUndelivered()) + (await this.resendNotices());
     const remindedEarly = await this.remindEarly();
     const reminded = await this.remind();
     const expired = await this.expireDue();
@@ -852,8 +854,8 @@ export class TeamQuestionsService implements OnModuleInit {
   /** A live question no chat got (Telegram down, or no bot token at the time): tried again. */
   private async resendUndelivered(): Promise<number> {
     if (!this.telegram.configured()) return 0;
-    const rows: QuestionRow[] = await this.dataSource.query(
-      `SELECT ${QUESTION_COLUMNS} FROM ${QUESTIONS_FROM}
+    const rows: Array<QuestionRow & { asked_at: Date }> = await this.dataSource.query(
+      `SELECT ${QUESTION_COLUMNS}, q.asked_at FROM ${QUESTIONS_FROM}
         WHERE q.status = 'open' AND q.mode = 'live' AND q.telegram_messages = '[]'::jsonb
           AND q.asked_at < now() - interval '2 minutes' AND q.asked_at > now() - make_interval(hours => $1)
         ORDER BY q.asked_at
@@ -863,6 +865,43 @@ export class TeamQuestionsService implements OnModuleInit {
     let resent = 0;
     for (const q of rows) {
       if ((await this.deliver(q.id, q.tenant_id, questionText(copyOf(q), this.conversationLink(q.conversation_id)))) > 0) resent++;
+      else await this.alerts.undelivered({ tenantId: q.tenant_id, what: 'Питання AI-агента до команди', since: q.asked_at });
+    }
+    return resent;
+  }
+
+  /**
+   * «📌 Клієнт пише» that no chat got, tried again for two days: the agent told the client the team has it. Not once a
+   * manager has written there since: they saw it in Direct.
+   */
+  private async resendNotices(): Promise<number> {
+    if (!this.telegram.configured()) return 0;
+    const rows: Array<{
+      id: string;
+      tenant_id: string;
+      conversation_id: string;
+      text: string;
+      contact_words: string | null;
+      created_at: Date;
+      full_name: string | null;
+      username: string | null;
+    }> = await this.dataSource.query(
+      `SELECT n.id, n.tenant_id, n.conversation_id, n.text, n.contact_words, n.created_at, cu.full_name, cu.username
+         FROM team_notices n JOIN customers cu ON cu.id = n.customer_id
+        WHERE n.mode = 'live' AND n.telegram_messages = '[]'::jsonb AND n.text IS NOT NULL
+          AND n.created_at < now() - interval '2 minutes' AND n.created_at > now() - interval '48 hours'
+          AND NOT EXISTS (SELECT 1 FROM messages m
+                           WHERE m.conversation_id = n.conversation_id AND m.role = $1 AND m.created_at > n.created_at)
+        ORDER BY n.created_at
+        LIMIT 50`,
+      [MessageRole.Manager],
+    );
+    let resent = 0;
+    for (const n of rows) {
+      const contact = contactLabel({ fullName: n.full_name, username: n.username });
+      const text = noticeText({ contact, note: n.text, contactWords: n.contact_words }, this.conversationLink(n.conversation_id), { late: true });
+      if ((await this.deliverNotice(n.id, n.tenant_id, text)) > 0) resent++;
+      else await this.alerts.undelivered({ tenantId: n.tenant_id, what: 'Повідомлення клієнта для команди', since: n.created_at });
     }
     return resent;
   }

@@ -108,7 +108,7 @@ function setup(opts: {
     run: jest.fn(async (_input: Record<string, unknown>) => opts.run ?? runResult()),
     sendDraft: jest.fn(async (_input: Record<string, unknown>) => opts.sendDraft ?? runResult()),
   };
-  const telegram = { notifyHandoff: jest.fn(async () => undefined) };
+  const handoffNotices = { send: jest.fn(async (_params: Record<string, unknown>) => undefined) };
   const learning = { recordCustomerMessage: jest.fn(), recordBotAnalysis: jest.fn(), recordManagerReply: jest.fn() };
   const media = {
     attachmentFor: jest.fn(async (_t: string, ref: { type: string; mediaId: string }) => ({
@@ -158,7 +158,7 @@ function setup(opts: {
           : null,
     } as never,
     { decrypt: () => 'token' } as never,
-    telegram as never,
+    handoffNotices as never,
     conversationRepo as never,
     learning as never,
     { handleComment: jest.fn(async () => undefined) } as never,
@@ -207,7 +207,7 @@ function setup(opts: {
     conversationRepo,
     sender,
     runner,
-    telegram,
+    handoffNotices,
     learning,
     media,
     contentMedia,
@@ -520,7 +520,7 @@ describe('InstagramService answering', () => {
     const failed = t.queries.find((q) => q.sql.includes("delivery_status = 'failed'"));
     expect(failed?.params[0]).toEqual(['m-reply']);
     expect(t.conversations.escalate).toHaveBeenCalledWith('conv1', 'send_failed');
-    expect(t.telegram.notifyHandoff).toHaveBeenCalledWith(expect.objectContaining({ reason: 'send_failed' }));
+    expect(t.handoffNotices.send).toHaveBeenCalledWith(expect.objectContaining({ reason: 'send_failed' }));
   });
 
   it('sends nothing once the store is paused («/stop»): the messages are marked failed and nobody is alarmed', async () => {
@@ -531,7 +531,7 @@ describe('InstagramService answering', () => {
     expect(failed?.params[0]).toEqual(['m-welcome', 'm-reply']);
     expect(t.queries.some((q) => q.sql.includes("delivery_status = 'sent'"))).toBe(false);
     expect(t.conversations.escalate).not.toHaveBeenCalled();
-    expect(t.telegram.notifyHandoff).not.toHaveBeenCalled();
+    expect(t.handoffNotices.send).not.toHaveBeenCalled();
   });
 
   it('stops a reply already on its way: what went out stays sent, the rest is marked failed', async () => {
@@ -540,7 +540,7 @@ describe('InstagramService answering', () => {
     const sent = t.queries.filter((q) => q.sql.includes("delivery_status = 'sent'")).map((q) => q.params[0]);
     expect(sent).toEqual(['m-welcome']);
     expect(t.queries.find((q) => q.sql.includes("delivery_status = 'failed'"))?.params[0]).toEqual(['m-reply']);
-    expect(t.telegram.notifyHandoff).not.toHaveBeenCalled();
+    expect(t.handoffNotices.send).not.toHaveBeenCalled();
 
     // A split text the contact got the start of stays in the history as sent.
     const part = setup({ pausedFromCheck: 2, partsOutWhenStopped: 1 });
@@ -597,8 +597,8 @@ describe('InstagramService answering', () => {
     expect(t.recovery.rearm).toHaveBeenCalledTimes(1);
     expect(t.recovery.unsent).toHaveBeenCalledTimes(1);
     expect(t.conversations.escalate.mock.calls).toEqual([['conv1', 'send_failed'], ['conv2', 'send_failed']]);
-    expect(t.telegram.notifyHandoff).toHaveBeenCalledTimes(1);
-    expect(t.telegram.notifyHandoff).toHaveBeenCalledWith(
+    expect(t.handoffNotices.send).toHaveBeenCalledTimes(1);
+    expect(t.handoffNotices.send).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: 'conv2', summary: expect.stringContaining('могла не дійти в Instagram') }),
     );
   });

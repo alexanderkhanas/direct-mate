@@ -25,7 +25,7 @@ import { ContentMediaService } from '../../content-media/content-media.service';
 import { VoiceMessagesService } from '../../customer-media/voice-messages.service';
 import { IntegrationsService } from '../../integrations/integrations.service';
 import { Connection } from '../../integrations/entities/connection.entity';
-import { TelegramService } from '../../notifications/telegram.service';
+import { HandoffNoticesService } from '../../notifications/handoff-notices.service';
 import { LearningObserverService } from '../../screenshot-training/learning-observer.service';
 import { TeamQuestionsService } from '../../team-questions/team-questions.service';
 import { CryptoService } from '../../../common/crypto.service';
@@ -197,7 +197,7 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
     private readonly conversationsService: ConversationsService,
     private readonly integrationsService: IntegrationsService,
     private readonly cryptoService: CryptoService,
-    private readonly telegramService: TelegramService,
+    private readonly handoffNotices: HandoffNoticesService,
     @InjectRepository(Conversation)
     private readonly conversationRepo: Repository<Conversation>,
     private readonly learningObserver: LearningObserverService,
@@ -909,7 +909,7 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
       `SELECT full_name, username FROM customers WHERE id = $1`,
       [conversation.customer_id],
     );
-    await this.telegramService.notifyHandoff({
+    await this.handoffNotices.send({
       tenantId: conversation.tenant_id,
       customerName: customer?.username ? `@${customer.username}` : customer?.full_name || 'Клієнт',
       reason: 'send_failed',

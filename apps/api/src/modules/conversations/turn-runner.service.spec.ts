@@ -132,7 +132,6 @@ function setup(opts: {
     claimPaymentDetailsSend: jest.fn(async () => opts.paymentClaim ?? true),
   };
   const telegram = {
-    notifyHandoff: jest.fn(async (_params: Record<string, unknown>) => undefined),
     notifyNewOrder: jest.fn(async () => undefined),
     leadAddedLine: jest.fn((_params: Record<string, unknown>) => 'ADDED'),
     leadCardMessage: jest.fn((_params: Record<string, unknown>, _opts?: { updatedAt?: string }) => 'CARD'),
@@ -140,6 +139,7 @@ function setup(opts: {
     notifyLeadWroteAgain: jest.fn(async (_params: Record<string, unknown>, _card?: unknown) => undefined),
     chatIdsFor: jest.fn(async (_tenantId: string) => opts.chats ?? ['111']),
   };
+  const handoffNotices = { send: jest.fn(async (_params: Record<string, unknown>) => undefined) };
   const teamQuestions = {
     unrelayed: jest.fn(async (_tenantId: string, _conversationId: string) => opts.team?.unrelayed ?? []),
     ask: jest.fn(async (_input: Record<string, unknown>) => {
@@ -249,13 +249,14 @@ function setup(opts: {
     replyDrafts as never,
     followUps as never,
     leadCards,
+    handoffNotices as never,
   );
   const run = (mode: TurnMode = 'demo', extra: Partial<Parameters<TurnRunner['run']>[0]> = {}) =>
     runner.run({ tenantId: 't1', conversationId: 'c1', mode, source: 'simulator_cli', ...extra });
   /** The delivery status each message was saved with. */
   const savedAs = () => (conversations.saveMessage.mock.calls as unknown[][]).map((call) => call[8]);
   const sendDraft = (draftId = 'd1') => runner.sendDraft({ tenantId: 't1', conversationId: 'c1', draftId, source: 'instagram' });
-  return { run, sendDraft, queries, saved, savedAs, conversations, agent, drafts, telegram, traces, subscriptions, contentMedia, voice, media, order, contentLinks, contentQuestions, leads, engagement, teamQuestions, replyDrafts, history, followUps, syncCards };
+  return { run, sendDraft, queries, saved, savedAs, conversations, agent, drafts, telegram, traces, subscriptions, contentMedia, voice, media, order, contentLinks, contentQuestions, leads, engagement, teamQuestions, replyDrafts, history, followUps, syncCards, handoffNotices };
 }
 
 describe('TurnRunner: evidence for content links', () => {
@@ -339,7 +340,7 @@ describe('TurnRunner', () => {
       agent: agentResult({ reply: null, handoff: { reason: 'lost_context', summaryForManager: null } }),
     });
     await t.run('live');
-    expect(t.telegram.notifyHandoff.mock.calls[0][0]).toMatchObject({ lastMessage: share });
+    expect(t.handoffNotices.send.mock.calls[0][0]).toMatchObject({ lastMessage: share });
     expect(t.media.resolve.mock.calls[0][3]).toBe(share);
     expect(t.traces.persistAgentTurn.mock.calls[0]).toEqual(expect.arrayContaining([expect.objectContaining({ inboundMessageText: share })]));
   });
@@ -386,7 +387,7 @@ describe('TurnRunner', () => {
     expect(result).toMatchObject({ status: 'skipped', skipReason: 'paused', messages: [] });
     expect(t.agent.runTurn).toHaveBeenCalled();
     expect(t.saved).toEqual([]);
-    expect(t.telegram.notifyHandoff).not.toHaveBeenCalled();
+    expect(t.handoffNotices.send).not.toHaveBeenCalled();
     // The model call was made: its trace is kept, marked with why nothing came of it.
     expect(t.traces.persistAgentTurn).toHaveBeenCalledWith(expect.objectContaining({ error: 'paused', messages: [] }));
     // The owner's test chat and the simulator never ask: a paused store can still be tried.
@@ -485,7 +486,7 @@ describe('TurnRunner', () => {
     const live = setup({ botReplied: true, agent: handoff, settings: { handoffAnnounce: undefined } });
     expect((await live.run('live')).messages[0].text).toBe(DEFAULT_HANDOFF_ANNOUNCE);
     expect(live.conversations.escalate).toHaveBeenCalledWith('c1', 'complaint_or_return');
-    expect(live.telegram.notifyHandoff.mock.calls[0][0]).toMatchObject({ summary: 'Повернення' });
+    expect(live.handoffNotices.send.mock.calls[0][0]).toMatchObject({ summary: 'Повернення' });
   });
 
   it('places a staged order and sends payment details once claimed', async () => {
@@ -843,7 +844,7 @@ describe('TurnRunner: engagement (stage 3a)', () => {
       expect(result).toMatchObject({ status: 'silent', silentReason: 'failed_before_reply', messages: [], handoff: null });
       expect(t.saved).toEqual([]);
       expect(t.conversations.escalate).not.toHaveBeenCalled();
-      expect(t.telegram.notifyHandoff).not.toHaveBeenCalled();
+      expect(t.handoffNotices.send).not.toHaveBeenCalled();
       expect(t.engagement.repliedIn).toHaveBeenCalledWith('t1', 'c1');
       expect(t.engagement.noticeFailure).toHaveBeenCalledTimes(1);
       expect(t.engagement.noticeFailure).toHaveBeenCalledWith({ tenantId: 't1', conversationId: 'c1', reason: 'agent_error' });
@@ -1222,7 +1223,7 @@ describe('TurnRunner: a complaint is a silent handoff (stage 3e)', () => {
     const live = setup({ settings: AGENCY, botReplied: true, agent: complaint() });
     await live.run('live');
     expect(live.conversations.escalate).toHaveBeenCalledWith('c1', 'complaint');
-    expect(live.telegram.notifyHandoff.mock.calls[0][0]).toMatchObject({ reason: 'complaint', summary: 'Незадоволена зірваними термінами.' });
+    expect(live.handoffNotices.send.mock.calls[0][0]).toMatchObject({ reason: 'complaint', summary: 'Незадоволена зірваними термінами.' });
     // A complaint is no failure: nothing silent about it but the messages, and no notice to us.
     expect(live.engagement.noticeFailure).not.toHaveBeenCalled();
 
@@ -1331,7 +1332,7 @@ describe('TurnRunner: hybrid mode, a reply held for approval (stage 6)', () => {
     expect(t.saved).toEqual([]);
     expect(t.replyDrafts.create).not.toHaveBeenCalled();
     expect(t.conversations.escalate).toHaveBeenCalledWith('c1', 'needs_person');
-    expect(t.telegram.notifyHandoff).toHaveBeenCalled();
+    expect(t.handoffNotices.send).toHaveBeenCalled();
   });
 
   it('commits a silent question to the team as in active mode: there is nothing to approve', async () => {

@@ -99,7 +99,8 @@ describe('PersonalDataScrubber', () => {
       { type: 'customer_audio', mediaId: 'a', transcript: "Мій інст [ім'я]", removedAt: expect.any(String) },
     ]);
 
-    expect(writes.some((w) => w.sql.startsWith('UPDATE conversations SET personal_data_scrubbed_at'))).toBe(true);
+    const marked = writes.find((w) => /UPDATE conversations\s+SET personal_data_scrubbed_at = now\(\)/.test(w.sql));
+    expect(marked).toBeDefined();
     expect(writes.find((w) => w.sql.startsWith('UPDATE instagram_media_mappings'))?.params).toEqual([
       't1',
       ['/uploads/customer-media/t1/voice.mp3'],
