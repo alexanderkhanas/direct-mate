@@ -13,6 +13,10 @@ import { McpHttpService } from './modules/mcp/mcp-http.service';
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
 
+  // A deploy stops the container with SIGTERM: the replies being written are finished first (InstagramService). Exits
+  // itself at the end, because as the container's first process Node would ignore the signal Nest re-sends.
+  app.enableShutdownHooks(['SIGTERM', 'SIGINT'], { useProcessExit: true });
+
   // Bump body-parser limits past express's 100 KB default. The internal
   // catalog-import endpoint accepts the full Torgsoft catalog in one POST
   // (886+ products × ~50 fields × variants + categories ~ 1–5 MB today,

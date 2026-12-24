@@ -23,6 +23,8 @@ services:
       context: ../../
       dockerfile: infra/production/api.prod.Dockerfile
     restart: unless-stopped
+    # A stop waits for the replies being written and sent (InstagramService, up to 100 s) before the process is killed.
+    stop_grace_period: 120s
     # The API's logs stay bounded between deploys (they name stores and conversations).
     logging:
       driver: json-file

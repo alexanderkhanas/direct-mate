@@ -1,4 +1,11 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit, UnauthorizedException } from '@nestjs/common';
+import {
+  BeforeApplicationShutdown,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, LessThanOrEqual, Repository } from 'typeorm';
@@ -86,6 +93,8 @@ interface DueConversation {
 }
 
 const POLL_MS = 1_000;
+/** How long a stop waits for the work already begun. Shorter than the API's `stop_grace_period` in docker-compose.prod.yml. */
+const DRAIN_MS = 100_000;
 /** Conversations answered at once; more wait for the next poll. */
 const MAX_CONCURRENT_RUNS = 10;
 /** A run that found the conversation leased tries again this much later. */
@@ -140,11 +149,14 @@ function keepsDirect(settings: { directRead: boolean; directReply: boolean }): b
 }
 
 @Injectable()
-export class InstagramService implements OnModuleInit, OnModuleDestroy {
+export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeApplicationShutdown {
   private readonly logger = new Logger(InstagramService.name);
   private pollInterval: ReturnType<typeof setInterval> | null = null;
   private polling = false;
   private readonly running = new Set<string>();
+  /** Everything begun and not finished: a stop waits for it (`beforeApplicationShutdown`). */
+  private readonly inFlight = new Set<Promise<unknown>>();
+  private stopping = false;
   /** Webhook messages from one sender are saved in arrival order, so a burst doesn't open two conversations. */
   private readonly intakeQueues = new Map<string, Promise<void>>();
   private lastPrune = 0;
@@ -175,11 +187,42 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
   async onModuleInit(): Promise<void> {
     // Recover auto-resume: release overdue conversations, keep future ones
     await this.autoResumeExpired();
-    this.pollInterval = setInterval(() => void this.poll(), POLL_MS);
+    this.pollInterval = setInterval(() => void this.track(this.poll()), POLL_MS);
   }
 
+  /** The process is stopping (a deploy): no reply is begun any more. */
   onModuleDestroy(): void {
+    this.stopping = true;
     if (this.pollInterval) clearInterval(this.pollInterval);
+  }
+
+  /**
+   * Waits for the replies being written and sent, and the messages being saved, before the database closes. Webhooks
+   * are still taken meanwhile: their messages are saved and their reply timers set, and the new process answers them.
+   */
+  async beforeApplicationShutdown(): Promise<void> {
+    if (this.inFlight.size === 0) return;
+    const deadline = Date.now() + DRAIN_MS;
+    this.logger.log(`Stopping: waiting for ${this.running.size} repl${this.running.size === 1 ? 'y' : 'ies'} and what is being saved`);
+    while (this.inFlight.size > 0 && Date.now() < deadline) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise((resolve) => {
+        timer = setTimeout(resolve, deadline - Date.now());
+      });
+      await Promise.race([Promise.all([...this.inFlight]), timeout]);
+      clearTimeout(timer);
+    }
+    if (this.inFlight.size > 0) this.logger.warn(`Stopped with ${this.running.size} reply(ies) unfinished`);
+  }
+
+  /** Remembers work begun in the background until it ends, however it ends. Returns it unchanged. */
+  private track<T>(work: Promise<T>): Promise<T> {
+    const ended: Promise<unknown> = work.then(
+      () => this.inFlight.delete(ended),
+      () => this.inFlight.delete(ended),
+    );
+    this.inFlight.add(ended);
+    return work;
   }
 
   /**
@@ -222,7 +265,7 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
         const message = messaging.message;
         if (message?.is_echo) {
           // Not awaited: an unknown echo waits a few seconds before it is judged.
-          this.handleEcho(messaging, entryId).catch((err) =>
+          void this.track(this.handleEcho(messaging, entryId)).catch((err) =>
             this.logger.error(`Echo handling failed: ${(err as Error).message}`),
           );
           continue;
@@ -247,9 +290,9 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
       // comment must never abort the rest of the batch.
       for (const change of entry.changes ?? []) {
         if (change.field !== 'comments') continue;
-        this.commentService
-          .handleComment(entryId, change.value)
-          .catch((err) => this.logger.error('handleComment failed', (err as Error).message));
+        void this.track(this.commentService.handleComment(entryId, change.value)).catch((err) =>
+          this.logger.error('handleComment failed', (err as Error).message),
+        );
       }
     }
   }
@@ -263,6 +306,7 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
         if (this.intakeQueues.get(key) === next) this.intakeQueues.delete(key);
       });
     this.intakeQueues.set(key, next);
+    void this.track(next);
   }
 
   // ─── Intake ─────────────────────────────────────────────────────
@@ -527,6 +571,7 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
 
   /** Claim conversations whose reply is due — atomically, so no two pollers answer one — and answer each. */
   private async answerDue(): Promise<void> {
+    if (this.stopping) return;
     const capacity = MAX_CONCURRENT_RUNS - this.running.size;
     if (capacity <= 0) return;
     const due = returnedRows<DueConversation>(
@@ -544,7 +589,7 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy {
     );
     for (const conversation of due) {
       this.running.add(conversation.id);
-      void this.answer(conversation).finally(() => this.running.delete(conversation.id));
+      void this.track(this.answer(conversation).finally(() => this.running.delete(conversation.id)));
     }
   }
 

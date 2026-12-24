@@ -47,6 +47,8 @@ function setup(opts: {
   /** Hybrid mode: what `ReplyDraftsService.next` says this conversation needs, and what sending a draft returns. */
   nextStep?: { do: 'run' } | { do: 'idle' } | { do: 'revise'; draftId: string } | { do: 'send'; draftId: string } | { do: 'wait'; until: Date };
   sendDraft?: TurnRunResult;
+  /** Rows for a query, when this test needs its own; undefined leaves the default. */
+  onQuery?: (sql: string, params: unknown[]) => unknown[] | undefined;
 } = {}) {
   const queries: Array<{ sql: string; params: unknown[] }> = [];
   const savedMids = new Set<string>();
@@ -54,8 +56,10 @@ function setup(opts: {
   let modeChecks = 0;
 
   const dataSource = {
-    query: jest.fn(async (sql: string, params: unknown[] = []) => {
+    query: jest.fn(async (sql: string, params: unknown[] = []): Promise<unknown[]> => {
       queries.push({ sql, params });
+      const own = opts.onQuery?.(sql, params);
+      if (own) return own;
       if (sql.includes('SELECT external_user_id FROM customers')) return [{ external_user_id: CUSTOMER }];
       if (sql.includes('SELECT full_name, username FROM customers')) return [{ full_name: 'Іван', username: 'ivan' }];
       if (sql.includes('SELECT text FROM messages')) return (opts.recentBotTexts ?? []).map((text) => ({ text }));
@@ -505,6 +509,58 @@ describe('InstagramService answering', () => {
     );
     expect(t.learning.recordBotAnalysis).toHaveBeenCalledWith('conv1', expect.objectContaining({ botReply: 'Так, є в L — 3300 грн.' }));
     expect(t.sender.sendText).not.toHaveBeenCalled();
+  });
+});
+
+describe('InstagramService stopping (a deploy)', () => {
+  /** The service with one conversation due and a turn that ends when `finish` is called. */
+  function dueTurn() {
+    const due = { id: 'conv1', tenant_id: 't1', customer_id: 'cust1', channel_account_id: SHOP, reply_rerun: false };
+    const t = setup({ onQuery: (sql) => (sql.includes('FOR UPDATE SKIP LOCKED') ? [due] : undefined) });
+    let finish: () => void = () => undefined;
+    t.runner.run.mockImplementation(() => new Promise((resolve) => (finish = () => resolve(runResult()))));
+    const inner = t.service as unknown as { answerDue: () => Promise<void> };
+    const claims = () => t.queries.filter((q) => q.sql.includes('FOR UPDATE SKIP LOCKED')).length;
+    return { t, inner, claims, finish: () => finish() };
+  }
+  const tick = () => new Promise((r) => setImmediate(r));
+
+  it('finishes and sends the reply being written, begins no other, and still saves what comes in', async () => {
+    const { t, inner, claims, finish } = dueTurn();
+    await inner.answerDue();
+    await tick();
+    t.service.onModuleDestroy();
+
+    let stopped = false;
+    const stop = t.service.beforeApplicationShutdown().then(() => (stopped = true));
+    await inner.answerDue();
+    expect(claims()).toBe(1);
+    await t.service.handleWebhook(inbound({ mid: 'late', text: 'Ще питання' }));
+    await t.settle();
+    expect(t.timerArms()).toBe(1);
+    await tick();
+    expect(stopped).toBe(false);
+
+    finish();
+    await stop;
+    expect(t.sender.sendText).toHaveBeenCalledTimes(2);
+  });
+
+  it("doesn't wait for ever, nor at all when nothing is under way", async () => {
+    await setup().service.beforeApplicationShutdown();
+
+    const { t, inner } = dueTurn();
+    await inner.answerDue();
+    await tick();
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] });
+    try {
+      const stop = t.service.beforeApplicationShutdown();
+      await jest.advanceTimersByTimeAsync(100_000);
+      await stop;
+      expect(t.sender.sendText).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 

@@ -274,6 +274,10 @@ in (XXL ≡ 2XL), so one table may hold two size systems (trousers 42–58 and j
   message still without a reply sets `reply_due_at` to a random time in the range (`drawReplyDelaySeconds`, to the
   second), and more messages before it, or while the reply is being written (the turn holds the conversation's lease),
   only keep the short wait after the last one, so a contact who keeps writing doesn't push the reply back. Learning drafts and re-armed replies (a team answer, `/resume`) don't wait.
+- **A stop (a deploy) finishes what it began:** on SIGTERM the poller claims nothing more, and the process waits up to 100 s
+  for the replies being written and sent and the messages being saved (`InstagramService.track`,
+  `beforeApplicationShutdown`; `stop_grace_period: 120s` for the API in the production compose). Webhooks are still taken
+  meanwhile, and the new process answers them. Background work a stop must not cut goes through `track`.
 - **Delivery** (`InstagramSender`): images first, several as one album (`message.attachments`, up to 10); if Meta
   refuses the album they go one by one, and a refusal of the form itself (not of one file) keeps them one by one
   until restart. Then text split at Instagram's **1,000-byte** limit (~500 Cyrillic characters). Every returned id
