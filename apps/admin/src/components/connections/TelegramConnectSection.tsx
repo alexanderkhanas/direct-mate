@@ -56,7 +56,6 @@ export function TelegramConnectSection() {
 
   const connected = !!status?.connected;
   const chatName = (id: string) => t(isGroup(id) ? 'connections_ext.telegram_group' : 'connections_ext.telegram_private');
-  const botName = /t\.me\/([^?]+)/.exec(links?.groupLink ?? '')?.[1] ?? 'DirectMateBot';
 
   return (
     <Card>
@@ -88,19 +87,16 @@ export function TelegramConnectSection() {
       </div>
 
       {links && (
-        <div className="mt-3 pt-3 border-t border-gray-100">
-          <div className="flex flex-wrap items-center gap-2">
-            <a href={links.deepLink} target="_blank" rel="noopener noreferrer" className={LINK_CLASS}>
-              {t('connections_ext.telegram_private')}
-              <ExternalLink className="h-3 w-3" />
-            </a>
-            <a href={links.groupLink} target="_blank" rel="noopener noreferrer" className={LINK_CLASS}>
-              {t('connections_ext.telegram_add_group', { bot: `@${botName}` })}
-              <ExternalLink className="h-3 w-3" />
-            </a>
-            <span className="text-xs text-gray-400 animate-pulse">{t('connections_ext.waiting_for_connection')}</span>
-          </div>
-          <p className="mt-2 text-xs text-gray-400">{t('connections_ext.telegram_group_hint')}</p>
+        <div className="mt-3 pt-3 border-t border-gray-100 flex flex-wrap items-center gap-2">
+          <a href={links.deepLink} target="_blank" rel="noopener noreferrer" className={LINK_CLASS}>
+            {t('connections_ext.telegram_connect_private')}
+            <ExternalLink className="h-3 w-3" />
+          </a>
+          <a href={links.groupLink} target="_blank" rel="noopener noreferrer" className={LINK_CLASS}>
+            {t('connections_ext.telegram_connect_group')}
+            <ExternalLink className="h-3 w-3" />
+          </a>
+          <span className="text-xs text-gray-400 animate-pulse">{t('connections_ext.waiting_for_connection')}</span>
         </div>
       )}
       {error && <p className="text-xs text-red-500 mt-2">{error}</p>}
