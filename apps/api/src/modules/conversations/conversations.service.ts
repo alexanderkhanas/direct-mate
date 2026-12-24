@@ -152,6 +152,8 @@ export class ConversationsService {
    * the unique index on (tenant_id, external_message_id) makes the second copy
    * a no-op. Returns the new row's id, or null for a duplicate. One statement: a message is never kept half-way,
    * with a redelivery then dropped as a duplicate.
+   * `owesReply`: a contact's message in the Direct, marked in the same statement as waiting for a reply
+   * (`ReplyRecoveryService`), so it is answered even if we stop right after saving it.
    */
   async saveChannelMessage(
     conversationId: string,
@@ -160,6 +162,7 @@ export class ConversationsService {
     text: string,
     externalMessageId: string,
     attachments: MessageAttachment[] | null,
+    { owesReply = false }: { owesReply?: boolean } = {},
   ): Promise<string | null> {
     const rows = returnedRows<{ id: string }>(
       await this.messageRepo.query(
@@ -169,7 +172,11 @@ export class ConversationsService {
            ON CONFLICT DO NOTHING
            RETURNING id
          ), touched AS (
-           UPDATE conversations SET last_message_at = now(), updated_at = now() WHERE id = $1 AND EXISTS (SELECT 1 FROM saved)
+           UPDATE conversations
+              SET last_message_at = now(), updated_at = now(),
+                  reply_owed_since = CASE WHEN $8 THEN now() ELSE reply_owed_since END,
+                  reply_recoveries = CASE WHEN $8 THEN 0 ELSE reply_recoveries END
+            WHERE id = $1 AND EXISTS (SELECT 1 FROM saved)
          )
          SELECT id FROM saved`,
         [
@@ -180,6 +187,7 @@ export class ConversationsService {
           text,
           externalMessageId,
           attachments ? JSON.stringify(attachments) : null,
+          owesReply,
         ],
       ),
     );

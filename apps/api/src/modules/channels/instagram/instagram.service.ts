@@ -36,6 +36,7 @@ import { InstagramCommentService } from './instagram-comment.service';
 import { ReplyDraftsService } from '../../reply-drafts/reply-drafts.service';
 import { FollowUpsService } from '../../follow-ups/follow-ups.service';
 import { InstagramSender, SendStoppedError, splitForInstagram } from './instagram-sender.service';
+import { ReplyRecoveryService } from './reply-recovery.service';
 import { isPermanent } from './webhook-errors';
 
 interface MetaAttachment {
@@ -114,11 +115,15 @@ interface DueConversation {
   customer_id: string;
   channel_account_id: string | null;
   reply_rerun: boolean;
+  /** When this claim took it, as Postgres writes it: what `ReplyRecoveryService.settled` clears. */
+  owed_since: string;
 }
 
 const POLL_MS = 1_000;
 /** How long a stop waits for the work already begun. Shorter than the API's `stop_grace_period` in docker-compose.prod.yml. */
 const DRAIN_MS = 100_000;
+/** How often the replies a crash left undone are looked for. */
+const SWEEP_EVERY_MS = 60_000;
 /** Conversations answered at once; more wait for the next poll. */
 const MAX_CONCURRENT_RUNS = 10;
 /** A run that found the conversation leased tries again this much later. */
@@ -185,6 +190,7 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
   private readonly saveQueues = new Map<string, Promise<void>>();
   private readonly intakeQueues = new Map<string, Promise<void>>();
   private lastPrune = 0;
+  private lastSweep = 0;
 
   constructor(
     private readonly config: ConfigService,
@@ -207,6 +213,7 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
     private readonly teamQuestions: TeamQuestionsService,
     private readonly replyDrafts: ReplyDraftsService,
     private readonly followUps: FollowUpsService,
+    private readonly recovery: ReplyRecoveryService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -416,6 +423,7 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
       text,
       params.mid,
       attachments.length > 0 ? attachments : null,
+      { owesReply: true },
     );
     if (!messageId) {
       this.logger.log(`Duplicate delivery of ${params.mid} dropped`);
@@ -626,6 +634,10 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
     try {
       await this.answerDue();
       await this.autoResumeExpired();
+      if (Date.now() - this.lastSweep > SWEEP_EVERY_MS) {
+        this.lastSweep = Date.now();
+        await this.recovery.rearm([...this.running]);
+      }
       if (Date.now() - this.lastPrune > PRUNE_EVERY_MS) {
         this.lastPrune = Date.now();
         await this.sender.pruneSentIds();
@@ -644,14 +656,14 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
     if (capacity <= 0) return;
     const due = returnedRows<DueConversation>(
       await this.dataSource.query(
-        `UPDATE conversations SET reply_due_at = NULL
+        `UPDATE conversations SET reply_due_at = NULL, reply_owed_since = now()
           WHERE id IN (
             SELECT id FROM conversations
              WHERE reply_due_at <= now()
              ORDER BY reply_due_at
              LIMIT $1
              FOR UPDATE SKIP LOCKED)
-          RETURNING id, tenant_id, customer_id, channel_account_id, reply_rerun`,
+          RETURNING id, tenant_id, customer_id, channel_account_id, reply_rerun, reply_owed_since::text AS owed_since`,
         [capacity],
       ),
     );
@@ -661,51 +673,57 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
     }
   }
 
+  /** Answers a claimed conversation. A failure that got past the runner leaves the reply owed, to be tried again. */
   private async answer(conversation: DueConversation): Promise<void> {
     try {
-      const settings = await this.storeSettings.load(conversation.tenant_id);
-      if (settings.operatingMode === 'hybrid') {
-        // A profile that can't hold replies never falls back to sending them unapproved.
-        if (this.holdsReplies(settings)) await this.answerHeld(conversation);
-        else this.logger.warn(`Conversation ${conversation.id} skipped: tenant ${conversation.tenant_id} is in hybrid mode, which its profile can't run`);
-        return;
-      }
-      const learning = settings.operatingMode === 'learning';
-      const result = await this.turnRunner.run({
-        tenantId: conversation.tenant_id,
-        conversationId: conversation.id,
-        mode: learning ? 'dry_run' : 'live',
-        source: learning ? 'instagram_dry_run' : 'instagram',
-        supersede: !learning && !conversation.reply_rerun,
-      });
-
-      if (result.status === 'busy') {
-        await this.dataSource.query(
-          `UPDATE conversations SET reply_due_at = COALESCE(reply_due_at, now() + make_interval(secs => $2)) WHERE id = $1`,
-          [conversation.id, BUSY_RETRY_SECONDS],
-        );
-        return;
-      }
-      if (result.status === 'superseded') {
-        // The new message armed the timer already; COALESCE covers a race where it didn't.
-        await this.dataSource.query(
-          `UPDATE conversations SET reply_rerun = true, reply_due_at = COALESCE(reply_due_at, now()) WHERE id = $1`,
-          [conversation.id],
-        );
-        return;
-      }
-      if (conversation.reply_rerun) {
-        await this.dataSource.query(`UPDATE conversations SET reply_rerun = false WHERE id = $1`, [conversation.id]);
-      }
-
-      if (learning) {
-        this.recordLearning(conversation.id, result);
-        return;
-      }
-      if (result.messages.length > 0) await this.deliver(conversation, result);
+      await this.answerNow(conversation);
+      await this.recovery.settled(conversation.id, conversation.owed_since);
     } catch (err) {
       this.logger.error(`Answering conversation ${conversation.id} failed: ${(err as Error).message}`);
     }
+  }
+
+  private async answerNow(conversation: DueConversation): Promise<void> {
+    const settings = await this.storeSettings.load(conversation.tenant_id);
+    if (settings.operatingMode === 'hybrid') {
+      // A profile that can't hold replies never falls back to sending them unapproved.
+      if (this.holdsReplies(settings)) await this.answerHeld(conversation);
+      else this.logger.warn(`Conversation ${conversation.id} skipped: tenant ${conversation.tenant_id} is in hybrid mode, which its profile can't run`);
+      return;
+    }
+    const learning = settings.operatingMode === 'learning';
+    const result = await this.turnRunner.run({
+      tenantId: conversation.tenant_id,
+      conversationId: conversation.id,
+      mode: learning ? 'dry_run' : 'live',
+      source: learning ? 'instagram_dry_run' : 'instagram',
+      supersede: !learning && !conversation.reply_rerun,
+    });
+
+    if (result.status === 'busy') {
+      await this.dataSource.query(
+        `UPDATE conversations SET reply_due_at = COALESCE(reply_due_at, now() + make_interval(secs => $2)) WHERE id = $1`,
+        [conversation.id, BUSY_RETRY_SECONDS],
+      );
+      return;
+    }
+    if (result.status === 'superseded') {
+      // The new message armed the timer already; COALESCE covers a race where it didn't.
+      await this.dataSource.query(
+        `UPDATE conversations SET reply_rerun = true, reply_due_at = COALESCE(reply_due_at, now()) WHERE id = $1`,
+        [conversation.id],
+      );
+      return;
+    }
+    if (conversation.reply_rerun) {
+      await this.dataSource.query(`UPDATE conversations SET reply_rerun = false WHERE id = $1`, [conversation.id]);
+    }
+
+    if (learning) {
+      this.recordLearning(conversation.id, result);
+      return;
+    }
+    if (result.messages.length > 0) await this.deliver(conversation, result);
   }
 
   /**

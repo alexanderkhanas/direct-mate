@@ -10,6 +10,8 @@ import type { TurnRunResult } from '../../conversations/turn-runner.service';
 
 const SHOP = 'ig-shop';
 const CUSTOMER = 'ig-customer';
+/** A claim's time, as Postgres writes it. */
+const OWED = '2026-12-24 10:00:00.123456+00';
 
 function runResult(over: Partial<TurnRunResult> = {}): TurnRunResult {
   return {
@@ -74,7 +76,7 @@ function setup(opts: {
     findOrCreateCustomer: jest.fn(async () => ({ id: 'cust1', username: 'ivan' })),
     findOrCreateConversation: jest.fn(async () => ({ conversation: { id: 'conv1' } })),
     saveChannelMessage: jest.fn(
-      async (_c: string, _t: string, _role: MessageRole, _text: string, mid: string, _attachments: unknown) => {
+      async (_c: string, _t: string, _role: MessageRole, _text: string, mid: string, _attachments: unknown, _owes?: unknown) => {
         if (savedMids.has(mid)) return null;
         savedMids.add(mid);
         return `row-${mid}`;
@@ -131,6 +133,10 @@ function setup(opts: {
     contactWrote: jest.fn(async (_tenantId: string, _customerId: string) => undefined),
     managerWrote: jest.fn(async (_tenantId: string, _conversationId: string) => undefined),
   };
+  const recovery = {
+    settled: jest.fn(async (_conversationId: string, _owedSince: string) => undefined),
+    rearm: jest.fn(async (_running: string[]) => undefined),
+  };
 
   const service = new InstagramService(
     {
@@ -174,6 +180,7 @@ function setup(opts: {
     teamQuestions as never,
     replyDrafts as never,
     followUps as never,
+    recovery as never,
   );
 
   /** Wait for queued intake to finish. */
@@ -185,6 +192,7 @@ function setup(opts: {
       customer_id: 'cust1',
       channel_account_id: SHOP,
       reply_rerun: false,
+      owed_since: OWED,
       ...row,
     });
   const timerArms = () => queries.filter((q) => q.sql.includes('SET reply_due_at = now() + make_interval')).length;
@@ -207,6 +215,7 @@ function setup(opts: {
     teamQuestions,
     replyDrafts,
     followUps,
+    recovery,
     settle,
     answer,
     timerArms,
@@ -549,6 +558,37 @@ describe('InstagramService answering', () => {
     expect(unified.sender.sendText.mock.calls[0][0]).toMatchObject({ api: 'https://graph.facebook.com/v27.0' });
   });
 
+  it('marks the message as owed a reply, and clears that once the turn has ended, whatever it decided', async () => {
+    const t = setup();
+    await t.service.handleWebhook(inbound({ mid: 'm1', text: 'Привіт' }));
+    await t.settle();
+    expect(t.conversations.saveChannelMessage.mock.calls[0][6]).toEqual({ owesReply: true });
+
+    const ends: Array<Parameters<typeof setup>[0]> = [
+      {},
+      { run: runResult({ status: 'silent', messages: [] }) },
+      { run: runResult({ status: 'skipped', skipReason: 'human_in_control', messages: [] }) },
+      { run: runResult({ status: 'busy', messages: [] }) },
+      { run: runResult({ status: 'superseded', messages: [] }) },
+      { sendFails: true },
+      { operatingMode: 'learning' },
+      { operatingMode: 'hybrid', profile: 'agency', nextStep: { do: 'idle' } },
+      { operatingMode: 'hybrid', profile: 'agency', run: runResult({ status: 'drafted', messages: [] }) },
+    ];
+    for (const end of ends) {
+      const u = setup(end);
+      await u.answer();
+      expect(u.recovery.settled.mock.calls).toEqual([['conv1', OWED]]);
+    }
+  });
+
+  it('leaves the reply owed when the turn itself broke', async () => {
+    const t = setup();
+    t.runner.run.mockRejectedValue(new Error('Connection terminated'));
+    await t.answer();
+    expect(t.recovery.settled).not.toHaveBeenCalled();
+  });
+
   it('runs a learning-mode store as a dry run and sends nothing', async () => {
     const t = setup({ operatingMode: 'learning' });
     await t.answer();
@@ -563,7 +603,7 @@ describe('InstagramService answering', () => {
 describe('InstagramService stopping (a deploy)', () => {
   /** The service with one conversation due and a turn that ends when `finish` is called. */
   function dueTurn() {
-    const due = { id: 'conv1', tenant_id: 't1', customer_id: 'cust1', channel_account_id: SHOP, reply_rerun: false };
+    const due = { id: 'conv1', tenant_id: 't1', customer_id: 'cust1', channel_account_id: SHOP, reply_rerun: false, owed_since: OWED };
     const t = setup({ onQuery: (sql) => (sql.includes('FOR UPDATE SKIP LOCKED') ? [due] : undefined) });
     let finish: () => void = () => undefined;
     t.runner.run.mockImplementation(() => new Promise((resolve) => (finish = () => resolve(runResult()))));

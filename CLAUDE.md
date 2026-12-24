@@ -278,6 +278,11 @@ in (XXL ≡ 2XL), so one table may hold two size systems (trousers 42–58 and j
   message still without a reply sets `reply_due_at` to a random time in the range (`drawReplyDelaySeconds`, to the
   second), and more messages before it, or while the reply is being written (the turn holds the conversation's lease),
   only keep the short wait after the last one, so a contact who keeps writing doesn't push the reply back. Learning drafts and re-armed replies (a team answer, `/resume`) don't wait.
+- **A reply owed is remembered** (`conversations.reply_owed_since`, `ReplyRecoveryService`): set in the statement that saves
+  a contact's DM (`saveChannelMessage`, `owesReply`), renewed by the poller's claim, cleared once the turn has ended, whatever
+  it decided. A crash or an outage leaves it set: every minute the poller sets the timer again for those owed over 3 min
+  with no timer, no lease and no run here, up to 3 times; then, or past Instagram's 24 h, it gives up and tells our Telegram
+  chat (store and link). Answering again is safe: a turn whose reply was saved finds nothing to answer.
 - **A stop (a deploy) finishes what it began:** on SIGTERM the poller claims nothing more, and the process waits up to 100 s
   for the replies being written and sent and the messages being saved (`InstagramService.track`,
   `beforeApplicationShutdown`; `stop_grace_period: 120s` for the API in the production compose). Webhooks are still taken

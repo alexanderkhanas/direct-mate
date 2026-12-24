@@ -15,6 +15,7 @@ import { AgentModule } from '../agent/agent.module';
 import { CustomerMediaModule } from '../customer-media/customer-media.module';
 import { ContentMediaModule } from '../content-media/content-media.module';
 import { InstagramSender } from './instagram/instagram-sender.service';
+import { ReplyRecoveryService } from './instagram/reply-recovery.service';
 import { TeamQuestionsModule } from '../team-questions/team-questions.module';
 
 import { ReplyDraftsModule } from '../reply-drafts/reply-drafts.module';
@@ -28,6 +29,6 @@ import { FollowUpsModule } from '../follow-ups/follow-ups.module';
     AgentModule, CustomerMediaModule, ContentMediaModule, TeamQuestionsModule, ReplyDraftsModule, FollowUpsModule,
   ],
   controllers: [InstagramController],
-  providers: [InstagramService, InstagramCommentService, InstagramSender, CryptoService],
+  providers: [InstagramService, InstagramCommentService, InstagramSender, ReplyRecoveryService, CryptoService],
 })
 export class ChannelsModule {}

@@ -70,6 +70,17 @@ export class Conversation {
   replyRerun!: boolean;
 
   /**
+   * A reply is owed since then: set with the contact's message, renewed when the poller claims the conversation,
+   * cleared when its turn has ended. What a crash leaves set is answered again (`ReplyRecoveryService`).
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  replyOwedSince!: Date | null;
+
+  /** How many times the reply owed now was started again. */
+  @Column({ type: 'smallint', default: 0 })
+  replyRecoveries!: number;
+
+  /**
    * When the store's personal-data scrub last went through this conversation
    * (`modules/privacy`): its messages, traces and checkout details no longer
    * hold the customer's personal data, as of then.
