@@ -209,7 +209,7 @@ export default function ConversationDetailPage() {
                         </p>
                         <div
                           className={cn(
-                            'text-sm px-3.5 py-2.5 rounded-2xl leading-relaxed',
+                            'text-sm px-3.5 py-2.5 rounded-2xl leading-relaxed [overflow-wrap:anywhere]',
                             msg.direction === 'outbound'
                               ? 'bg-gray-900 text-white rounded-br-sm'
                               : 'bg-gray-100 text-gray-900 rounded-bl-sm',
