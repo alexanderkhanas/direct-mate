@@ -539,7 +539,9 @@ the account id; the paths are the same on both hosts.
 
 ## Testing
 
-- **Unit tests** (`cd apps/api && npm test`): mock models, free, run on every commit by the pre-commit hook.
+- **Unit tests** (`cd apps/api && npm test`): mock models, free. The pre-commit hook (`.githooks/pre-commit`, switched on
+  once per clone with `git config core.hooksPath .githooks`) runs them and blocks the commit when one fails; the deploy
+  workflow's `build` job runs them again, so a failing test stops a deploy too.
 - **Telegram cards** (`npm run telegram:cards`, `scripts/telegram-cards.ts`): a temporary hybrid store, the real
   `TelegramService` and `ReplyDraftsService`, and a test bot it polls itself, so cards, buttons, replies and group links
   can be tried on a phone before a deploy. The local `.env` holds the real bot's token, whose webhook is production's:

@@ -32,6 +32,10 @@ jobs:
       - name: Build shared package
         run: cd packages/shared && npm run build
 
+      # Mock models, no database: the same tests the pre-commit hook runs. A failure stops the deploy.
+      - name: Unit tests
+        run: cd apps/api && npm test
+
       - name: Build API
         run: cd apps/api && npm run build
 
