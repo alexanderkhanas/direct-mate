@@ -218,11 +218,18 @@ export default function ConversationDetailPage() {
                           {voiceMessages(msg).map((voice, i) => (
                             <VoiceMessage key={i} voice={voice} />
                           ))}
-                          {otherAttachments(msg).map((a, j) => (
-                            <p key={j} className="text-xs opacity-70">
-                              {attachmentLabel(a, msg.direction === 'outbound')}
-                            </p>
-                          ))}
+                          {otherAttachments(msg).map((a, j) =>
+                            isShownPhoto(a) ? (
+                              <CustomerPhoto key={j} url={a.url} />
+                            ) : (
+                              <p key={j} className="text-xs opacity-70">
+                                {attachmentLabel(
+                                  a,
+                                  msg.direction === 'outbound',
+                                )}
+                              </p>
+                            ),
+                          )}
                           {msg.text ||
                             (voiceMessages(msg).length === 0 &&
                               otherAttachments(msg).length === 0 && (
@@ -293,15 +300,23 @@ function voiceMessages(msg: Message): MessageAttachment[] {
   return (msg.attachments ?? []).filter((a) => a.type === 'customer_audio');
 }
 
-/** Everything but a voice message: shown as a line saying what it is, since only its text (if any) is kept. */
+/** Everything but a voice message: a customer's photo is shown (`CustomerPhoto`), the rest is a line saying what it is. */
 function otherAttachments(msg: Message): MessageAttachment[] {
   return (msg.attachments ?? []).filter((a) => a.type !== 'customer_audio');
+}
+
+/** A customer's photo we hold a copy of; without one (not loaded, deleted) it gets a line like the rest. */
+function isShownPhoto(
+  a: MessageAttachment,
+): a is MessageAttachment & { url: string } {
+  return a.type === 'customer_photo' && !!a.url?.startsWith('/uploads/');
 }
 
 /** `ours`: sent from the store's account (a manager's message), so a story mention runs the other way. */
 function attachmentLabel(a: MessageAttachment, ours: boolean): string {
   switch (a.type) {
     case 'customer_photo':
+      if (a.removedAt) return 'Photo (deleted with the personal data)';
       return a.error ? "Photo (couldn't be loaded)" : 'Photo';
     case 'customer_video':
       return 'Video';
@@ -344,6 +359,28 @@ function dayLabel(createdAt: string): string {
     month: 'long',
     ...(sameYear ? {} : { year: 'numeric' }),
   });
+}
+
+/** A customer's photo: our copy, the full one opening in a new tab. A fixed size, so loading doesn't move the chat. */
+function CustomerPhoto({ url }: { url: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed)
+    return <p className="text-xs opacity-70">Photo (couldn't be loaded)</p>;
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="block my-1"
+    >
+      <img
+        src={url}
+        alt="Customer photo"
+        onError={() => setFailed(true)}
+        className="h-48 w-48 max-w-full rounded-lg bg-gray-200 object-cover"
+      />
+    </a>
+  );
 }
 
 /** A customer's voice message: our copy to listen to, and what the AI agent read. */
