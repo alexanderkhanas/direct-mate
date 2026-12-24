@@ -21,6 +21,7 @@ import {
   asksToRemember,
   MAX_REWORKS,
   reminderText,
+  reworkQuestion,
   sinceLabel,
   tapToast,
 } from './reply-drafts-text';
@@ -478,8 +479,31 @@ export class ReplyDraftsService implements OnModuleInit {
       return null;
     }
     const action = match[1].toLowerCase();
-    if (action === 'r') return { toast: draft.status === 'pending' ? tapToast.howToRework : this.closedToast(draft.status) };
+    if (action === 'r') return { toast: await this.askWhatToChange(draft, chatId, tap) };
     return action === 'a' ? this.approve(draft, tap.by) : this.skip(draft, tap.by);
+  }
+
+  /**
+   * «Переробити»: ask under the card what to change, with the reply box of whoever tapped already open. Their reply to
+   * the question is feedback on the draft, like one to the card or its reminder (`onReply`). Returns the toast.
+   */
+  private async askWhatToChange(draft: DraftRow, chatId: string, tap: TelegramTap): Promise<string> {
+    if (draft.status !== 'pending') return this.closedToast(draft.status);
+    if (draft.round >= MAX_REWORKS) return feedbackAnswer.limit;
+    if (tap.messageId == null) return tapToast.howToRework;
+    const person = tap.userId != null && tap.by ? { id: tap.userId, name: tap.by } : null;
+    const asked = await this.telegram.askInReply({ chatId, messageId: tap.messageId }, reworkQuestion(tap.by), person);
+    if (!asked) return tapToast.howToRework;
+    await this.rememberAsked(draft.id, [asked]);
+    return tapToast.whatToChange;
+  }
+
+  /** Messages about a draft besides its card (a reminder, «що змінити?»): a reply to one is feedback on the draft. */
+  private async rememberAsked(draftId: string, messages: SentTelegramMessage[]): Promise<void> {
+    await this.dataSource.query(`UPDATE reply_drafts SET reminder_messages = reminder_messages || $2::jsonb WHERE id = $1`, [
+      draftId,
+      JSON.stringify(messages),
+    ]);
   }
 
   /**
@@ -540,7 +564,7 @@ export class ReplyDraftsService implements OnModuleInit {
   }
 
   /**
-   * A plain reply to a card (or to its reminder), from a chat the draft's store connected: the team's words on what to
+   * A plain reply to a card (or to its reminder, or to «що змінити?»), from a chat the draft's store connected: the team's words on what to
    * change. The draft waits for its rework, which the conversation's next turn writes. Null: the replied-to message
    * isn't a draft's, so the reply is nobody's.
    */
@@ -704,12 +728,7 @@ export class ReplyDraftsService implements OnModuleInit {
     );
     for (const row of rows) {
       const sent = await this.telegram.replyIn(row.telegram_messages, text(row));
-      if (sent.length > 0) {
-        await this.dataSource.query(
-          `UPDATE reply_drafts SET reminder_messages = reminder_messages || $2::jsonb WHERE id = $1`,
-          [row.id, JSON.stringify(sent)],
-        );
-      }
+      if (sent.length > 0) await this.rememberAsked(row.id, sent);
     }
   }
 

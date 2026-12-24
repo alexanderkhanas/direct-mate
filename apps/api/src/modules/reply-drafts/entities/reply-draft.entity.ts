@@ -108,7 +108,7 @@ export class ReplyDraft {
   @Column({ type: 'jsonb', default: () => "'[]'::jsonb" })
   telegramMessages!: ReplyDraftMessage[];
 
-  /** The reminders sent about it: a reply to one is feedback on the draft too. */
+  /** The reminders sent about it and the «що змінити?» questions: a reply to one is feedback on the draft too. */
   @Column({ type: 'jsonb', default: () => "'[]'::jsonb" })
   reminderMessages!: ReplyDraftMessage[];
 

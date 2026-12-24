@@ -24,7 +24,7 @@ AI-агент відповість:
 «Вітаю! Вартість залежить від задачі…»
 
 Окремим повідомленням: «Що входить» (TikTok)
-Щоб змінити, напишіть у відповідь на це повідомлення, що не так.
+Щоб змінити, натисніть «Переробити» або дайте відповідь на це повідомлення.
 https://platform.directmate.app/conversations/…
 
 [✅ Надіслати]  [✏️ Переробити]  [🚫 Не надсилати]
@@ -37,7 +37,7 @@ The card is edited in place as its state changes:
 | «Надіслати», delay not over | ✅ Схвалено (Оля) · надішлю о 14:32 | 🚫 Не надсилати |
 | Sent | ✅ Надіслано о 14:32 · схвалено: Оля | none |
 | A reply to the card with feedback | ✏️ Переробляю: «коротше, без ціни» → then «Замінено новою чернеткою ↓» | none; the new card arrives as a reply |
-| «Переробити» tapped | a toast: «Напишіть у відповідь на чернетку, що змінити» | unchanged |
+| «Переробити» tapped | unchanged; under it «✏️ Оля, що змінити в цій відповіді?», with the reply box of whoever tapped open | unchanged |
 | «Не надсилати» | 🚫 Не надіслано (Оля) | none |
 | The client writes again | ↩️ Клієнт написав ще: нова чернетка нижче | none |
 | A manager writes in the Direct | 👤 Менеджер відповів сам: чернетку скасовано | none |

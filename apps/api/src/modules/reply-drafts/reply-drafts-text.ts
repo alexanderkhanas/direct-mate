@@ -75,7 +75,7 @@ export function cardButtons(id: string, state: CardState): TelegramButton[][] | 
 function stateLine(state: CardState): string {
   switch (state.is) {
     case 'pending':
-      return 'Щоб змінити, напишіть у відповідь на це повідомлення, що не так.';
+      return 'Щоб змінити, натисніть «Переробити» або дайте відповідь на це повідомлення.';
     case 'approved':
       return state.at ? `✅ Схвалено${who(state.by)} · надішлю о ${state.at}` : `✅ Схвалено${who(state.by)} · надсилаю`;
     case 'sent':
@@ -157,6 +157,8 @@ export function extraLines(with_: {
 export const tapToast = {
   approved: 'Схвалено',
   skipped: 'Не надсилаю',
+  whatToChange: 'Напишіть, що змінити',
+  /** The question under the card couldn't be posted: how to do it by hand. */
   howToRework: 'Напишіть у відповідь на чернетку, що змінити',
   alreadyApproved: 'Уже схвалено',
   alreadySent: 'Уже надіслано',
@@ -166,7 +168,12 @@ export const tapToast = {
   gone: 'Ця чернетка вже неактуальна',
 };
 
-/** The bot's answer to a reply written to a card. */
+/** «Переробити» was tapped: the question under the card, by name when Telegram gave one, and the reply box's grey hint. */
+export const reworkQuestion = (by: string | null) => ({
+  text: `✏️ ${by ? `${by}, що` : 'Що'} змінити в цій відповіді?\nНапишіть у відповідь на це повідомлення, наприклад: «коротше, без ціни, запитай про місто».`,
+  hint: 'Що змінити?',
+});
+
 /**
  * The team's feedback asks the agent to remember something beyond this reply («запам'ятай», «завжди», «для всіх»,
  * «більше не питай»). A false match only adds the line about Settings to the bot's answer.
@@ -175,6 +182,7 @@ export function asksToRemember(text: string): boolean {
   return /пам['’ʼ]?ят|запам|завжди|для всіх|всім клієнтам|надалі|більше не|ніколи не|в майбутньому|remember|always|from now on/i.test(text);
 }
 
+/** The bot's answer to a reply written to a card. */
 export const feedbackAnswer = {
   accepted: '✏️ Переробляю. Нова чернетка буде за хвилину. Врахую це й далі в цій розмові.',
   /**

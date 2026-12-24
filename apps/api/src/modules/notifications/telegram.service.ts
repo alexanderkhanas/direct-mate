@@ -70,6 +70,8 @@ export interface TelegramTap {
   messageId: number | null;
   /** The person's first name, else «@username»; null when Telegram didn't say. */
   by: string | null;
+  /** The person's Telegram id, to mention them by; null when Telegram didn't say. */
+  userId: number | null;
   /** That message's text (or caption) as the chat shows it now; null when Telegram didn't send the message. */
   text: string | null;
 }
@@ -356,16 +358,21 @@ export class TelegramService implements OnApplicationBootstrap {
     buttons?: TelegramButtons,
     replyTo?: number,
   ): Promise<number | null> {
-    const botToken = this.config.get<string>('telegram.botToken');
-    if (!botToken) {
-      this.logger.warn('Telegram bot token not configured — skipping message send');
-      return null;
-    }
     const body: Record<string, unknown> = { chat_id: chatId, text };
     if (parseMode) body.parse_mode = parseMode;
     if (buttons?.length) body.reply_markup = inlineKeyboard(buttons);
     // A reply whose message is gone is still sent, as a plain message.
     if (replyTo != null) body.reply_parameters = { message_id: replyTo, allow_sending_without_reply: true };
+    return this.send(body);
+  }
+
+  /** One `sendMessage` call. Throws on failure; the sent message's id as `post` says. */
+  private async send(body: Record<string, unknown>): Promise<number | null> {
+    const botToken = this.config.get<string>('telegram.botToken');
+    if (!botToken) {
+      this.logger.warn('Telegram bot token not configured — skipping message send');
+      return null;
+    }
     const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -417,6 +424,33 @@ export class TelegramService implements OnApplicationBootstrap {
       }
     }
     return sent;
+  }
+
+  /**
+   * A question under a message, which opens the reply box of the person it is for: their next message replies to it.
+   * `person`: whom the text names; in a group the box opens for them alone (Telegram picks them by the mention).
+   * Without one it opens for everyone in the chat. Returns the question, or null when it didn't go out. Never throws.
+   */
+  async askInReply(
+    message: SentTelegramMessage,
+    question: { text: string; hint: string },
+    person: { id: number; name: string } | null,
+  ): Promise<SentTelegramMessage | null> {
+    const at = person ? question.text.indexOf(person.name) : -1;
+    const mention = person && at >= 0 ? { type: 'text_mention', offset: at, length: person.name.length, user: { id: person.id } } : null;
+    try {
+      const messageId = await this.send({
+        chat_id: message.chatId,
+        text: question.text,
+        ...(mention && { entities: [mention] }),
+        reply_markup: { force_reply: true, input_field_placeholder: question.hint, ...(mention && { selective: true }) },
+        reply_parameters: { message_id: message.messageId, allow_sending_without_reply: true },
+      });
+      return messageId == null ? null : { chatId: message.chatId, messageId };
+    } catch (err) {
+      this.logger.error(`Telegram question in ${message.chatId} failed: ${(err as Error).message}`);
+      return null;
+    }
   }
 
   /**
@@ -565,6 +599,7 @@ export class TelegramService implements OnApplicationBootstrap {
       const tap: TelegramTap = {
         messageId: query.message?.message_id ?? null,
         by: telegramName(query.from),
+        userId: query.from?.id ?? null,
         text: query.message?.text ?? query.message?.caption ?? null,
       };
       outcome = await handler(data, chatId, tap).catch((err) => {

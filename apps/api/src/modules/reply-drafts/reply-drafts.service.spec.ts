@@ -1,5 +1,5 @@
 import { ReplyDraftsService, type DraftInput } from './reply-drafts.service';
-import { feedbackAnswer, MAX_REWORKS, reminderText, tapToast } from './reply-drafts-text';
+import { feedbackAnswer, MAX_REWORKS, reminderText, reworkQuestion, tapToast } from './reply-drafts-text';
 
 const T = 't1';
 const CONV = 'c1';
@@ -113,6 +113,7 @@ function setup(opts: {
     tenantsOfChat: jest.fn(async (_chatId: string) => (opts.stores ?? [T]).map((tenantId) => ({ tenantId, agentProfile: 'agency' }))),
     postToTenant: jest.fn(async (_tenantId: string, _text: string, _buttons?: unknown) => [{ chatId: '111', messageId: 800 }]),
     replyIn: jest.fn(async (_messages: unknown[], _text: string, _buttons?: unknown) => [{ chatId: '111', messageId: 801 }]),
+    askInReply: jest.fn(async (_message: unknown, _question: unknown, _person: unknown): Promise<{ chatId: string; messageId: number } | null> => ({ chatId: '111', messageId: 802 })),
     editMessages: jest.fn(async (_messages: unknown[], _text: string, _buttons?: unknown) => undefined),
   };
   const values: Record<string, unknown> = { 'admin.baseUrl': 'https://platform.directmate.app/', 'replyDrafts.workerEnabled': opts.workerEnabled ?? true };
@@ -296,7 +297,7 @@ describe('ReplyDraftsService: what a conversation needs next', () => {
 });
 
 describe('ReplyDraftsService: the taps', () => {
-  const tap = { messageId: 700, by: 'Оля', text: null };
+  const tap = { messageId: 700, by: 'Оля', userId: 5, text: null };
 
   it('approves a waiting draft: it goes at once when no delay is left, and the card says who approved', async () => {
     const t = setup();
@@ -348,11 +349,43 @@ describe('ReplyDraftsService: the taps', () => {
     expect(t.cardLine()).toBe('🚫 Не надіслано (Оля). AI-агент відповість, коли клієнт напише знову.');
   });
 
-  it('«Переробити» only says how: the card and its buttons stay', async () => {
+  it('«Переробити» asks under the card what to change, and a reply to the question is feedback; the card stays', async () => {
     const t = setup();
+    expect(await t.service.onTap(`rd:r:${ID}`, '111', tap)).toEqual({ toast: tapToast.whatToChange });
+    expect(t.telegram.askInReply).toHaveBeenCalledWith({ chatId: '111', messageId: 700 }, reworkQuestion('Оля'), { id: 5, name: 'Оля' });
+    // Kept with the reminders, where `onReply` looks a replied-to message up.
+    const updates = t.queries.filter((q) => q.sql.startsWith('UPDATE'));
+    expect(updates).toHaveLength(1);
+    expect(updates[0].sql).toContain('UPDATE reply_drafts SET reminder_messages = reminder_messages ||');
+    expect(updates[0].params).toEqual([ID, JSON.stringify([{ chatId: '111', messageId: 802 }])]);
+    expect(t.telegram.editMessages).not.toHaveBeenCalled();
+  });
+
+  it('asks nobody by name when Telegram did not say who tapped', async () => {
+    const t = setup();
+    await t.service.onTap(`rd:r:${ID}`, '111', { ...tap, by: null });
+    expect(t.telegram.askInReply).toHaveBeenCalledWith({ chatId: '111', messageId: 700 }, reworkQuestion(null), null);
+  });
+
+  it('«Переробити» asks nothing once the draft is closed, out of reworks, or tapped from a strange chat', async () => {
+    const cases: Array<[Parameters<typeof setup>[0], unknown]> = [
+      [{ found: row({ status: 'sent' }) }, { toast: tapToast.alreadySent }],
+      [{ found: row({ status: 'rework' }) }, { toast: tapToast.reworking }],
+      [{ found: row({ round: MAX_REWORKS }) }, { toast: feedbackAnswer.limit }],
+      [{ chats: ['999'] }, null],
+    ];
+    for (const [opts, outcome] of cases) {
+      const t = setup(opts);
+      expect(await t.service.onTap(`rd:r:${ID}`, '111', tap)).toEqual(outcome);
+      expect(t.telegram.askInReply).not.toHaveBeenCalled();
+    }
+  });
+
+  it('says how to reply by hand when the question could not be posted', async () => {
+    const t = setup();
+    t.telegram.askInReply.mockResolvedValueOnce(null);
     expect(await t.service.onTap(`rd:r:${ID}`, '111', tap)).toEqual({ toast: tapToast.howToRework });
     expect(t.queries.some((q) => q.sql.startsWith('UPDATE'))).toBe(false);
-    expect(await setup({ found: row({ status: 'sent' }) }).service.onTap(`rd:r:${ID}`, '111', tap)).toEqual({ toast: tapToast.alreadySent });
   });
 
   it("ignores a tap from a chat the draft's store didn't connect, and one it can't read", async () => {
