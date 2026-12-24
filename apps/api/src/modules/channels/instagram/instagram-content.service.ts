@@ -993,14 +993,14 @@ export class InstagramContentService {
     // ─── Stage 3: Vision verification ──────────────────────────────
     const customerDataUrl = await this.toBase64DataUrl(customerImageUrl);
     if (!customerDataUrl) {
-      this.logger.warn(`matchCustomerPhoto: could not download customer image url=${customerImageUrl.slice(0, 80)}…`);
+      this.logger.warn(`matchCustomerPhoto: could not download the customer's image (conv=${conversationTag})`);
       return null;
     }
     // Diagnostic — prod is rejecting vision matches at 0.98 confidence on
-    // image setups that succeed locally. Log image fingerprint + the full
-    // signed URL so the same bytes can be re-fetched from local within
-    // the ~24h Meta lookaside signature validity window. SHA-256 lets us
-    // confirm bit-identical bytes between local and prod fetch attempts.
+    // image setups that succeed locally. Log the image's fingerprint (never
+    // its signed URL: anyone with the link opens the customer's photo).
+    // SHA-256 lets us confirm bit-identical bytes between local and prod
+    // fetch attempts.
     {
       const semiIdx = customerDataUrl.indexOf(',');
       const mime = customerDataUrl.slice(5, customerDataUrl.indexOf(';'));
@@ -1015,7 +1015,7 @@ export class InstagramContentService {
       let assetId = 'unknown';
       try { assetId = new URL(customerImageUrl).searchParams.get('asset_id') ?? 'unknown'; } catch { /* keep unknown */ }
       this.logger.log(
-        `Customer photo: customer image fetched mime=${mime} base64Len=${b64Len} approxKB=${(approxBytes / 1024).toFixed(1)} sha256=${sha256.slice(0, 16)} asset_id=${assetId} url=${customerImageUrl}`,
+        `Customer photo: customer image fetched mime=${mime} base64Len=${b64Len} approxKB=${(approxBytes / 1024).toFixed(1)} sha256=${sha256.slice(0, 16)} asset_id=${assetId}`,
       );
     }
 
