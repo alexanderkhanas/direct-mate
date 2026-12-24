@@ -150,7 +150,8 @@ export class ConversationsService {
    * Save a message Instagram delivered (a customer's, or a manager's echo),
    * or nothing if its `mid` is already stored: Meta redelivers webhooks, and
    * the unique index on (tenant_id, external_message_id) makes the second copy
-   * a no-op. Returns the new row's id, or null for a duplicate.
+   * a no-op. Returns the new row's id, or null for a duplicate. One statement: a message is never kept half-way,
+   * with a redelivery then dropped as a duplicate.
    */
   async saveChannelMessage(
     conversationId: string,
@@ -162,10 +163,15 @@ export class ConversationsService {
   ): Promise<string | null> {
     const rows = returnedRows<{ id: string }>(
       await this.messageRepo.query(
-        `INSERT INTO messages (conversation_id, tenant_id, direction, role, text, external_message_id, attachments)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
-         ON CONFLICT DO NOTHING
-         RETURNING id`,
+        `WITH saved AS (
+           INSERT INTO messages (conversation_id, tenant_id, direction, role, text, external_message_id, attachments)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           ON CONFLICT DO NOTHING
+           RETURNING id
+         ), touched AS (
+           UPDATE conversations SET last_message_at = now(), updated_at = now() WHERE id = $1 AND EXISTS (SELECT 1 FROM saved)
+         )
+         SELECT id FROM saved`,
         [
           conversationId,
           tenantId,
@@ -177,9 +183,7 @@ export class ConversationsService {
         ],
       ),
     );
-    if (rows.length === 0) return null;
-    await this.conversationRepo.update(conversationId, { lastMessageAt: new Date() });
-    return rows[0].id;
+    return rows[0]?.id ?? null;
   }
 
   async findAll(

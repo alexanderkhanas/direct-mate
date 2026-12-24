@@ -1,4 +1,4 @@
-import { Logger, UnauthorizedException } from '@nestjs/common';
+import { Logger, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { InstagramController } from './instagram.controller';
 import { webhookSummary } from './webhook-summary';
 
@@ -60,10 +60,38 @@ describe('Instagram webhook log', () => {
   it("logs a failure's message, not the query parameters a database error carries", async () => {
     const { lines, service, post } = setup(true);
     service.handleWebhook.mockRejectedValue(Object.assign(new Error('duplicate key'), { parameters: ['Хочу записатись'] }));
-    await post();
-    await new Promise((r) => setImmediate(r));
+    await expect(post()).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(lines.join('\n')).toContain('Webhook not handled: duplicate key');
     for (const secret of SECRETS) expect(lines.join('\n')).not.toContain(secret);
+  });
+
+  it('has Meta resend what may be saved on a second try, and never what would fail the same way again', async () => {
+    const answerTo = async (err: unknown) => {
+      const { service, post } = setup(true);
+      service.handleWebhook.mockRejectedValue(err);
+      return post().then(
+        () => 200,
+        (e: { getStatus: () => number }) => e.getStatus(),
+      );
+    };
+    const db = (code: string) => Object.assign(new Error('db'), { code });
+    for (const err of [db('57P01'), db('08006'), db('53300'), db('ECONNREFUSED'), new Error('timeout exceeded when trying to connect')]) {
+      expect(await answerTo(err)).toBe(503);
+    }
+    for (const err of [db('22021'), db('23503'), db('42703'), new TypeError('entry is not iterable')]) expect(await answerTo(err)).toBe(200);
+  });
+
+  it('answers 503 when saving hangs, before Meta gives up on it', async () => {
+    const { service, post } = setup(true);
+    service.handleWebhook.mockReturnValue(new Promise(() => undefined));
+    jest.useFakeTimers();
+    try {
+      const answer = expect(post()).rejects.toBeInstanceOf(ServiceUnavailableException);
+      await jest.advanceTimersByTimeAsync(10_000);
+      await answer;
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('survives a body it does not know', () => {

@@ -8,13 +8,18 @@ import {
   Query,
   RawBodyRequest,
   Req,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 
 import { ApiTags } from '@nestjs/swagger';
 import { Request } from 'express';
 import { InstagramService } from './instagram.service';
+import { isPermanent } from './webhook-errors';
 import { webhookSummary } from './webhook-summary';
+
+/** How long the answer to Meta waits for the messages to be saved. It takes milliseconds unless the database is in trouble. */
+const SAVE_WAIT_MS = 10_000;
 
 @ApiTags('channels')
 @Controller('channels/instagram')
@@ -48,11 +53,21 @@ export class InstagramController {
 
     this.logger.log(`Webhook ${webhookSummary(body)}`);
 
-    // Fire-and-forget: acknowledge immediately, process async
-    this.instagramService.handleWebhook(body as any).catch((err) => {
+    // «Received» only once the messages are saved: Meta resends a delivery it got an error for, for hours, and never
+    // one it got a 200 for. Replies, copies and comments run on after the answer.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tooLong = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`not saved in ${SAVE_WAIT_MS / 1000} s`)), SAVE_WAIT_MS);
+    });
+    try {
+      await Promise.race([this.instagramService.handleWebhook(body as any), tooLong]);
+    } catch (err) {
       // The message and stack only: a database error object also carries the query's parameters, a DM's text among them.
       this.logger.error(`Webhook not handled: ${(err as Error).message}`, (err as Error).stack);
-    });
+      if (!isPermanent(err)) throw new ServiceUnavailableException('Not saved, send it again');
+    } finally {
+      clearTimeout(timer);
+    }
     return { received: true };
   }
 }

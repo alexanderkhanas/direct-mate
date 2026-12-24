@@ -260,6 +260,54 @@ describe('InstagramService intake', () => {
     expect(t.timerArms()).toBe(1);
   });
 
+  it('ends the webhook once the message is saved, before the photo is copied and the timer set', async () => {
+    const t = setup();
+    let copied: () => void = () => undefined;
+    t.media.attachmentFor.mockImplementation(
+      (_t, ref) => new Promise((resolve) => (copied = () => resolve({ ...ref, url: '/uploads/customer-media/t1/copy.jpg' }))),
+    );
+    await t.service.handleWebhook(inbound({ mid: 'p1', attachments: [{ type: 'image', payload: { url: 'https://cdn/p.jpg' } }] }));
+    expect(t.conversations.saveChannelMessage).toHaveBeenCalledTimes(1);
+    expect(t.timerArms()).toBe(0);
+
+    copied();
+    await t.settle();
+    expect(t.timerArms()).toBe(1);
+  });
+
+  it("fails the webhook when a message can't be saved, and keeps it when Meta sends it again", async () => {
+    const t = setup();
+    const down = Object.assign(new Error('terminating connection'), { code: '57P01' });
+    t.conversations.saveChannelMessage.mockRejectedValueOnce(down).mockRejectedValueOnce(down);
+    const delivery = inbound({ mid: 'm1', text: 'Привіт' });
+    await expect(t.service.handleWebhook(delivery)).rejects.toThrow('terminating connection');
+    await t.settle();
+    expect(t.timerArms()).toBe(0);
+
+    await t.service.handleWebhook(delivery);
+    await t.settle();
+    expect(t.timerArms()).toBe(1);
+  });
+
+  it("tries a save twice itself, and one message that can't be saved doesn't stop the sender's next", async () => {
+    const t = setup();
+    t.conversations.saveChannelMessage.mockRejectedValueOnce(Object.assign(new Error('duplicate key'), { code: '23505' }));
+    await t.service.handleWebhook(inbound({ mid: 'm1', text: 'Привіт' }));
+    await t.settle();
+    expect(t.timerArms()).toBe(1);
+
+    // Data the database will never take: given up, so Meta isn't asked for it for hours.
+    const bad = Object.assign(new Error('invalid byte sequence'), { code: '22021' });
+    t.conversations.saveChannelMessage.mockRejectedValueOnce(bad).mockRejectedValueOnce(bad);
+    await Promise.all([
+      t.service.handleWebhook(inbound({ mid: 'm2', text: 'погане' })),
+      t.service.handleWebhook(inbound({ mid: 'm3', text: 'Ще питання' })),
+    ]);
+    await t.settle();
+    expect(t.conversations.saveChannelMessage.mock.calls.map((c) => c[4])).toEqual(['m1', 'm1', 'm2', 'm2', 'm3']);
+    expect(t.timerArms()).toBe(2);
+  });
+
   it('copies a photo before arming the timer, and pushes the timer out for each message of a burst', async () => {
     const t = setup();
     await t.service.handleWebhook(inbound({ mid: 'p1', attachments: [{ type: 'image', payload: { url: 'https://cdn/p.jpg' } }] }));

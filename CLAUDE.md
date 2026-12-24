@@ -251,7 +251,11 @@ in (XXL ≡ 2XL), so one table may hold two size systems (trousers 42–58 and j
 ## Channels
 
 ### Instagram (`modules/channels/instagram/`)
-- **Webhook:** every POST must carry a valid `X-Hub-Signature-256` (Meta app secret); others get 401.
+- **Webhook:** every POST must carry a valid `X-Hub-Signature-256` (Meta app secret); others get 401. The answer waits
+  until the contacts' messages in it are saved (≤10 s): one that couldn't be saved is answered 503, so Meta resends the
+  delivery (for up to 36 h) and the `mid` drops what was saved; what would fail the same way again (`isPermanent`) gets a 200, as
+  a webhook that keeps failing loses its subscription. Per sender, `save` comes first and `afterSave` (username, copies, the
+  reply timer) runs behind it in the same order. Echoes and comments aren't waited for.
 - **Permissions** (`onboarding/direct-permissions.service.ts`, the only writer): `read_messages` (the history import
   and learning mode) and `reply_to_customers` (active mode, comment replies), independent of each other, each a
   timestamp (null = not allowed); every answer, a «no» too, goes to `direct_permission_events` with who and where

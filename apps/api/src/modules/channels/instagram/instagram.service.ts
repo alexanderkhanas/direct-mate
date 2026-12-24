@@ -13,6 +13,7 @@ import * as crypto from 'crypto';
 import { ConnectionType, ConversationStatus, MessageRole } from '@direct-mate/shared';
 import { ConversationsService } from '../../conversations/conversations.service';
 import { Conversation } from '../../conversations/entities/conversation.entity';
+import { Customer } from '../../conversations/entities/customer.entity';
 import type { MessageAttachment } from '../../conversations/entities/message.entity';
 import { TurnRunner, TurnRunResult } from '../../conversations/turn-runner.service';
 import { EngagementService } from '../../conversations/engagement/engagement.service';
@@ -29,11 +30,13 @@ import { LearningObserverService } from '../../screenshot-training/learning-obse
 import { TeamQuestionsService } from '../../team-questions/team-questions.service';
 import { CryptoService } from '../../../common/crypto.service';
 import { returnedRows } from '../../../common/db';
+import { withRetry } from '../../../common/retry';
 import { igAccountOf } from '../../integrations/ig-account';
 import { InstagramCommentService } from './instagram-comment.service';
 import { ReplyDraftsService } from '../../reply-drafts/reply-drafts.service';
 import { FollowUpsService } from '../../follow-ups/follow-ups.service';
 import { InstagramSender, SendStoppedError, splitForInstagram } from './instagram-sender.service';
+import { isPermanent } from './webhook-errors';
 
 interface MetaAttachment {
   type: string;
@@ -82,6 +85,27 @@ interface MetaMessagingEntry {
 interface MetaWebhookPayload {
   object: string;
   entry: MetaMessagingEntry[];
+}
+
+/** A contact's message as the webhook, or a fetch of it, gives it. */
+interface InboundMessage {
+  senderId: string;
+  recipientId: string;
+  mid: string;
+  text: string;
+  message?: MetaMessagingEvent['message'];
+}
+
+/** The same message once it is in the database, with what the work after the save needs. */
+interface SavedMessage {
+  connection: Connection;
+  settings: AgentStoreSettings;
+  customer: Customer;
+  conversation: Conversation;
+  messageId: string;
+  senderId: string;
+  text: string;
+  attachments: MessageAttachment[];
 }
 
 interface DueConversation {
@@ -157,7 +181,8 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
   /** Everything begun and not finished: a stop waits for it (`beforeApplicationShutdown`). */
   private readonly inFlight = new Set<Promise<unknown>>();
   private stopping = false;
-  /** Webhook messages from one sender are saved in arrival order, so a burst doesn't open two conversations. */
+  /** Per sender: messages being saved, and the work after the save (`intake`). */
+  private readonly saveQueues = new Map<string, Promise<void>>();
   private readonly intakeQueues = new Map<string, Promise<void>>();
   private lastPrune = 0;
 
@@ -255,10 +280,16 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
 
   // ─── Webhook ────────────────────────────────────────────────────
 
+  /**
+   * Ends once every message in the delivery is in the database, and throws when one couldn't be saved but may be on a
+   * second try: the controller then has Meta send the delivery again (what was saved is dropped by its `mid`).
+   * Everything else runs on in the background.
+   */
   async handleWebhook(payload: MetaWebhookPayload): Promise<void> {
     if (payload.object !== 'instagram') return;
 
-    for (const entry of payload.entry) {
+    const saves: Array<Promise<void>> = [];
+    for (const entry of payload.entry ?? []) {
       const entryId = entry.id ?? '';
 
       for (const messaging of entry.messaging ?? []) {
@@ -272,17 +303,21 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
         }
 
         if (message && messaging.sender && messaging.recipient) {
-          const senderId = messaging.sender.id;
-          const recipientId = messaging.recipient.id;
-          this.enqueueIntake(`${senderId}:${recipientId}`, () =>
-            this.ingest({ senderId, recipientId, mid: message.mid, text: message.text ?? '', message }),
+          saves.push(
+            this.intake({
+              senderId: messaging.sender.id,
+              recipientId: messaging.recipient.id,
+              mid: message.mid,
+              text: message.text ?? '',
+              message,
+            }),
           );
           continue;
         }
 
         // message_edit with num_edit=0 is a new message in dev mode (no text in payload)
         if (messaging.message_edit && messaging.message_edit.num_edit === 0) {
-          await this.ingestEditedMessage(entryId, messaging.message_edit.mid);
+          void this.track(this.ingestEditedMessage(entryId, messaging.message_edit.mid));
         }
       }
 
@@ -295,29 +330,54 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
         );
       }
     }
+
+    const failures = (await Promise.allSettled(saves)).flatMap((s) => (s.status === 'rejected' ? [s.reason as Error] : []));
+    for (const err of failures) {
+      this.logger.error(`A message wasn't saved (${isPermanent(err) ? 'given up' : 'Meta will resend it'}): ${err.message}`);
+    }
+    const worthResending = failures.find((err) => !isPermanent(err));
+    if (worthResending) throw worthResending;
   }
 
-  private enqueueIntake(key: string, task: () => Promise<void>): void {
-    const previous = this.intakeQueues.get(key) ?? Promise.resolve();
-    const next = previous
-      .then(task)
-      .catch((err) => this.logger.error(`Intake failed for ${key}: ${(err as Error).message}`))
+  /**
+   * Two queues per sender, both in arrival order, so a burst doesn't open two conversations. The first saves the
+   * message: the promise returned, which the answer to Meta waits for. The second does the rest (`afterSave`).
+   */
+  private intake(inbound: InboundMessage): Promise<void> {
+    const key = `${inbound.senderId}:${inbound.recipientId}`;
+    const saved = this.inTurn(this.saveQueues, key, () =>
+      withRetry(() => this.save(inbound), { label: 'instagram-save', maxAttempts: 2, baseDelayMs: 300 }),
+    );
+    this.inTurn(this.intakeQueues, key, async () => {
+      const message = await saved.catch(() => null);
+      if (message) await this.afterSave(message);
+    }).catch((err) => this.logger.error(`Intake failed for ${key}: ${(err as Error).message}`));
+    const result = saved.then(() => undefined);
+    // The webhook reports it; without this, one that stopped listening would leave the rejection unhandled.
+    result.catch(() => undefined);
+    return result;
+  }
+
+  /** Runs `task` once everything queued before it under this key has ended, however it ended. */
+  private inTurn<T>(queues: Map<string, Promise<void>>, key: string, task: () => Promise<T>): Promise<T> {
+    const work = (queues.get(key) ?? Promise.resolve()).then(task);
+    const ended: Promise<void> = work
+      .then(
+        () => undefined,
+        () => undefined,
+      )
       .finally(() => {
-        if (this.intakeQueues.get(key) === next) this.intakeQueues.delete(key);
+        if (queues.get(key) === ended) queues.delete(key);
       });
-    this.intakeQueues.set(key, next);
-    void this.track(next);
+    queues.set(key, ended);
+    void this.track(ended);
+    return work;
   }
 
   // ─── Intake ─────────────────────────────────────────────────────
 
-  private async ingest(params: {
-    senderId: string;
-    recipientId: string;
-    mid: string;
-    text: string;
-    message?: MetaMessagingEvent['message'];
-  }): Promise<void> {
+  /** Saves a contact's message, with only what that needs. Null when there is nothing to keep, or it is kept already. */
+  private async save(params: InboundMessage): Promise<SavedMessage | null> {
     const connection = await this.integrationsService.findByExternalAccountId(
       params.recipientId,
       ConnectionType.Instagram,
@@ -326,7 +386,7 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
       // Sender and recipient swapped means we are the sender: our own outbound message.
       const own = await this.integrationsService.findByExternalAccountId(params.senderId, ConnectionType.Instagram);
       if (!own) this.logger.warn(`No connected Instagram account for ${params.recipientId} — skipping`);
-      return;
+      return null;
     }
     const tenantId = connection.tenantId;
 
@@ -334,15 +394,14 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
     const settings = await this.storeSettings.load(tenantId);
     if (!keepsDirect(settings)) {
       this.logger.log(`DM to ${tenantId} not kept: the owner hasn't allowed reading or replying`);
-      return;
+      return null;
     }
 
     const attachments = await this.parseAttachments(tenantId, params.message);
     const text = params.text.trim();
-    if (!text && attachments.length === 0) return;
+    if (!text && attachments.length === 0) return null;
 
     const customer = await this.conversationsService.findOrCreateCustomer(tenantId, 'instagram', params.senderId);
-    if (!customer.username) await this.fetchProfile(connection, customer.id, params.senderId);
     const { conversation } = await this.conversationsService.findOrCreateConversation(
       tenantId,
       customer.id,
@@ -360,9 +419,18 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
     );
     if (!messageId) {
       this.logger.log(`Duplicate delivery of ${params.mid} dropped`);
-      return;
+      return null;
     }
+    return { connection, settings, customer, conversation, messageId, senderId: params.senderId, text, attachments };
+  }
 
+  /** What follows a saved message: the contact's name, copies of what it carries, and last the reply timer. */
+  private async afterSave(saved: SavedMessage): Promise<void> {
+    const { connection, settings, customer, conversation, messageId, text, attachments } = saved;
+    const tenantId = connection.tenantId;
+
+    // Before the timer: the agency's never-answer list goes by username.
+    if (!customer.username) await this.fetchProfile(connection, customer.id, saved.senderId);
     // A story, post or reel is copied in the background (a video takes seconds), and a voice message transcribed; the
     // turn waits for both in TurnRunner.
     this.contentMedia.startForMessage(tenantId, conversation.id, messageId, attachments);
@@ -523,9 +591,7 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
       const recipientId = data.to?.data?.[0]?.id;
       if (!data.message || !senderId || !recipientId) return;
       if (senderId === entryId || senderId === connection.externalAccountId) return; // our own message
-      this.enqueueIntake(`${senderId}:${recipientId}`, () =>
-        this.ingest({ senderId, recipientId, mid, text: data.message! }),
-      );
+      await this.intake({ senderId, recipientId, mid, text: data.message });
     } catch (err) {
       this.logger.error(`Error fetching message ${mid}: ${(err as Error).message}`);
     }
@@ -538,6 +604,8 @@ export class InstagramService implements OnModuleInit, OnModuleDestroy, BeforeAp
       if (!account) return;
       const res = await fetch(`${account.api}/${igUserId}?fields=username,name`, {
         headers: { Authorization: `Bearer ${account.token}` },
+        // The reply timer waits for this.
+        signal: AbortSignal.timeout(10_000),
       });
       if (!res.ok) return;
       const profile = (await res.json()) as { username?: string; name?: string };
