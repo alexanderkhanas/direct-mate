@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { returnedRows } from '../../common/db';
+import type { LeadChanges } from '../agent/agent.types';
 import type { LeadKind, LeadStatus } from './entities/lead-brief.entity';
+import { changesBetween, mergeChanges } from './lead-changes';
 
 /** Whose brief: tools and the runner always pass all three, so a brief can't cross stores or conversations. */
 export interface BriefScope {
@@ -64,6 +66,29 @@ interface BriefRow {
   submitted_at: Date | null;
   /** Not selected by the leads list, which doesn't need it. */
   skipped?: string[] | null;
+}
+
+interface OwedCardRow extends BriefRow {
+  tenant_id: string;
+  customer_id: string;
+  notified_at: Date | null;
+  telegram_messages: CardMessage[] | null;
+  card_changes: LeadChanges | null;
+  card_owed_since: Date;
+  token: string;
+}
+
+/** What the team is owed for a brief, taken for one try (`claimCard`). */
+export interface OwedCard {
+  brief: LeadBriefView;
+  tenantId: string;
+  customerId: string;
+  /** The card went out before: only what was added since (`changes`) is owed. */
+  posted: boolean;
+  messages: CardMessage[];
+  changes: LeadChanges | null;
+  owedSince: Date;
+  token: string;
 }
 
 const COLUMNS = `id, conversation_id, kind, status, services, answers, referral, contact_telegram, contact_phone,
@@ -151,11 +176,16 @@ export class LeadBriefService {
     return rows[0] ? viewOf(rows[0]) : null;
   }
 
-  /** Apply a change to the conversation's brief, creating it if needed. Writes in every mode, as the order draft does. */
+  /**
+   * Apply a change to the conversation's brief, creating it if needed. Writes in every mode, as the order draft does.
+   * What it adds to a brief the team really has (or is owed: a live turn submitted it) is owed to the team from the
+   * same transaction, whatever becomes of the turn.
+   */
   async update(scope: BriefScope, patch: BriefPatch): Promise<LeadBriefView> {
     return this.dataSource.transaction(async (m) => {
       const id = await this.lockOrCreate(m, scope);
-      const next = applyPatch(await this.load(m, id), patch);
+      const before = await this.load(m, id);
+      const next = applyPatch(before, patch);
       await m.query(
         `UPDATE lead_briefs
             SET kind = $2, services = $3, answers = $4::jsonb, referral = $5, contact_telegram = $6, contact_phone = $7,
@@ -177,42 +207,117 @@ export class LeadBriefService {
           next.skipped ?? [],
         ],
       );
-      return this.load(m, id);
+      const after = await this.load(m, id);
+      const changes = before.status === 'submitted' ? changesBetween(before, after) : null;
+      if (changes) await this.oweAddition(m, id, changes);
+      return after;
     });
   }
 
-  /** Hand a collecting brief to the team. Safe to repeat: false when it was already submitted (or isn't this store's). */
-  async submit(tenantId: string, briefId: string): Promise<boolean> {
+  /**
+   * Hand a collecting brief to the team. Safe to repeat: false when it was already submitted (or isn't this store's).
+   * `live`: its card is owed to the team's Telegram from the same statement. Never for a demo brief.
+   */
+  async submit(tenantId: string, briefId: string, { live }: { live: boolean }): Promise<boolean> {
     const rows = returnedRows<{ id: string }>(
       await this.dataSource.query(
-        `UPDATE lead_briefs SET status = 'submitted', submitted_at = now(), updated_at = now()
+        `UPDATE lead_briefs
+            SET status = 'submitted', submitted_at = now(), updated_at = now(),
+                card_due_at = CASE WHEN $3 THEN now() END, card_owed_since = CASE WHEN $3 THEN now() END
           WHERE id = $1 AND tenant_id = $2 AND status = 'collecting'
           RETURNING id`,
-        [briefId, tenantId],
+        [briefId, tenantId, live],
       ),
     );
     return rows.length > 0;
   }
 
-  /** Claim the team's card for this brief: true once, so a retried turn never sends it twice. */
-  async claimNotify(tenantId: string, briefId: string): Promise<boolean> {
+  // ─── What the team is owed (`LeadCardsService`) ────────────────
+
+  /** The conversation's briefs with something for the team to be sent now. */
+  async owedCardsIn(tenantId: string, conversationId: string): Promise<string[]> {
+    const rows: Array<{ id: string }> = await this.dataSource.query(
+      `SELECT id FROM lead_briefs WHERE tenant_id = $1 AND conversation_id = $2 AND card_due_at <= now()`,
+      [tenantId, conversationId],
+    );
+    return rows.map((r) => r.id);
+  }
+
+  /**
+   * Every store's, the longest due first. Not a store in learning mode: a draft turn there also writes to the brief,
+   * and nothing of learning mode reaches the team.
+   */
+  async owedCards(limit = 50): Promise<Array<{ id: string; tenantId: string }>> {
+    const rows: Array<{ id: string; tenant_id: string }> = await this.dataSource.query(
+      `SELECT b.id, b.tenant_id FROM lead_briefs b JOIN store_configs s ON s.tenant_id = b.tenant_id
+        WHERE b.card_due_at <= now() AND s.operating_mode <> 'learning'
+        ORDER BY b.card_due_at
+        LIMIT $1`,
+      [limit],
+    );
+    return rows.map((r) => ({ id: r.id, tenantId: r.tenant_id }));
+  }
+
+  /** Stops trying what has been owed for `hours`. `card_owed_since` stays, so a later addition is owed again. */
+  async giveUpCards(hours = 48): Promise<string[]> {
     const rows = returnedRows<{ id: string }>(
       await this.dataSource.query(
-        `UPDATE lead_briefs SET notified_at = now() WHERE id = $1 AND tenant_id = $2 AND notified_at IS NULL RETURNING id`,
-        [briefId, tenantId],
+        `UPDATE lead_briefs SET card_due_at = NULL
+          WHERE card_due_at IS NOT NULL AND card_owed_since <= now() - make_interval(hours => $1)
+          RETURNING id`,
+        [hours],
+      ),
+    );
+    return rows.map((r) => r.id);
+  }
+
+  /**
+   * One try at what a brief owes: null when nothing is due (sent, or being tried by someone else). The next try is set
+   * at once, 5 minutes on (30 after the first hour), so a process that dies in this one doesn't end it.
+   */
+  async claimCard(briefId: string): Promise<OwedCard | null> {
+    const [row] = returnedRows<OwedCardRow>(
+      await this.dataSource.query(
+        `UPDATE lead_briefs
+            SET card_due_at = now() + CASE WHEN card_owed_since < now() - interval '1 hour' THEN interval '30 minutes' ELSE interval '5 minutes' END
+          WHERE id = $1 AND status = 'submitted' AND card_due_at <= now()
+          RETURNING ${COLUMNS}, tenant_id, customer_id, notified_at, telegram_messages, card_changes, card_owed_since,
+                    card_due_at::text AS token`,
+        [briefId],
+      ),
+    );
+    if (!row) return null;
+    return {
+      brief: viewOf(row),
+      tenantId: row.tenant_id,
+      customerId: row.customer_id,
+      posted: row.notified_at !== null,
+      messages: Array.isArray(row.telegram_messages) ? row.telegram_messages : [],
+      changes: row.card_changes,
+      owedSince: row.card_owed_since,
+      token: row.token,
+    };
+  }
+
+  /** The card went out, and where, so later additions edit it. */
+  async cardPosted(briefId: string, messages: CardMessage[]): Promise<void> {
+    await this.dataSource.query(`UPDATE lead_briefs SET notified_at = now(), telegram_messages = $2::jsonb WHERE id = $1`, [
+      briefId,
+      JSON.stringify(messages),
+    ]);
+  }
+
+  /** The try claimed with `token` reached the team: nothing is owed. False when an addition came meanwhile: that is. */
+  async cardSettled(briefId: string, token: string): Promise<boolean> {
+    const rows = returnedRows<{ id: string }>(
+      await this.dataSource.query(
+        `UPDATE lead_briefs SET card_due_at = NULL, card_owed_since = NULL, card_changes = NULL
+          WHERE id = $1 AND card_due_at = $2::timestamptz
+          RETURNING id`,
+        [briefId, token],
       ),
     );
     return rows.length > 0;
-  }
-
-  /** Where the team's card went, so later additions edit it (`cardMessages`). */
-  async saveCardMessages(tenantId: string, briefId: string, messages: CardMessage[]): Promise<void> {
-    if (messages.length === 0) return;
-    await this.dataSource.query(`UPDATE lead_briefs SET telegram_messages = $3::jsonb WHERE id = $1 AND tenant_id = $2`, [
-      briefId,
-      tenantId,
-      JSON.stringify(messages),
-    ]);
   }
 
   /** The team's card for this brief in each chat; empty for a card sent before they were kept, or never sent. */
@@ -269,6 +374,25 @@ export class LeadBriefService {
   }
 
   // ─── internals ─────────────────────────────────────────────────
+
+  /**
+   * An addition to a submitted brief (its row is locked). Only one that went to a real team: its card was posted, or is
+   * still owed. A brief the simulator or a demo submitted has neither.
+   */
+  private async oweAddition(m: EntityManager, id: string, changes: LeadChanges): Promise<void> {
+    const [row]: Array<{ card_changes: LeadChanges | null }> = await m.query(
+      `SELECT card_changes FROM lead_briefs WHERE id = $1 AND (notified_at IS NOT NULL OR card_owed_since IS NOT NULL)`,
+      [id],
+    );
+    if (!row) return;
+    await m.query(
+      `UPDATE lead_briefs
+          SET card_changes = $2::jsonb, card_due_at = now(),
+              card_owed_since = CASE WHEN card_due_at IS NULL THEN now() ELSE COALESCE(card_owed_since, now()) END
+        WHERE id = $1`,
+      [id, JSON.stringify(mergeChanges(row.card_changes ? [row.card_changes, changes] : [changes]))],
+    );
+  }
 
   private async load(m: EntityManager, id: string): Promise<LeadBriefView> {
     const rows: BriefRow[] = await m.query(`SELECT ${COLUMNS} FROM lead_briefs WHERE id = $1`, [id]);

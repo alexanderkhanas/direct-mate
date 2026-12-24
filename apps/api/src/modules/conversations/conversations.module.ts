@@ -21,6 +21,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { TeamQuestionsModule } from '../team-questions/team-questions.module';
 import { ContactBackgroundsModule } from '../contact-backgrounds/contact-backgrounds.module';
 import { TurnRunner } from './turn-runner.service';
+import { LeadCardsService } from './lead-cards.service';
 import { HistoryBuilder } from './history.builder';
 import { MediaContextResolver } from './media-context.resolver';
 import { ReplyDraftsModule } from '../reply-drafts/reply-drafts.module';
@@ -58,6 +59,7 @@ import { NeverAnswerList } from './engagement/never-answer-list';
     ConversationsService,
     ConversationTracesService,
     TurnRunner,
+    LeadCardsService,
     HistoryBuilder,
     MediaContextResolver,
     EngagementService,

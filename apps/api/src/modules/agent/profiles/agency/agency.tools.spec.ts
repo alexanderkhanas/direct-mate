@@ -2,8 +2,8 @@ import { DEMO_AGENCY_CONFIG } from '../../../../scripts/seed/knowledge/demo-agen
 import { applyPatch, type BriefPatch, type LeadBriefView } from '../../../leads/lead-brief.service';
 import type { AskCheck, TellCheck } from '../../../team-questions/team-questions.service';
 import { asSchema } from 'ai';
+import { changesBetween } from '../../../leads/lead-changes';
 import {
-  changesBetween,
   describeBrief,
   leadCardParams,
   leadUpdateParams,

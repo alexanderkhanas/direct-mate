@@ -146,6 +146,11 @@ export default () => ({
   replyDrafts: {
     workerEnabled: process.env.REPLY_DRAFTS_WORKER_ENABLED !== 'false',
   },
+  // What a store's team should have got in Telegram and didn't (LeadCardsService: lead cards and additions to them): the
+  // 5-minute check that tries again. On for the API, the CLI scripts turn it off.
+  teamDelivery: {
+    workerEnabled: process.env.TEAM_DELIVERY_WORKER_ENABLED !== 'false',
+  },
   // A reminder to a lead who stopped answering the agent (FollowUpsService, stage 7): the 10-minute check that marks
   // conversations due one. On for the API, the CLI scripts turn it off.
   followUps: {

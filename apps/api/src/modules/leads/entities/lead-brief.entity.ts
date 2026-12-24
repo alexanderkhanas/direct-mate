@@ -1,4 +1,5 @@
 import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
+import type { LeadChanges } from '../../agent/agent.types';
 
 export type LeadKind = 'client' | 'job_seeker' | 'vendor';
 export type LeadStatus = 'collecting' | 'submitted' | 'expired';
@@ -74,7 +75,7 @@ export class LeadBrief {
   @Column({ type: 'timestamptz', nullable: true })
   submittedAt!: Date | null;
 
-  /** The team's card was claimed for sending (live only). */
+  /** The team's card went out (live only). On briefs from before December 2026: was about to. */
   @Column({ type: 'timestamptz', nullable: true })
   notifiedAt!: Date | null;
 
@@ -88,6 +89,18 @@ export class LeadBrief {
   /** The team's card in each chat, so what the lead adds later is edited into it (null: sent before, or never). */
   @Column({ type: 'jsonb', nullable: true })
   telegramMessages!: Array<{ chatId: string; messageId: number }> | null;
+
+  /** The card, or an addition to it, is owed to the team: when to try next (`LeadCardsService`). Never for a demo brief. */
+  @Column({ type: 'timestamptz', nullable: true })
+  cardDueAt!: Date | null;
+
+  /** Owed since then. Stays set on one given up after 48 hours. */
+  @Column({ type: 'timestamptz', nullable: true })
+  cardOwedSince!: Date | null;
+
+  /** What the contact added since the team's card was last right. */
+  @Column({ type: 'jsonb', nullable: true })
+  cardChanges!: LeadChanges | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;

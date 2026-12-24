@@ -75,10 +75,10 @@ const CLEAR_CHECKOUT = `
 export const CLEAR_BRIEFS = `
   UPDATE lead_briefs
      SET contact_telegram = NULL, contact_phone = NULL, contact_name = NULL, answers = '{}'::jsonb, summary = NULL,
-         preferred_call_time = NULL, updated_at = now()
+         preferred_call_time = NULL, card_changes = NULL, card_due_at = NULL, updated_at = now()
    WHERE conversation_id = $1 AND tenant_id = $2
      AND (contact_telegram IS NOT NULL OR contact_phone IS NOT NULL OR contact_name IS NOT NULL OR answers <> '{}'::jsonb
-          OR summary IS NOT NULL OR preferred_call_time IS NOT NULL)
+          OR summary IS NOT NULL OR preferred_call_time IS NOT NULL OR card_changes IS NOT NULL)
   RETURNING id`;
 
 /**

@@ -1,3 +1,4 @@
+import { LeadCardsService } from './lead-cards.service';
 import type { StagedEffect } from '../agent/agent.types';
 import { ConversationStatus } from '@direct-mate/shared';
 import { DEFAULT_HANDOFF_ANNOUNCE, TurnMode, TurnRunner } from './turn-runner.service';
@@ -64,8 +65,6 @@ function setup(opts: {
   focus?: unknown;
   /** `submit`: what committing a brief returns (or throws); `followUp`: a brief whose follow-up ping is claimed. */
   leads?: { submit?: boolean | Error; followUp?: LeadBriefView | null; card?: Array<{ chatId: string; messageId: number }> };
-  /** Whether editing the lead card and replying under it reached a chat. */
-  cardUpdated?: boolean;
   /** What the engagement rules decide (a profile with `engagement`); answered by the screen unless given. */
   engagement?: EngagementDecision;
   /** Rule 3's answer for the failure path: the agent has a message in the conversation. Defaults to `botReplied`. */
@@ -135,11 +134,8 @@ function setup(opts: {
   const telegram = {
     notifyHandoff: jest.fn(async (_params: Record<string, unknown>) => undefined),
     notifyNewOrder: jest.fn(async () => undefined),
-    notifyLead: jest.fn(async (_params: Record<string, unknown>) => [{ chatId: '111', messageId: 501 }]),
-    updateLeadCard: jest.fn(async (..._args: unknown[]) => opts.cardUpdated ?? true),
     leadAddedLine: jest.fn((_params: Record<string, unknown>) => 'ADDED'),
     leadCardMessage: jest.fn((_params: Record<string, unknown>, _opts?: { updatedAt?: string }) => 'CARD'),
-    notifyLeadUpdate: jest.fn(async (_params: Record<string, unknown>) => undefined),
     leadUpdateMessage: jest.fn((_params: Record<string, unknown>) => 'ADDITION'),
     notifyLeadWroteAgain: jest.fn(async (_params: Record<string, unknown>, _card?: unknown) => undefined),
     chatIdsFor: jest.fn(async (_tenantId: string) => opts.chats ?? ['111']),
@@ -157,12 +153,10 @@ function setup(opts: {
     }),
   };
   const leads = {
-    submit: jest.fn(async () => {
+    submit: jest.fn(async (_tenantId: string, _briefId: string, _opts: { live: boolean }) => {
       if (opts.leads?.submit instanceof Error) throw opts.leads.submit;
       return opts.leads?.submit ?? true;
     }),
-    claimNotify: jest.fn(async () => true),
-    saveCardMessages: jest.fn(async (..._args: unknown[]) => undefined),
     cardMessages: jest.fn(async (..._args: unknown[]) => opts.leads?.card ?? []),
     byId: jest.fn(async () => BRIEF),
     recordDetailsSent: jest.fn(async () => undefined),
@@ -221,6 +215,17 @@ function setup(opts: {
     settle: jest.fn(async (_id: string, _outcome: Record<string, unknown>) => undefined),
   };
 
+  const storeSettings = { load: async () => ({ ...SETTINGS, ...opts.settings }) };
+  const leadCards = new LeadCardsService(
+    dataSource as never,
+    leads as never,
+    storeSettings as never,
+    telegram as never,
+    {} as never,
+    { get: () => undefined } as never,
+  );
+  const syncCards = jest.spyOn(leadCards, 'syncConversation').mockResolvedValue(undefined);
+
   const runner = new TurnRunner(
     dataSource as never,
     conversations as never,
@@ -228,7 +233,7 @@ function setup(opts: {
     history as never,
     media as never,
     agent as never,
-    { load: async () => ({ ...SETTINGS, ...opts.settings }) } as never,
+    storeSettings as never,
     subscriptions as never,
     drafts as never,
     { triggerExternalSync: jest.fn() } as never,
@@ -243,13 +248,14 @@ function setup(opts: {
     teamQuestions as never,
     replyDrafts as never,
     followUps as never,
+    leadCards,
   );
   const run = (mode: TurnMode = 'demo', extra: Partial<Parameters<TurnRunner['run']>[0]> = {}) =>
     runner.run({ tenantId: 't1', conversationId: 'c1', mode, source: 'simulator_cli', ...extra });
   /** The delivery status each message was saved with. */
   const savedAs = () => (conversations.saveMessage.mock.calls as unknown[][]).map((call) => call[8]);
   const sendDraft = (draftId = 'd1') => runner.sendDraft({ tenantId: 't1', conversationId: 'c1', draftId, source: 'instagram' });
-  return { run, sendDraft, queries, saved, savedAs, conversations, agent, drafts, telegram, traces, subscriptions, contentMedia, voice, media, order, contentLinks, contentQuestions, leads, engagement, teamQuestions, replyDrafts, history, followUps };
+  return { run, sendDraft, queries, saved, savedAs, conversations, agent, drafts, telegram, traces, subscriptions, contentMedia, voice, media, order, contentLinks, contentQuestions, leads, engagement, teamQuestions, replyDrafts, history, followUps, syncCards };
 }
 
 describe('TurnRunner: evidence for content links', () => {
@@ -619,10 +625,9 @@ describe('TurnRunner: the agency profile', () => {
       agent: agentResult({ reply: 'Передала заявку команді.', effects: [{ type: 'submit_lead', briefId: 'b1' }] }),
     });
     const result = await t.run('demo');
-    expect(t.leads.submit).toHaveBeenCalledWith('t1', 'b1');
+    expect(t.leads.submit).toHaveBeenCalledWith('t1', 'b1', { live: false });
     expect(result.committed).toEqual({ orderId: null, paymentDetailsSent: false, leadBriefId: 'b1', leadCard: 'CARD' });
-    expect(t.telegram.notifyLead).not.toHaveBeenCalled();
-    expect(t.leads.claimNotify).not.toHaveBeenCalled();
+    expect(t.syncCards).not.toHaveBeenCalled();
     expect(result.messages.map((m) => m.kind)).toEqual(['reply']);
   });
 
@@ -679,7 +684,7 @@ describe('TurnRunner: the agency profile', () => {
     expect(demo.telegram.leadAddedLine).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: 'c1', answers: [expect.objectContaining({ value: 'продажі' }), expect.objectContaining({ value: 'до 25 тисяч' })] }),
     );
-    expect(demo.telegram.notifyLeadUpdate).not.toHaveBeenCalled();
+    expect(demo.syncCards).not.toHaveBeenCalled();
 
     const dry = setup({ settings: AGENCY, botReplied: true, agent: agentResult({ reply: 'Записала.', effects }) });
     expect((await dry.run('dry_run')).committed.leadUpdate).toBeUndefined();
@@ -687,22 +692,39 @@ describe('TurnRunner: the agency profile', () => {
   });
 
   describe('live', () => {
-    it('sends the team card once, when the brief was claimed, with «Не лід — не відповідати» under it', async () => {
+    it('leaves the card to the brief: submitted as owed to the team, sent right after the turn', async () => {
       const t = setup({
         settings: AGENCY,
         botReplied: true,
         agent: agentResult({ reply: 'Передала заявку команді.', effects: [{ type: 'submit_lead', briefId: 'b1' }] }),
       });
       const result = await t.run('live');
-      expect(t.leads.claimNotify).toHaveBeenCalledWith('t1', 'b1');
-      expect(t.telegram.notifyLead).toHaveBeenCalledWith(
-        expect.objectContaining({ tenantId: 't1', conversationId: 'c1', kind: 'client', customerName: 'Іван' }),
-        [{ text: 'Не лід — не відповідати', data: 'eg:m:u1' }],
-      );
-      expect(result.committed.leadCard).toBeUndefined();
-      // Where the card went is kept, so what the lead adds later is edited into it.
-      await new Promise((r) => setImmediate(r));
-      expect(t.leads.saveCardMessages).toHaveBeenCalledWith('t1', 'b1', [{ chatId: '111', messageId: 501 }]);
+      expect(t.leads.submit).toHaveBeenCalledWith('t1', 'b1', { live: true });
+      expect(t.syncCards).toHaveBeenCalledTimes(1);
+      expect(t.syncCards).toHaveBeenCalledWith('t1', 'c1', expect.objectContaining({ profile: 'agency' }));
+      expect(t.leads.submit.mock.invocationCallOrder[0]).toBeLessThan(t.syncCards.mock.invocationCallOrder[0]);
+      expect(result.committed).toEqual({ orderId: null, paymentDetailsSent: false, leadBriefId: 'b1' });
+    });
+
+    it('sends what the brief owes the team however the turn ended: silent, dropped or failed', async () => {
+      const ends: Array<[Parameters<typeof setup>[0], Record<string, unknown>?]> = [
+        [{ engagement: { answer: false, rule: 'screen', silentReason: 'screen_team' } as never }],
+        [{ agent: agentResult({ reply: null, silence: { reason: 'nothing_to_add' } } as never) }],
+        [{ agent: new Error('model down') }],
+        [{ stoppedMidTurn: true }],
+        [{}, { hold: true }],
+      ];
+      for (const [opts, extra] of ends) {
+        const t = setup({ settings: AGENCY, botReplied: true, ...opts });
+        await t.run('live', extra);
+        expect(t.syncCards).toHaveBeenCalledTimes(1);
+      }
+      // Nothing of a demo turn or a learning draft leaves, and a shop has no lead cards.
+      for (const [mode, settings] of [['demo', AGENCY], ['dry_run', AGENCY], ['live', {}]] as const) {
+        const t = setup({ settings, botReplied: true });
+        await t.run(mode);
+        expect(t.syncCards).not.toHaveBeenCalled();
+      }
     });
 
     it('tells the team once when a contact whose brief went to them writes again', async () => {
@@ -714,41 +736,6 @@ describe('TurnRunner: the agency profile', () => {
         expect.objectContaining({ tenantId: 't1', conversationId: 'c1', services: ['tiktok'] }),
         [],
       );
-    });
-
-    it('sends the team the addition on its own when the card has no kept messages, instead of returning it', async () => {
-      const effects = [{ type: 'lead_update' as const, briefId: 'b1', changes: { answers: { goal: 'продажі' } } }];
-      const t = setup({ settings: AGENCY, botReplied: true, agent: agentResult({ reply: 'Записала.', effects }) });
-      const result = await t.run('live');
-      await new Promise((r) => setImmediate(r));
-      expect(t.telegram.updateLeadCard).not.toHaveBeenCalled();
-      expect(t.telegram.notifyLeadUpdate).toHaveBeenCalledWith(expect.objectContaining({ tenantId: 't1', conversationId: 'c1' }));
-      expect(result.committed.leadUpdate).toBeUndefined();
-    });
-
-    it("edits the addition into the lead's card, with «Не лід» kept, and replies under it", async () => {
-      const card = [{ chatId: '111', messageId: 501 }];
-      const effects = [{ type: 'lead_update' as const, briefId: 'b1', changes: { answers: { goal: 'продажі' } } }];
-      const t = setup({ settings: AGENCY, botReplied: true, leads: { card }, agent: agentResult({ reply: 'Записала.', effects }) });
-      await t.run('live');
-      await new Promise((r) => setImmediate(r));
-      expect(t.leads.cardMessages).toHaveBeenCalledWith('t1', 'b1');
-      expect(t.telegram.leadCardMessage).toHaveBeenCalledWith(expect.objectContaining({ conversationId: 'c1' }), {
-        updatedAt: expect.stringMatching(/^\d\d:\d\d$/),
-      });
-      expect(t.telegram.updateLeadCard).toHaveBeenCalledWith(
-        card,
-        'CARD',
-        [{ text: 'Не лід — не відповідати', data: 'eg:m:u1' }],
-        expect.objectContaining({ answers: [expect.objectContaining({ value: 'продажі' })] }),
-      );
-      expect(t.telegram.notifyLeadUpdate).not.toHaveBeenCalled();
-
-      // The card is gone or its chat disconnected: the addition goes on its own.
-      const lost = setup({ settings: AGENCY, botReplied: true, leads: { card }, cardUpdated: false, agent: agentResult({ reply: 'Записала.', effects }) });
-      await lost.run('live');
-      await new Promise((r) => setImmediate(r));
-      expect(lost.telegram.notifyLeadUpdate).toHaveBeenCalledTimes(1);
     });
 
     it("answers the lead's card with «Лід написав знову» when its messages were kept", async () => {
@@ -911,7 +898,6 @@ describe('TurnRunner: engagement (stage 3a)', () => {
     const result = await t.run('live');
     expect(result).toMatchObject({ status: 'silent', silentReason: 'failed_before_reply', committed: { orderId: null, paymentDetailsSent: false } });
     expect(t.leads.recordDetailsSent).not.toHaveBeenCalled();
-    expect(t.telegram.notifyLead).not.toHaveBeenCalled();
     expect(t.engagement.noticeFailure).toHaveBeenCalledWith(expect.objectContaining({ reason: 'lead_failed' }));
   });
 });
@@ -1055,7 +1041,7 @@ describe('TurnRunner: asking the team (stage 3c)', () => {
       });
       const result = await t.run('demo');
       expect(result.status).toBe('silent');
-      expect(t.leads.submit).toHaveBeenCalledWith('t1', 'b1');
+      expect(t.leads.submit).toHaveBeenCalledWith('t1', 'b1', { live: false });
       expect(t.teamQuestions.tell).toHaveBeenCalled();
       expect(result.committed).toMatchObject({ leadBriefId: 'b1', leadCard: 'CARD', teamNotice: { note: 'Клієнт погодив монтаж.' } });
       expect(result.messages).toEqual([]);
@@ -1290,7 +1276,6 @@ describe('TurnRunner: hybrid mode, a reply held for approval (stage 6)', () => {
     expect(result).toMatchObject({ status: 'drafted', messages: [], handoff: null, draft: { id: 'd1', round: 0, card: 'card' } });
     expect(t.saved).toEqual([]);
     expect(t.leads.submit).not.toHaveBeenCalled();
-    expect(t.telegram.notifyLead).not.toHaveBeenCalled();
     expect(t.replyDrafts.create).toHaveBeenCalledWith(
       expect.objectContaining({
         tenantId: 't1',
@@ -1463,10 +1448,9 @@ describe('TurnRunner: hybrid mode, a reply held for approval (stage 6)', () => {
     });
     const result = await t.run('live', held());
     expect(result.status).toBe('drafted');
-    await new Promise((r) => setImmediate(r));
-    expect(t.telegram.notifyLeadUpdate).toHaveBeenCalledTimes(1);
+    expect(t.syncCards).toHaveBeenCalledTimes(1);
     const input = t.replyDrafts.create.mock.calls[0][0];
-    // The approved draft mustn't send the addition a second time; the lead itself still waits for the approval.
+    // The addition doesn't wait for the draft; the lead itself still waits for the approval.
     expect((input.outcome as { agentResult: AgentTurnResult }).agentResult.effects).toEqual([SUBMIT]);
     expect(input.extras).toEqual(['Разом із відповіддю команда отримає заявку.', 'Картку заявки вже оновлено тим, що додав контакт.']);
     expect(t.leads.submit).not.toHaveBeenCalled();
@@ -1502,7 +1486,8 @@ describe('TurnRunner.sendDraft: an approved draft goes out (stage 6)', () => {
     expect(result).toMatchObject({ status: 'replied', committed: { leadBriefId: 'b1', teamAnswersRelayed: [3] } });
     expect(result.messages.map((m) => m.text)).toEqual(['Вітаю! Передали вашу заявку команді.']);
     expect(t.saved.map((m) => m.text)).toEqual(['Вітаю! Передали вашу заявку команді.']);
-    expect(t.leads.submit).toHaveBeenCalledWith('t1', 'b1');
+    expect(t.leads.submit).toHaveBeenCalledWith('t1', 'b1', { live: true });
+    expect(t.syncCards).toHaveBeenCalledTimes(1);
     expect(t.teamQuestions.markRelayed).toHaveBeenCalledWith('t1', ['q3']);
     // The agent isn't run again, and its usage isn't counted twice: the draft's own trace holds it.
     expect(t.agent.runTurn).not.toHaveBeenCalled();
@@ -1575,7 +1560,6 @@ describe('TurnRunner.sendDraft: an approved draft goes out (stage 6)', () => {
     const result = await t.sendDraft();
     expect(result.status).toBe('replied');
     expect(result.committed.leadCard).toBe('CARD');
-    expect(t.telegram.notifyLead).not.toHaveBeenCalled();
     expect(t.replyDrafts.delivered).toHaveBeenCalledWith('t1', 'd1', 'sent');
   });
 });

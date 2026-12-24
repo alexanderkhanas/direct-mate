@@ -5,6 +5,7 @@ import { TelegramConnectToken } from './entities/telegram-connect-token.entity';
 import { StoreConfig } from '../engine/entities/store-config.entity';
 import { TelegramController } from './telegram.controller';
 import { TelegramService } from './telegram.service';
+import { TeamDeliveryAlerts } from './team-delivery-alerts.service';
 
 @Module({
   imports: [
@@ -12,7 +13,7 @@ import { TelegramService } from './telegram.service';
     ConfigModule,
   ],
   controllers: [TelegramController],
-  providers: [TelegramService],
-  exports: [TelegramService],
+  providers: [TelegramService, TeamDeliveryAlerts],
+  exports: [TelegramService, TeamDeliveryAlerts],
 })
 export class NotificationsModule {}

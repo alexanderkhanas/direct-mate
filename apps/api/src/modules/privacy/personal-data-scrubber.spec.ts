@@ -129,7 +129,7 @@ describe('PersonalDataScrubber', () => {
     await scrubber.run();
     expect(writes.find((w) => w.sql.startsWith('UPDATE messages'))?.params).toEqual(['m4', "Мій тг [ім'я], телефон [телефон]", null]);
     expect(writes.find((w) => w.sql.startsWith('UPDATE lead_briefs'))?.params).toEqual(['c1', 't1']);
-    for (const field of ['contact_telegram = NULL', 'contact_phone = NULL', 'contact_name = NULL', "answers = '{}'::jsonb", 'summary = NULL', 'preferred_call_time = NULL']) {
+    for (const field of ['contact_telegram = NULL', 'contact_phone = NULL', 'contact_name = NULL', "answers = '{}'::jsonb", 'summary = NULL', 'preferred_call_time = NULL', 'card_changes = NULL']) {
       expect(CLEAR_BRIEFS).toContain(field);
     }
     expect(CLEAR_BRIEFS).not.toMatch(/\b(kind|services|status|submitted_at)\s*=/);

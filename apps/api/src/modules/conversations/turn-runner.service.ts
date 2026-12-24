@@ -10,12 +10,6 @@ import { productsInReply } from '../agent/turn-products';
 import type { AgentHistoryEntry, AgentSilence, AgentTurnResult, LeadChanges, StagedEffect } from '../agent/agent.types';
 import { profileRunner } from '../agent/profiles/agent-profile';
 import {
-  leadCardParams,
-  leadUpdateParams,
-  type LeadCardParams,
-  type LeadUpdateParams,
-} from '../agent/profiles/agency/agency-brief';
-import {
   announcesAi,
   drawReplyDelaySeconds,
   findService,
@@ -34,13 +28,14 @@ import { ContentLinksService } from '../channels/instagram/content-links.service
 import { ContentQuestionsService } from '../channels/instagram/content-questions.service';
 import { TeamQuestionsService } from '../team-questions/team-questions.service';
 import { ReplyDraftsService, type ClaimedDraft, type CreatedDraft } from '../reply-drafts/reply-drafts.service';
-import { clockTime, extraLines } from '../reply-drafts/reply-drafts-text';
+import { extraLines } from '../reply-drafts/reply-drafts-text';
 import { FollowUpsService, type PendingFollowUp } from '../follow-ups/follow-ups.service';
 import { ConversationsService } from './conversations.service';
 import { ConversationTracesService } from './conversation-traces.service';
+import { LeadCardsService } from './lead-cards.service';
 import { HistoryBuilder } from './history.builder';
 import { MediaContextResolver, MediaReference } from './media-context.resolver';
-import { EngagementService, notALeadButton, type EngagementDecision } from './engagement/engagement.service';
+import { EngagementService, type EngagementDecision } from './engagement/engagement.service';
 import type { TraceSource } from './entities/conversation-trace.entity';
 import type { MessageAttachment } from './entities/message.entity';
 
@@ -272,6 +267,7 @@ export class TurnRunner {
     private readonly teamQuestions: TeamQuestionsService,
     private readonly replyDrafts: ReplyDraftsService,
     private readonly followUps: FollowUpsService,
+    private readonly leadCards: LeadCardsService,
   ) {}
 
   async run(input: TurnRunInput): Promise<TurnRunResult> {
@@ -515,6 +511,7 @@ export class TurnRunner {
       );
     } finally {
       await this.releaseLease(input.conversationId);
+      this.sendOwedCards(input.mode, input.tenantId, input.conversationId, settings);
     }
   }
 
@@ -779,27 +776,15 @@ export class TurnRunner {
       }
     }
 
-    // A lead goes to the team before anything says it went. Live sends the team's card; elsewhere it is returned.
+    // A lead goes to the team before anything says it went. Demo returns the team's card.
     for (const effect of effects) {
       if (effect.type !== 'submit_lead' || input.mode === 'dry_run') continue;
       try {
-        const submitted = await this.leads.submit(input.tenantId, effect.briefId);
+        // Live, the brief owes the team its card from here on: it goes out right after the turn (`LeadCardsService`).
+        const submitted = await this.leads.submit(input.tenantId, effect.briefId, { live: input.mode === 'live' });
         committed.leadBriefId = effect.briefId;
-        const card = submitted ? await this.leadCard(input.tenantId, effect.briefId, settings) : null;
-        if (card && input.mode === 'live') {
-          if (await this.leads.claimNotify(input.tenantId, effect.briefId)) {
-            // The team corrects engagement from the card: «Не лід — не відповідати» mutes the contact.
-            const buttons = runner?.engagement ? [notALeadButton(conversation.customer_id)] : undefined;
-            // Its messages are kept, so what the lead adds later is edited into this card (`commitLeadUpdates`).
-            const briefId = effect.briefId;
-            void this.telegram
-              .notifyLead(card, buttons)
-              .then((sent) => this.leads.saveCardMessages(input.tenantId, briefId, sent))
-              .catch((err) => this.logger.error(`Telegram lead card failed: ${err}`));
-          }
-        } else if (card) {
-          committed.leadCard = this.telegram.leadCardMessage(card);
-        }
+        const card = submitted && input.mode === 'demo' ? await this.leadCards.cardText(input.tenantId, effect.briefId, settings) : null;
+        if (card) committed.leadCard = card;
       } catch (err) {
         this.logger.error(`Submitting lead brief ${effect.briefId} failed: ${(err as Error).message}`);
         // The reply likely says the team has it; it doesn't, so a person takes over.
@@ -883,8 +868,7 @@ export class TurnRunner {
     if (handoff && COMMIT_FAILURES.has(handoff.reason) && (await this.failsSilently(input, conversation, settings, handoff))) {
       return this.silentFailure(input, conversation, history, startedAt, traceId, outcome, handoff);
     }
-    // What a lead added to a brief already with the team: one addition per brief per turn. Live sends it; demo returns it.
-    if (input.mode !== 'dry_run') await this.commitLeadUpdates(input, conversation, settings, effects, committed);
+    await this.previewLeadUpdates(input, conversation, settings, effects, committed);
     // A handoff the profile keeps silent (the agency's `complaint`, stage 3e): nothing goes to the contact, not the
     // agent's text, the welcome line, «що входить» or the announce line; a person answers. It is escalated, notified
     // and traced like any other handoff.
@@ -1013,45 +997,30 @@ export class TurnRunner {
   }
 
   /**
-   * «➕ Доповнення до заявки»: what `update_brief` added this turn to a brief already with the team, one addition per
-   * brief. Live sends it to the team; demo returns it in `committed.leadUpdate`.
+   * What `update_brief` added this turn to a brief already with the team, one addition per brief, as the team would see
+   * it. Demo only: live, the brief itself owes the team the addition (`LeadCardsService`), whatever becomes of the turn.
    */
-  private async commitLeadUpdates(
+  private async previewLeadUpdates(
     input: TurnRunInput,
     conversation: ConversationRow,
     settings: AgentStoreSettings | null,
     effects: StagedEffect[],
     committed: TurnRunResult['committed'],
   ): Promise<void> {
+    if (input.mode !== 'demo') return;
     const byBrief = new Map<string, LeadChanges[]>();
     for (const effect of effects) {
       if (effect.type === 'lead_update') byBrief.set(effect.briefId, [...(byBrief.get(effect.briefId) ?? []), effect.changes]);
     }
     for (const [briefId, changes] of byBrief) {
-      // The brief's kind: a job seeker's city is «Місто», not a store question with the same key.
-      const kind = (await this.leads.byId(input.tenantId, briefId).catch(() => null))?.kind;
-      const params = leadUpdateParams(changes, this.agencyConfig(settings), {
-        tenantId: input.tenantId,
-        conversationId: conversation.id,
-        customerName: await this.contactName(conversation.id),
-        kind,
-      });
-      if (input.mode === 'live') {
-        void this.sendLeadUpdate(input.tenantId, conversation, briefId, params, settings).catch((err) =>
-          this.logger.error(`Lead update for ${briefId} failed: ${err}`),
-        );
-      } else {
-        // What the team would see: the line under the card, and the card as it now reads.
-        const card = await this.leadCard(input.tenantId, briefId, settings).catch(() => null);
-        committed.leadUpdate = card
-          ? [
-              this.telegram.leadAddedLine(params),
-              '',
-              this.telegram.leadCardMessage(card, { updatedAt: this.clockNow(settings) }),
-            ].join('\n')
-          : this.telegram.leadUpdateMessage(params);
-      }
+      committed.leadUpdate = await this.leadCards.updateText(input.tenantId, conversation.id, briefId, changes, settings);
     }
+  }
+
+  /** What this conversation's briefs owe the team goes out now, not awaited (`LeadCardsService`). Never for a shop. */
+  private sendOwedCards(mode: TurnMode, tenantId: string, conversationId: string, settings: AgentStoreSettings | null): void {
+    if (mode !== 'live' || !settings || !profileRunner(settings.profile)?.leads) return;
+    void this.leadCards.syncConversation(tenantId, conversationId, settings);
   }
 
   /**
@@ -1059,9 +1028,8 @@ export class TurnRunner {
    * no message saved, no lead or note to the team sent. The trace is the turn's own (decision `draft`, the reply as
    * drafted). A rework whose draft the team dropped meanwhile keeps nothing.
    *
-   * One thing does go at once: what the contact added to a brief already with the team (`lead_update`). `update_brief`
-   * saved it when the tool ran, so the turn that reworks or replaces this draft sees no change and stages none: kept
-   * only in the draft, the addition would be lost with it. It is information for the team, not words for the contact.
+   * One thing does go at once: what the contact added to a brief already with the team. `update_brief` saved it, and
+   * owes it to the team, when the tool ran. It is information for the team, not words for the contact.
    */
   private async holdDraft(
     input: TurnRunInput,
@@ -1082,9 +1050,9 @@ export class TurnRunner {
   ): Promise<TurnRunResult> {
     const { reply } = outcome;
     const committed: TurnRunResult['committed'] = { orderId: null, paymentDetailsSent: false };
-    await this.commitLeadUpdates(input, conversation, settings, outcome.agentResult.effects, committed);
+    await this.previewLeadUpdates(input, conversation, settings, outcome.agentResult.effects, committed);
     const leadUpdated = outcome.agentResult.effects.some((e) => e.type === 'lead_update');
-    // Stored without the additions just sent, so the approved draft doesn't send them again.
+    // Stored without the additions, which don't wait for the draft.
     const agentResult: AgentTurnResult = {
       ...outcome.agentResult,
       effects: outcome.agentResult.effects.filter((e) => e.type !== 'lead_update'),
@@ -1232,6 +1200,7 @@ export class TurnRunner {
       });
     } finally {
       await this.releaseLease(input.conversationId);
+      if (turn) this.sendOwedCards(turn.mode, input.tenantId, input.conversationId, settings);
     }
   }
 
@@ -1386,63 +1355,6 @@ export class TurnRunner {
       .catch((err) => this.logger.error(`Telegram handoff notification failed: ${err}`));
   }
 
-  /** The store's agency config, or null when it can't be read (labels then fall back to keys). */
-  private agencyConfig(settings: AgentStoreSettings | null) {
-    const parsed = parseAgencyConfig(settings?.agencyConfig);
-    return parsed.ok ? parsed.config : null;
-  }
-
-  /** «Олена @olena.cafe»: the conversation's contact as the team knows them. */
-  private async contactName(conversationId: string): Promise<string> {
-    const [row]: Array<{ full_name: string | null; username: string | null }> = await this.dataSource.query(
-      `SELECT cu.full_name, cu.username FROM customers cu JOIN conversations c ON c.customer_id = cu.id WHERE c.id = $1`,
-      [conversationId],
-    );
-    return [row?.full_name, row?.username && `@${row.username}`].filter(Boolean).join(' ') || 'Контакт';
-  }
-
-  /**
-   * An addition to a brief already with the team: edited into its card (the whole brief again, «✏️ Оновлено о …» at
-   * the top, the same «Не лід» button) with a one-line reply under it. A card sent before its messages were kept, or one
-   * that reached no chat, gets «➕ Доповнення до заявки» on its own instead.
-   */
-  private async sendLeadUpdate(
-    tenantId: string,
-    conversation: ConversationRow,
-    briefId: string,
-    update: LeadUpdateParams,
-    settings: AgentStoreSettings | null,
-  ): Promise<void> {
-    const messages = await this.leads.cardMessages(tenantId, briefId);
-    const card = messages.length > 0 ? await this.leadCard(tenantId, briefId, settings) : null;
-    if (card) {
-      const buttons = profileRunner(settings?.profile)?.engagement ? [notALeadButton(conversation.customer_id)] : undefined;
-      const text = this.telegram.leadCardMessage(card, { updatedAt: this.clockNow(settings) });
-      if (await this.telegram.updateLeadCard(messages, text, buttons, update)) return;
-    }
-    await this.telegram.notifyLeadUpdate(update);
-  }
-
-  /** «14:32» in the store's time zone, for the team's cards. */
-  private clockNow(settings: AgentStoreSettings | null): string {
-    return clockTime(new Date(), settings?.timezone || 'Europe/Kyiv');
-  }
-
-  /** The team's card for a lead brief: service titles and question labels from the store's agency config. */
-  private async leadCard(
-    tenantId: string,
-    briefId: string,
-    settings: AgentStoreSettings | null,
-  ): Promise<LeadCardParams | null> {
-    const brief = await this.leads.byId(tenantId, briefId);
-    if (!brief) return null;
-    const parsed = parseAgencyConfig(settings?.agencyConfig);
-    return leadCardParams(brief, parsed.ok ? parsed.config : null, {
-      tenantId,
-      customerName: await this.contactName(brief.conversationId),
-    });
-  }
-
   /** «Лід написав знову», once per conversation, for a contact whose brief went to the team before this turn. */
   private async leadFollowUp(
     input: TurnRunInput,
@@ -1462,7 +1374,7 @@ export class TurnRunner {
       {
         tenantId: input.tenantId,
         conversationId: conversation.id,
-        customerName: await this.contactName(conversation.id),
+        customerName: await this.leadCards.contactName(conversation.id),
         lastMessage: trailingCustomerText(history),
         submittedAt: brief.submittedAt,
         services: brief.services.map((key) => (parsed.ok ? findService(parsed.config, key)?.title : undefined) ?? key),

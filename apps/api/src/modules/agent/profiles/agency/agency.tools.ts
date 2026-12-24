@@ -4,10 +4,10 @@ import type { AgentSilence, StagedEffect } from '../../agent.types';
 import { HANDOFF_TOOL, inOrder, serialQueue } from '../../tools';
 import type { ToolScope } from '../../tools/tool-deps';
 import type { BriefPatch, LeadBriefService } from '../../../leads/lead-brief.service';
+import { changesBetween } from '../../../leads/lead-changes';
 import type { TeamQuestionsService } from '../../../team-questions/team-questions.service';
 import {
   briefForModel,
-  changesBetween,
   labelFor,
   missingFor,
   nickInWords,

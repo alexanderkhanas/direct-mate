@@ -92,19 +92,42 @@ describe('LeadBriefService', () => {
     expect(JSON.parse(update.params[3] as string)).toEqual({ niche: 'йога', budget: '20 тисяч' });
   });
 
-  it('submits a collecting brief once: a second submit changes nothing', async () => {
+  it('submits a collecting brief once, its card owed to the team from the same statement when it is live', async () => {
     const first = setup(() => [[{ id: 'b1' }], 1]);
-    expect(await first.service.submit('t1', 'b1')).toBe(true);
+    expect(await first.service.submit('t1', 'b1', { live: true })).toBe(true);
     expect(first.statements[0].sql).toContain("WHERE id = $1 AND tenant_id = $2 AND status = 'collecting'");
+    expect(first.statements[0].sql).toContain('card_due_at = CASE WHEN $3 THEN now() END');
+    expect(first.statements[0].params).toEqual(['b1', 't1', true]);
     const again = setup(() => [[], 0]);
-    expect(await again.service.submit('t1', 'b1')).toBe(false);
+    expect(await again.service.submit('t1', 'b1', { live: false })).toBe(false);
   });
 
-  it('claims the team card and the follow-up ping once each', async () => {
-    const claim = setup(() => [[{ id: 'b1' }], 1]);
-    expect(await claim.service.claimNotify('t1', 'b1')).toBe(true);
-    expect(claim.statements[0].sql).toContain('notified_at IS NULL');
+  /** `update` on a submitted brief; `owed`: what the check for a brief with a real team returns. */
+  const adding = async (status: string, owed: Array<{ card_changes: unknown }>) => {
+    let written = false;
+    const t = setup((sql) => {
+      if (sql.includes('FOR UPDATE')) return [{ id: 'b1' }];
+      if (sql.includes('SET kind')) written = true;
+      if (sql.includes('SELECT card_changes')) return owed;
+      if (sql.includes('FROM lead_briefs WHERE id = $1')) return [{ ...ROW, status, answers: written ? { niche: 'йога', budget: '20 тисяч' } : ROW.answers }];
+      return [];
+    });
+    await t.service.update(SCOPE, { answers: { budget: '20 тисяч' } });
+    return t.statements.find((s) => s.sql.includes('SET card_changes'));
+  };
 
+  it("owes the team what an update adds to a brief they have, merged with what they don't have yet", async () => {
+    const owed = (await adding('submitted', [{ card_changes: { answers: { goal: 'продажі' } } }]))!;
+    expect(JSON.parse(owed.params[1] as string)).toEqual({ answers: { goal: 'продажі', budget: '20 тисяч' } });
+    expect(owed.sql).toContain('card_due_at = now()');
+  });
+
+  it('owes nothing for a brief still collecting, or one no real team has (the simulator, a demo)', async () => {
+    expect(await adding('collecting', [{ card_changes: null }])).toBeUndefined();
+    expect(await adding('submitted', [])).toBeUndefined();
+  });
+
+  it('claims the follow-up ping once', async () => {
     const before = new Date('2026-12-03T10:00:00Z');
     const follow = setup(() => [[{ ...ROW, status: 'submitted' }], 1]);
     expect((await follow.service.claimFollowUp(SCOPE, before))?.status).toBe('submitted');

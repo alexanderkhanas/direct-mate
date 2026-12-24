@@ -374,11 +374,11 @@ export class TelegramService implements OnApplicationBootstrap {
     }
   }
 
-  /** A message to the founder's chat (`PLATFORM_TELEGRAM_CHAT_ID`); does nothing when unset, never throws. */
-  async notifyPlatform(text: string): Promise<void> {
+  /** A message to the founder's chat (`PLATFORM_TELEGRAM_CHAT_ID`); does nothing when unset, never throws. Whether it went out. */
+  async notifyPlatform(text: string): Promise<boolean> {
     const chatId = this.config.get<string>('telegram.platformChatId');
-    if (!chatId) return;
-    await this.sendMessage(chatId, text);
+    if (!chatId) return false;
+    return (await this.sendMessage(chatId, text)) !== null;
   }
 
   /** Send once; never throws (logs the failure). The sent message's id, or null when nothing went out. */
@@ -893,11 +893,11 @@ export class TelegramService implements OnApplicationBootstrap {
   }
 
   /**
-   * The agency team's card for a submitted lead brief. The runner calls it only in live mode, with «Не лід — не
-   * відповідати» under it for a profile whose engagement the team corrects (`EngagementService`).
+   * The agency team's card for a submitted lead brief (`LeadCardsService`, live only), with «Не лід — не відповідати»
+   * under it for a profile whose engagement the team corrects (`EngagementService`). The messages that went out.
    */
-  async notifyLead(params: LeadCardParams, buttons?: TelegramButton[]): Promise<SentTelegramMessage[]> {
-    return this.postToTenant(params.tenantId, this.leadCardMessage(params), buttons ? [buttons] : undefined);
+  async notifyLead(params: LeadCardParams, buttons?: TelegramButton[], opts: { lateSince?: string } = {}): Promise<SentTelegramMessage[]> {
+    return this.postToTenant(params.tenantId, this.leadCardMessage(params, opts), buttons ? [buttons] : undefined);
   }
 
   /**
@@ -952,9 +952,10 @@ export class TelegramService implements OnApplicationBootstrap {
 
   /**
    * Plain text (no parse mode): the answers, contact and summary are the contact's words or the agent's reading of
-   * them. In demo mode the runner returns this text instead of sending it.
+   * them. In demo mode the runner returns this text instead of sending it. `lateSince`: when the brief was submitted,
+   * for a card that couldn't be sent then.
    */
-  leadCardMessage(params: LeadCardParams, opts: { updatedAt?: string } = {}): string {
+  leadCardMessage(params: LeadCardParams, opts: { updatedAt?: string; lateSince?: string } = {}): string {
     const adminBase = (this.config.get<string>('admin.baseUrl') ?? '').replace(/\/$/, '');
     const contact = [
       params.contact.telegram && `✈️ Telegram: ${params.contact.telegram}`,
@@ -963,6 +964,7 @@ export class TelegramService implements OnApplicationBootstrap {
     ].filter((line): line is string => !!line);
     return [
       ...(opts.updatedAt ? [`✏️ Оновлено о ${opts.updatedAt}`] : []),
+      ...(opts.lateSince ? [`⏰ Надіслано із запізненням: заявка від ${opts.lateSince}`] : []),
       LEAD_HEADERS[params.kind],
       `👤 ${[params.contact.name, params.customerName].filter(Boolean).join(' · ')}`,
       ...(params.services.length > 0 ? [`🎯 ${params.services.join(', ')}`] : []),
@@ -977,9 +979,9 @@ export class TelegramService implements OnApplicationBootstrap {
     ].join('\n');
   }
 
-  /** «➕ Доповнення до заявки»: what a lead added after their brief went to the team. Live only. */
-  async notifyLeadUpdate(params: LeadUpdateParams): Promise<void> {
-    await this.sendToAll(params.tenantId, this.leadUpdateMessage(params));
+  /** «➕ Доповнення до заявки»: what a lead added after their brief went to the team. Live only. Whether a chat got it. */
+  async notifyLeadUpdate(params: LeadUpdateParams): Promise<boolean> {
+    return (await this.postToTenant(params.tenantId, this.leadUpdateMessage(params))).length > 0;
   }
 
   /** Plain text, like the card: the answers are the contact's words. In demo mode the runner returns it instead. */
