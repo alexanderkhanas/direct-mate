@@ -1,3 +1,4 @@
+import { billing } from './billing';
 import shell from './setup/shell';
 import products from './setup/products';
 import notes from './setup/notes';
@@ -85,6 +86,9 @@ export const en = {
     passwords_mismatch: 'Passwords do not match',
     password_too_short: 'Password must be at least 8 characters',
   },
+
+  // Settings → Підписка
+  billing: billing.en,
 
   // Plan banner
   plan_banner: {
@@ -418,8 +422,6 @@ export const en = {
     delete_account_confirm_label: 'Type DELETE to confirm',
     delete_account_confirm: 'Permanently delete',
     delete_account_error: 'Failed to delete account. Please try again or contact support.',
-    payment_received: 'Payment received — thank you! The AI agent is answering customers.',
-    trial_not_started: 'Your free trial starts when you turn the AI agent on: 14 days or 200 conversations.',
     hours_title: "Managers' working hours",
     hours_desc: 'When the AI agent hands a conversation to a person, it tells the customer when to expect a reply. Kyiv time.',
     day_mon: 'Monday', day_tue: 'Tuesday', day_wed: 'Wednesday', day_thu: 'Thursday', day_fri: 'Friday', day_sat: 'Saturday', day_sun: 'Sunday',
@@ -431,18 +433,6 @@ export const en = {
     field_city: 'City',
     field_novaPoshtaBranch: 'Nova Poshta branch or parcel locker',
     field_paymentMethod: 'Payment method (on delivery or prepayment)',
-    subscription_title: 'Subscription',
-    trial_days_left: 'days left on trial',
-    trial_expired: 'Trial has expired',
-    trial_upgrade_hint: 'Upgrade to a paid plan to continue using DirectMate',
-    conversations_this_month: 'Conversations this month',
-    next_billing: 'Next billing date',
-    choose_plan: 'Choose a plan',
-    change_plan: 'Change plan',
-    upgrade_button: 'Upgrade',
-    cancel_subscription: 'Cancel subscription',
-    cancel_confirm: 'Are you sure you want to cancel? Your plan stays active until the end of the current period.',
-    cancel_success: 'Subscription cancelled. Active until end of current period.',
   },
 
   // Training (extended)

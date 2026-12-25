@@ -12,7 +12,8 @@ import {
   KnowledgeSection,
   SizingSection,
 } from '../components/settings/StoreSettingsSections';
-import { DeleteAccountSection, DirectPermissionsSection, OperatingModeSection, SubscriptionSection } from '../components/settings/GeneralSections';
+import { DeleteAccountSection, DirectPermissionsSection, OperatingModeSection } from '../components/settings/GeneralSections';
+import { SubscriptionSection } from '../components/settings/SubscriptionSection';
 import { SecuritySection } from '../components/settings/SecuritySection';
 import { AgencySettingsPage } from '../components/settings/agency/AgencySettingsPage';
 import { useAgentProfile, useStoreConfig } from '../lib/agentProfile';

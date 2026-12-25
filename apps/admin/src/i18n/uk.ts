@@ -1,3 +1,4 @@
+import { billing } from './billing';
 import shell from './setup/shell';
 import products from './setup/products';
 import notes from './setup/notes';
@@ -85,6 +86,9 @@ export const uk = {
     passwords_mismatch: 'Паролі не збігаються',
     password_too_short: 'Пароль має містити щонайменше 8 символів',
   },
+
+  // Settings → Підписка
+  billing: billing.uk,
 
   // Plan banner
   plan_banner: {
@@ -418,8 +422,6 @@ export const uk = {
     delete_account_confirm_label: 'Введіть DELETE для підтвердження',
     delete_account_confirm: 'Видалити назавжди',
     delete_account_error: 'Не вдалося видалити акаунт. Спробуйте ще раз або зверніться до підтримки.',
-    payment_received: 'Оплату отримано — дякуємо! AI-агент відповідає клієнтам.',
-    trial_not_started: 'Пробний період почнеться, коли ви увімкнете AI-агента: 14 днів або 200 розмов безкоштовно.',
     hours_title: 'Графік роботи менеджерів',
     hours_desc: 'Коли AI-агент передає розмову людині, він скаже клієнту, коли чекати відповіді. Час київський.',
     day_mon: 'Понеділок', day_tue: 'Вівторок', day_wed: 'Середа', day_thu: 'Четвер', day_fri: 'Пʼятниця', day_sat: 'Субота', day_sun: 'Неділя',
@@ -431,18 +433,6 @@ export const uk = {
     field_city: 'Місто',
     field_novaPoshtaBranch: 'Відділення або поштомат Нової Пошти',
     field_paymentMethod: 'Спосіб оплати (при отриманні чи передоплата)',
-    subscription_title: 'Підписка',
-    trial_days_left: 'днів залишилось',
-    trial_expired: 'Пробний період закінчився',
-    trial_upgrade_hint: 'Оберіть план щоб продовжити користуватись DirectMate',
-    conversations_this_month: 'Розмов цього місяця',
-    next_billing: 'Наступне списання',
-    choose_plan: 'Оберіть план',
-    change_plan: 'Змінити план',
-    upgrade_button: 'Обрати',
-    cancel_subscription: 'Скасувати підписку',
-    cancel_confirm: 'Ви впевнені? Підписка діятиме до кінця поточного періоду.',
-    cancel_success: 'Підписку скасовано. Активна до кінця поточного періоду.',
   },
 
   // Training (extended)

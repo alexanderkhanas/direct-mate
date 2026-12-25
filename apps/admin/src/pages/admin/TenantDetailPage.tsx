@@ -432,6 +432,64 @@ function SubscriptionManager({ tenantId }: { tenantId: string }) {
         </Button>
         {save.isSuccess && <span className="text-xs text-emerald-600">Saved</span>}
       </div>
+      <MonoBilling tenantId={tenantId} />
     </Card>
+  );
+}
+
+interface BillingInfo {
+  subscription: { planType: string; amount: number; status: string; paidUntil: string | null } | null;
+  payments: Array<{ amount: number; status: string; chargedAt: string; planType: string }>;
+}
+
+/** What Mono charges the store, and its payments. The form above doesn't touch Mono: only this button stops the charges. */
+function MonoBilling({ tenantId }: { tenantId: string }) {
+  const qc = useQueryClient();
+  const { data } = useQuery<BillingInfo>({
+    queryKey: ['admin-tenant-billing', tenantId],
+    queryFn: () => api.get(`/admin/tenants/${tenantId}/billing`).then((r) => r.data),
+  });
+  const cancel = useMutation({
+    mutationFn: () => api.post(`/admin/tenants/${tenantId}/billing/cancel`),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin-tenant-billing', tenantId] });
+      void qc.invalidateQueries({ queryKey: ['admin-tenants'] });
+    },
+  });
+  if (!data) return null;
+  const sub = data.subscription;
+  const uah = (kopiyky: number) => `${(kopiyky / 100).toLocaleString('en-US')} UAH`;
+  return (
+    <div className="mt-4 border-t border-gray-100 pt-3 text-xs text-gray-600">
+      <div className="flex items-center gap-3">
+        <span className="flex-1">
+          {sub
+            ? `Mono: ${sub.planType}, ${uah(sub.amount)} a month · ${sub.status}${sub.paidUntil ? ` · paid until ${new Date(sub.paidUntil).toLocaleDateString()}` : ''}`
+            : 'Mono: no subscription is being charged'}
+        </span>
+        {sub && (
+          <button
+            type="button"
+            disabled={cancel.isPending}
+            onClick={() => {
+              if (window.confirm('Stop charging this store? Its AI agent works to the end of the paid month.')) cancel.mutate();
+            }}
+            className="text-red-600 hover:underline disabled:opacity-50"
+          >
+            Cancel at Mono
+          </button>
+        )}
+      </div>
+      {cancel.isError && <p className="mt-1 text-red-600">Mono didn't cancel it. Try again, or cancel it in Mono's cabinet.</p>}
+      {data.payments.length > 0 && (
+        <ul className="mt-2 space-y-0.5 tabular-nums">
+          {data.payments.map((p) => (
+            <li key={`${p.planType}-${p.chargedAt}`}>
+              {new Date(p.chargedAt).toLocaleString()} · {p.planType} · {uah(p.amount)} · {p.status}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
