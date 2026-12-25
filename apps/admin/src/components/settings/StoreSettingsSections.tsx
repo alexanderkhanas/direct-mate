@@ -175,13 +175,6 @@ interface SizeRangeRow {
   weightMax: string;
 }
 
-/**
- * flow_config keys the form models. Everything else round-trips via the advanced editor, except `agency`: an
- * agency store's settings are saved whole from their own cards (and validated by the API), so this editor neither
- * shows nor sends them, and the API's merge keeps them.
- */
-const KNOWN_FLOW_KEYS = ['sizing', 'sizeChart', 'agency'];
-
 function sizeChartToRows(chart: unknown): SizeRangeRow[] {
   if (!chart || typeof chart !== 'object') return [];
   return Object.entries(chart as Record<string, any>).map(([size, r]) => ({
@@ -208,8 +201,11 @@ function rowsToSizeChart(rows: SizeRangeRow[]): Record<string, unknown> | undefi
   return Object.keys(chart).length > 0 ? chart : undefined;
 }
 
-/** `hideAdvanced`: no raw flow_config editor (the setup flow). */
-export function SizingSection({ hideAdvanced = false }: { hideAdvanced?: boolean } = {}) {
+/**
+ * The sizing keys of `flow_config`. The rest (`commentHandling`, `conversationIdleHours`, …) isn't sent, and the API's
+ * merge keeps it.
+ */
+export function SizingSection() {
   const { t } = useT();
   const qc = useQueryClient();
 
@@ -221,8 +217,6 @@ export function SizingSection({ hideAdvanced = false }: { hideAdvanced?: boolean
   const [advice, setAdvice] = useState<'recommend' | 'consult'>('recommend');
   const [askFirst, setAskFirst] = useState(false);
   const [sizeRows, setSizeRows] = useState<SizeRangeRow[]>([]);
-  const [advancedJson, setAdvancedJson] = useState('');
-  const [advancedError, setAdvancedError] = useState<string | null>(null);
 
   useEffect(() => {
     if (config) {
@@ -230,27 +224,12 @@ export function SizingSection({ hideAdvanced = false }: { hideAdvanced?: boolean
       setAdvice(fc.sizing?.advice === 'consult' ? 'consult' : 'recommend');
       setAskFirst(fc.sizing?.askMeasurementsFirst === true);
       setSizeRows(sizeChartToRows(fc.sizeChart));
-      // Keys the form doesn't model (commentHandling, conversationIdleHours, …) stay
-      // editable as raw JSON so a save can never silently drop them.
-      const rest = Object.fromEntries(
-        Object.entries(fc).filter(([k]) => !KNOWN_FLOW_KEYS.includes(k)),
-      );
-      setAdvancedJson(Object.keys(rest).length > 0 ? JSON.stringify(rest, null, 2) : '');
     }
   }, [config]);
 
   const save = useMutation({
     mutationFn: () => {
-      let advanced: Record<string, unknown> = {};
-      if (advancedJson.trim()) advanced = JSON.parse(advancedJson);
-      // A key DELETED from the advanced textarea has to be sent as an explicit
-      // null, or the merge on the API side just keeps the stored value and the
-      // deletion looks like it worked until the next reload.
       const storedFlow = (config?.flowConfig ?? {}) as Record<string, unknown>;
-      for (const k of Object.keys(storedFlow)) {
-        if (KNOWN_FLOW_KEYS.includes(k)) continue;
-        if (!(k in advanced)) advanced[k] = null;
-      }
       // `null`, never `undefined`, for a cleared value. The API shallow-merges
       // flowConfig (so a form that models a subset of the keys can't destroy
       // the rest), and `JSON.stringify` drops undefined — so an undefined here
@@ -259,7 +238,6 @@ export function SizingSection({ hideAdvanced = false }: { hideAdvanced?: boolean
       // documented clear signal and the API deletes the key.
       return api.patch('/engine/config', {
         flowConfig: {
-          ...advanced,
           // Keys this form doesn't show (e.g. `managerCheck`) stay as stored.
           sizing: { ...((storedFlow.sizing as Record<string, unknown> | undefined) ?? {}), advice, askMeasurementsFirst: askFirst },
           sizeChart: rowsToSizeChart(sizeRows) ?? null,
@@ -268,19 +246,6 @@ export function SizingSection({ hideAdvanced = false }: { hideAdvanced?: boolean
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['store-config'] }),
   });
-
-  const onSave = () => {
-    if (advancedJson.trim()) {
-      try {
-        JSON.parse(advancedJson);
-      } catch (e) {
-        setAdvancedError((e as Error).message);
-        return;
-      }
-    }
-    setAdvancedError(null);
-    save.mutate();
-  };
 
   const updateRow = (i: number, patch: Partial<SizeRangeRow>) =>
     setSizeRows(rows => rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
@@ -390,28 +355,10 @@ export function SizingSection({ hideAdvanced = false }: { hideAdvanced?: boolean
             {t('settings_ext.size_chart_add_row')}
           </Button>
         </div>
-
-        {/* Advanced: any flow_config key the form above doesn't model */}
-        {!hideAdvanced && (
-          <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1.5">{t('settings_ext.advanced_config')}</label>
-            <p className="text-xs text-gray-400 mb-2">{t('settings_ext.advanced_config_desc')}</p>
-            <Textarea
-              value={advancedJson}
-              onChange={e => setAdvancedJson(e.target.value)}
-              rows={advancedJson ? 8 : 3}
-              placeholder="{}"
-              className="font-mono text-xs"
-            />
-            {advancedError && (
-              <p className="text-xs text-red-600 mt-1">{advancedError}</p>
-            )}
-          </div>
-        )}
       </div>
 
       <div className="flex items-center gap-3 mt-4">
-        <Button onClick={onSave} loading={save.isPending} size="sm">
+        <Button onClick={() => save.mutate()} loading={save.isPending} size="sm">
           {t('common.save')}
         </Button>
         {save.isSuccess && <span className="text-xs text-emerald-600">{t('settings.saved')}</span>}

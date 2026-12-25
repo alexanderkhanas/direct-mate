@@ -395,8 +395,6 @@ export const en = {
     sizing_consult: 'Collect measurements, a manager advises',
     sizing_advice_desc: 'Recommend uses the size ranges below. Choose manager advice if your sizing is unusual.',
     ask_measurements_first: 'Ask height and weight before suggesting clothes',
-    advanced_config: 'Advanced settings',
-    advanced_config_desc: 'Other conversation settings, as JSON. Saved as-is; edit carefully.',
     configure_subtitle: 'Configure AI behavior and handoff rules',
     brand_tone_placeholder: 'e.g. Warm, concise, friendly manager. Never invent facts about stock or pricing.',
     size_chart_ranges: 'Size ranges (height / weight)',

@@ -225,9 +225,9 @@ product). Kept in that order so the long prefix stays cacheable.
 | Sizing: `recommend` or `consult`, ask measurements first | `flow_config.sizing` | Settings → Sizes |
 | Offer a manager's check with a recommended size (default on) | `flow_config.sizing.managerCheck` | — (SQL) |
 | Height/weight → size ranges | `flow_config.sizeChart` | Settings → Sizes |
-| Conversation idle cut-off (default 24h) | `flow_config.conversationIdleHours` | advanced JSON |
-| Comment answering on/off, public reply copy | `flow_config.commentHandling` | advanced JSON |
-| Instagram history read at setup (default 30 conversations × 30 messages) | `flow_config.historyImport` | advanced JSON |
+| Conversation idle cut-off (default 24h) | `flow_config.conversationIdleHours` | — (SQL) |
+| Comment answering on/off, public reply copy | `flow_config.commentHandling` | — (SQL) |
+| Instagram history read at setup (default 30 conversations × 30 messages) | `flow_config.historyImport` | — (SQL) |
 | Brand tone, manager examples | `tenant_settings.brand_tone_prompt`, `manager_examples` | Settings |
 | Model override for one store | `tenant_settings.ai_settings.model` | — |
 | Two-factor sign-in required for the store's users | `tenant_settings.require_two_factor` | — (SQL) |
