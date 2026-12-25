@@ -287,7 +287,7 @@ What *is* enforced:
 | **Encrypted** (AES-256-GCM, `ENCRYPTION_KEY`) | `connections.access_token_encrypted`, `refresh_token_encrypted` |
 | **Hashed** | `users.password_hash` (bcrypt cost 10) |
 | **Plaintext in DB** | `telegram_connect_tokens.token` (single-use, 10 min), Telegram chat ids, **all conversation content** (`messages.text`, `raw_payload`), customer PII (`checkout_customer_info`), `conversation_traces` (full classifier I/O + memory snapshots) |
-| **Plaintext in env** | `JWT_SECRET`, `INTERNAL_API_KEY`, `META_APP_SECRET`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `TELEGRAM_BOT_TOKEN`, `MONO_MERCHANT_TOKEN`, `REPLICATE_API_TOKEN`, `ENCRYPTION_KEY` |
+| **Plaintext in env** | `JWT_SECRET`, `INTERNAL_API_KEY`, `META_APP_SECRET`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `TELEGRAM_BOT_TOKEN`, `MONO_PLATA_API_KEY`, `REPLICATE_API_TOKEN`, `ENCRYPTION_KEY` |
 
 ⚠️ **`ENCRYPTION_KEY` is not in the Joi schema.** The guard is the `CryptoService` constructor, which
 throws `InternalServerErrorException` at DI time if the key is not exactly 64 hex chars — a boot failure,

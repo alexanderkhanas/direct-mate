@@ -204,8 +204,14 @@ export default () => ({
     // «Налаштуйте за мене» opens t.me/<this>?text=… with the message filled in.
     telegramUsername: process.env.SUPPORT_TELEGRAM_USERNAME ?? '',
   },
+  // plata by mono (BillingService). Outside production only the test key is read, so a click on a developer's computer
+  // can never charge a real card. The test key is a personal token from https://api.monobank.ua/.
   mono: {
-    merchantToken: process.env.MONO_MERCHANT_TOKEN ?? '',
+    apiKey: (process.env.NODE_ENV === 'production' ? process.env.MONO_PLATA_API_KEY : process.env.MONO_PLATA_TEST_API_KEY)?.trim() ?? '',
+  },
+  // The hourly check of stores' payments at Mono. On for the API, the CLI scripts turn it off.
+  billing: {
+    workerEnabled: process.env.BILLING_WORKER_ENABLED !== 'false',
   },
   demo: {
     /** The public demo routes: off unless switched on (`DemoEnabledGuard`). */

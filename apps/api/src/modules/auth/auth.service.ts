@@ -20,6 +20,7 @@ import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { JwtPayload } from '../../common/decorators/current-user.decorator';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import { BillingService } from '../subscriptions/billing.service';
 import { TelegramService } from '../notifications/telegram.service';
 import { DEFAULT_BRAND_TONE, defaultWelcomeLine } from '../onboarding/store-defaults';
 import { SessionsService } from './sessions.service';
@@ -92,6 +93,7 @@ export class AuthService {
     private readonly sessions: SessionsService,
     private readonly mail: MailService,
     private readonly config: ConfigService,
+    private readonly billing: BillingService,
   ) {}
 
   async login(dto: LoginDto): Promise<LoginResult> {
@@ -239,6 +241,8 @@ export class AuthService {
       throw new UnauthorizedException('Only the account owner can delete the account');
     }
 
+    // Throws when Mono doesn't confirm it: a deleted store must not go on being charged.
+    await this.billing.closeForDeletion(tenantId);
     await this.dataSource.transaction(async (manager) => {
       await manager.delete(Tenant, { id: tenantId });
     });

@@ -25,7 +25,6 @@ function setup(plan: Plan | null, opts: { trialConversations?: number } = {}) {
     planRepo as never,
     usageRepo as never,
     {} as never,
-    {} as never,
     config as never,
     telegram as never,
   );
@@ -124,7 +123,7 @@ describe('SubscriptionsService — plans for the website', () => {
   const withConfigs = (configs: Plan[]) => {
     const configRepo = { find: jest.fn(async () => configs) };
     const none = {} as never;
-    return { configRepo, service: new SubscriptionsService(none, none, configRepo as never, none, none, none) };
+    return { configRepo, service: new SubscriptionsService(none, none, configRepo as never, none, none) };
   };
 
   it('gives the plans on sale with the price in hryvnias', async () => {

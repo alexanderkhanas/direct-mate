@@ -18,6 +18,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser, JwtPayload } from '../../common/decorators/current-user.decorator';
 import { AdminService } from './admin.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import { BillingService } from '../subscriptions/billing.service';
 import { StoreConfigService } from '../engine/store-config.service';
 
 const IMPERSONATION_SECONDS = 2 * 3600;
@@ -29,6 +30,7 @@ export class AdminController {
   constructor(
     private readonly adminService: AdminService,
     private readonly subscriptionsService: SubscriptionsService,
+    private readonly billing: BillingService,
     private readonly jwtService: JwtService,
     private readonly storeConfig: StoreConfigService,
   ) {}
@@ -103,7 +105,22 @@ export class AdminController {
     @Param('id') tenantId: string,
     @Body() body: { planType?: string; status?: string; conversationLimit?: number | null },
   ) {
-    return this.adminService.updateSubscription(tenantId, body);
+    const plan = await this.adminService.updateSubscription(tenantId, body);
+    this.subscriptionsService.invalidateCache(tenantId);
+    return plan;
+  }
+
+  /** What Mono charges the store, and its payments. */
+  @Get('tenants/:id/billing')
+  getBilling(@Param('id', ParseUUIDPipe) tenantId: string) {
+    return this.billing.view(tenantId);
+  }
+
+  /** Stops the charges, as the owner's «Скасувати підписку» does. */
+  @Post('tenants/:id/billing/cancel')
+  async cancelBilling(@Param('id', ParseUUIDPipe) tenantId: string) {
+    await this.billing.cancel(tenantId);
+    return { ok: true };
   }
 
   // ─── Plan config management ────────────────────────────────────

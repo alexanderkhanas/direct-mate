@@ -76,6 +76,8 @@ services:
       # Email (the password reset) through Resend. Without a key nothing is sent.
       MAIL_API_KEY: ${MAIL_API_KEY:-}
       MAIL_FROM: ${MAIL_FROM:-DirectMate <no-reply@directmate.app>}
+      # Stores' payments (plata by mono). Without the key plans are shown but can't be paid for.
+      MONO_PLATA_API_KEY: ${MONO_PLATA_API_KEY:-}
       # The public demo (/demo/message, paid model calls): off while the widget is on no page.
       DEMO_ENABLED: ${DEMO_ENABLED:-false}
       DEMO_DEBOUNCE_MS: ${DEMO_DEBOUNCE_MS:-1500}

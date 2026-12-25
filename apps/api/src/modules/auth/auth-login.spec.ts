@@ -53,6 +53,7 @@ function setup(opts: { state?: Partial<UserSecurityState>; lockedUntil?: Date | 
     sessions as never,
     {} as never,
     {} as never,
+    {} as never,
   );
   return { service, jwt, sql, twoFactor };
 }

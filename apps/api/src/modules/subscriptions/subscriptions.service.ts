@@ -6,7 +6,7 @@ import { Cron } from '@nestjs/schedule';
 import { SubscriptionPlan } from './entities/subscription-plan.entity';
 import { SubscriptionUsage } from './entities/subscription-usage.entity';
 import { SubscriptionPlanConfig } from './entities/subscription-plan-config.entity';
-import { MonoPaymentService } from './mono-payment.service';
+import { paidPlanActive } from './billing-state';
 import { TelegramService } from '../notifications/telegram.service';
 
 export const TRIAL_DAYS = 14;
@@ -57,7 +57,6 @@ export class SubscriptionsService {
     private readonly usageRepo: Repository<SubscriptionUsage>,
     @InjectRepository(SubscriptionPlanConfig)
     private readonly configRepo: Repository<SubscriptionPlanConfig>,
-    private readonly monoService: MonoPaymentService,
     private readonly config: ConfigService,
     private readonly telegram: TelegramService,
   ) {}
@@ -210,10 +209,10 @@ export class SubscriptionsService {
     }
 
     const now = new Date();
-    const gracePeriodMs = 3 * 24 * 60 * 60 * 1000;
     const active =
-      (plan.status === 'active' && (plan.planType !== 'trial' || plan.trialEndsAt! > now)) ||
-      (plan.status === 'past_due' && plan.currentPeriodEnd! > new Date(now.getTime() - gracePeriodMs));
+      plan.planType === 'trial'
+        ? plan.status === 'active' && !!plan.trialEndsAt && plan.trialEndsAt > now
+        : paidPlanActive(plan.status, plan.currentPeriodEnd, now);
 
     this.activePlanCache.set(tenantId, { active, expiresAt: Date.now() + 5 * 60 * 1000 });
     return active;
@@ -310,108 +309,6 @@ export class SubscriptionsService {
     return this.usageRepo.findOne({
       where: { tenantId, periodStart: periodStart as any },
     });
-  }
-
-  // ─── Upgrade flow ────────────────────────────────────────────────
-
-  async createUpgradeSubscription(tenantId: string, planType: string): Promise<{ pageUrl: string }> {
-    const planConfig = await this.configRepo.findOne({ where: { planType, isActive: true } });
-    if (!planConfig) throw new Error(`Unknown or inactive plan type: ${planType}`);
-    const price = planConfig.price;
-
-    const baseUrl = this.config.get<string>('app.baseUrl') ?? 'http://localhost:3000';
-    const adminUrl = this.config.get<string>('app.adminUrl') ?? 'http://localhost:5173';
-
-    const result = await this.monoService.createSubscription({
-      amount: price,
-      interval: '1m',
-      redirectUrl: `${adminUrl}/settings?subscription=success`,
-      chargeWebhookUrl: `${baseUrl}/subscriptions/webhook/charge`,
-      statusWebhookUrl: `${baseUrl}/subscriptions/webhook/status`,
-    });
-
-    // Store subscription ID for tracking
-    await this.planRepo.update(
-      { tenantId },
-      {
-        monoSubscriptionId: result.subscriptionId,
-        amount: price,
-      } as any,
-    );
-
-    return { pageUrl: result.pageUrl };
-  }
-
-  // ─── Webhook handlers ────────────────────────────────────────────
-
-  async handleChargeWebhook(payload: Record<string, unknown>): Promise<void> {
-    const subscriptionId = payload.subscriptionId as string;
-    const status = payload.status as string;
-
-    const plan = await this.planRepo.findOne({ where: { monoSubscriptionId: subscriptionId } });
-    if (!plan) {
-      this.logger.warn(`Webhook for unknown subscription: ${subscriptionId}`);
-      return;
-    }
-
-    if (status === 'success') {
-      const now = new Date();
-      plan.status = 'active';
-      plan.currentPeriodStart = now;
-      plan.currentPeriodEnd = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-
-      // Activate paid plan if still on trial
-      if (plan.planType === 'trial') {
-        const matchedConfig = await this.configRepo.findOne({ where: { price: plan.amount! } });
-        if (matchedConfig) {
-          plan.planType = matchedConfig.planType;
-          plan.conversationLimit = matchedConfig.conversationLimit;
-        } else {
-          plan.planType = 'starter';
-          plan.conversationLimit = 1000;
-        }
-      }
-
-      await this.planRepo.save(plan);
-      this.invalidateCache(plan.tenantId);
-      this.logger.log(`Charge success for tenant ${plan.tenantId}, plan ${plan.planType}`);
-    } else if (status === 'failure' || status === 'expired') {
-      plan.status = 'past_due';
-      await this.planRepo.save(plan);
-      this.invalidateCache(plan.tenantId);
-      this.logger.warn(`Charge failed for tenant ${plan.tenantId}: ${status}`);
-    }
-  }
-
-  async handleStatusWebhook(payload: Record<string, unknown>): Promise<void> {
-    const subscriptionId = payload.subscriptionId as string;
-    const status = payload.status as string;
-
-    const plan = await this.planRepo.findOne({ where: { monoSubscriptionId: subscriptionId } });
-    if (!plan) {
-      this.logger.warn(`Status webhook for unknown subscription: ${subscriptionId}`);
-      return;
-    }
-
-    this.logger.log(`Subscription status change: ${subscriptionId} → ${status}`);
-
-    if (status === 'deactivated' || status === 'cancelled') {
-      plan.status = 'cancelled';
-      await this.planRepo.save(plan);
-      this.invalidateCache(plan.tenantId);
-    }
-  }
-
-  // ─── Cancel ──────────────────────────────────────────────────────
-
-  async cancelPlan(tenantId: string): Promise<void> {
-    const plan = await this.planRepo.findOne({ where: { tenantId } });
-    if (!plan) return;
-
-    plan.status = 'cancelled';
-    await this.planRepo.save(plan);
-    this.invalidateCache(tenantId);
-    this.logger.log(`Plan cancelled for tenant ${tenantId}, active until ${plan.currentPeriodEnd}`);
   }
 
   // ─── Trial expiry cron ───────────────────────────────────────────

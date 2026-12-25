@@ -224,6 +224,8 @@ export class AdminService {
     }
     if (updates.planType !== undefined) plan.planType = updates.planType;
     if (updates.status !== undefined) plan.status = updates.status;
+    // Switched on by hand after its paid month ended: runs until changed, not until a date already past.
+    if (updates.status === 'active' && plan.currentPeriodEnd && plan.currentPeriodEnd < new Date()) plan.currentPeriodEnd = null;
     if (updates.conversationLimit !== undefined) plan.conversationLimit = updates.conversationLimit;
     return this.planRepo.save(plan);
   }

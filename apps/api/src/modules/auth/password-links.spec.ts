@@ -106,6 +106,7 @@ describe('AuthService: the password link page', () => {
       sessions as never,
       mail as never,
       config as never,
+      {} as never,
     );
     return { service, queries, sessions, mail };
   };
@@ -158,6 +159,7 @@ describe('AuthService: «Забули пароль?»', () => {
       {} as never,
       mail as never,
       config as never,
+      {} as never,
     );
     return { service, queries, mail };
   };

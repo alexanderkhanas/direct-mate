@@ -15,5 +15,6 @@ process.env.TEAM_QUESTIONS_WORKER_ENABLED = 'false';
 process.env.REPLY_DRAFTS_WORKER_ENABLED = 'false';
 process.env.FOLLOW_UPS_WORKER_ENABLED = 'false';
 process.env.TEAM_DELIVERY_WORKER_ENABLED = 'false';
+process.env.BILLING_WORKER_ENABLED = 'false';
 
 export {};

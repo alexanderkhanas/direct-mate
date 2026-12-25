@@ -72,6 +72,7 @@ docs/agency-agent/ — A second agent profile, for an SMM agency (leads, briefs,
   `openai.spec.ts` fails on a call without it). OpenAI still keeps requests up to 30 days for abuse monitoring
 - **Meta** — Instagram API with Instagram Login (`graph.instagram.com`) or Unified Login (`graph.facebook.com`),
   per connection: webhooks + messaging (see below)
+- **Mono** — stores' payments for DirectMate (plata by mono, monthly subscriptions; see Payments)
 - **Replicate** — CLIP image embeddings for photo matching
 - **Telegram** — handoff notifications to managers
 - **Resend** — email (only the password reset so far), `MAIL_API_KEY` / `MAIL_FROM`; the domain verified there by DNS
@@ -485,6 +486,28 @@ once (`conversations.personal_data_scrubbed_at`; new messages make one due again
 One transaction per store: `npm run pd:scrub[:prod] -- [--tenant <slug>] --dry` does the same work and rolls back, printing
 counts only. Patterns can't catch everything (a Latin name, a bare branch number); a Title Case product name may go.
 
+## Payments (`modules/subscriptions/`)
+
+Stores pay for their plan through Mono's monthly subscriptions (plata by mono): Mono holds the card and makes the charges.
+- **`subscription_plans`** is the plan a store is on now (one row, read by everything else). **`billing_subscriptions`** has a
+  row per checkout and **`billing_payments`** one per charge; both outlive the store. Only `BillingService.sync` lets a
+  payment reach the plan.
+- **Mono is asked, not believed:** a webhook (`POST /subscriptions/webhook/charge|status?ref=<our id>`, signed, through
+  `/api` on directmate.app) only makes us read the subscription. An hourly check (`BILLING_WORKER_ENABLED`) reads what is
+  due, open checkouts for 25 h and every live subscription daily, so a lost webhook changes nothing.
+- **Mono's docs leave out what it returns** (`npm run mono:probe` shows it, test key only): a payment has no id, so a
+  subscription's charges are told apart by `chargedAt`; `nextChargeDate` is the end of the paid month.
+- **Changing plan** is a new checkout at the full price: once it is paid the plan switches and the old subscription is
+  cancelled (`cancel_owed_since`, retried hourly, our Telegram chat told daily while Mono refuses). An unpaid checkout
+  changes nothing. **Cancelling** asks Mono first and keeps the paid month (`paidPlanActive`). A failed renewal is
+  `past_due`: 3 more days, then the agent stops. Deleting the account cancels first, and fails if Mono doesn't confirm.
+- **A price changed in the panel** applies to new checkouts; Mono keeps charging the amount agreed at checkout.
+- Only the owner pays and cancels (not a manager or a superadmin viewing as them); a superadmin may cancel from the store
+  page. A plan set there by hand has no end date and runs until changed. Plan limits are shown, not enforced.
+- **Keys:** `MONO_PLATA_API_KEY` is read only in production, `MONO_PLATA_TEST_API_KEY` only elsewhere, so a local click
+  can't charge a card. The test key is a personal token from api.monobank.ua that also opens its owner's bank accounts:
+  never on the server. Refunds are made in Mono's cabinet.
+
 ## Sign-in (`modules/auth/`)
 
 - Password (bcrypt), then for accounts with two-factor sign-in a code from an authenticator app (TOTP, RFC 6238:
@@ -774,6 +797,9 @@ cd apps/api && npm test
 # See and tap the Telegram cards locally with a test bot (free; TELEGRAM_TEST_BOT_TOKEN, never the real bot)
 cd apps/api && npm run telegram:cards
 
+# What Mono's subscription API returns (test key, no money moves)
+cd apps/api && npm run mono:probe [-- --id <subscriptionId> [--cancel | --remove]]
+
 # Two-factor sign-in: turn it off for someone who lost their phone and codes (or --unlock after failed attempts)
 cd apps/api && npm run 2fa:reset -- --email <email>
 
@@ -811,6 +837,8 @@ FFMPEG_BIN (optional: an ffmpeg binary for video frames instead of ffmpeg-static
 CONTENT_VISION_MODEL (the visual check of content, defaults to ATTRIBUTES_MODEL), CONTENT_VISION_REASONING_EFFORT (default low)
 TRANSCRIBE_MODEL (customers' voice messages, default gpt-4o-mini-transcribe)
 SIZE_CHART_MODEL (vision; reads uploaded size charts, defaults to ATTRIBUTES_MODEL), SIZE_CHART_REASONING_EFFORT (default low)
+MONO_PLATA_API_KEY (stores' payments; production only), MONO_PLATA_TEST_API_KEY (the same anywhere else: api.monobank.ua)
+BILLING_WORKER_ENABLED (the hourly check of payments at Mono; default on, the CLI scripts turn it off)
 TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_BOT_USERNAME
 TELEGRAM_TEST_BOT_TOKEN (local only: a test bot for `npm run telegram:cards`)
 MAIL_API_KEY (Resend; the password reset email, none sent without it), MAIL_FROM (default «DirectMate <no-reply@directmate.app>»)

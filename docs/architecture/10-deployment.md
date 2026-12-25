@@ -211,7 +211,7 @@ image sender build Meta-fetchable URLs from it; a localhost fallback produces a 
 every size-chart send. This was a real incident.
 
 ⚠️ **Recognised by the app but NOT forwarded in compose** — unusable in production today:
-`ANTHROPIC_API_KEY`, `CLASSIFIER_MODEL`, `MONO_MERCHANT_TOKEN`, `CLIP_BACKFILL_TICK_MS`,
+`ANTHROPIC_API_KEY`, `CLASSIFIER_MODEL`, `MONO_PLATA_API_KEY`, `CLIP_BACKFILL_TICK_MS`,
 `CLIP_BACKFILL_BACKOFF_MIN`.
 
 ⚠️ **`.env.example` has drifted** — it lacks `UMAMI_APP_SECRET`, all `CLIP_*`/`REPLICATE_*`,

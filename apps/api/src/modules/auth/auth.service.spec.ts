@@ -27,6 +27,7 @@ describe('AuthService.register', () => {
       {} as never,
       {} as never,
       {} as never,
+      {} as never,
     );
 
     const result = await service.register({
@@ -67,8 +68,44 @@ describe('AuthService.register', () => {
       {} as never,
       {} as never,
       {} as never,
+      {} as never,
     );
     await service.register({ storeName: 'Лляна', email: 'olena@lliana.ua', password: 'secret123' });
     expect(created.find((row) => 'slug' in row)).toMatchObject({ name: 'Лляна', businessType: 'fashion' });
+  });
+});
+
+describe('AuthService — deleting the account', () => {
+  const setup = (closeForDeletion: () => Promise<void>) => {
+    const deleted: unknown[] = [];
+    const service = new AuthService(
+      { findOne: jest.fn(async () => ({ id: 'u1', role: 'owner' })) } as never,
+      {} as never,
+      { transaction: jest.fn(async (cb) => cb({ delete: async (_entity: unknown, where: unknown) => deleted.push(where) })) } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { closeForDeletion } as never,
+    );
+    return { service, deleted };
+  };
+
+  it('stops the store being charged, then deletes it', async () => {
+    const close = jest.fn(async () => undefined);
+    const { service, deleted } = setup(close);
+    await service.deleteAccount('u1', 't1');
+    expect(close).toHaveBeenCalledWith('t1');
+    expect(deleted).toEqual([{ id: 't1' }]);
+  });
+
+  it('keeps the store when the charges could not be stopped', async () => {
+    const { service, deleted } = setup(async () => {
+      throw new Error('Mono is down');
+    });
+    await expect(service.deleteAccount('u1', 't1')).rejects.toThrow('Mono is down');
+    expect(deleted).toEqual([]);
   });
 });
