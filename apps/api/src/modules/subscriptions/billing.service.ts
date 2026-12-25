@@ -28,8 +28,8 @@ const CHECKOUT_SECONDS = 60 * 60;
 const CHECKOUT_WATCH_MS = 25 * HOUR_MS;
 /** How far back a subscription's charges are read: the last two months and some. */
 const PAYMENTS_WINDOW_MS = 70 * DAY_MS;
-/** The page asks every few seconds after a payment; Mono is asked no more often than this. */
-const REFRESH_EVERY_MS = 4_000;
+/** The page asks every 2 s after a payment (`SubscriptionSection`); shorter than that, or every other ask is skipped. */
+const REFRESH_EVERY_MS = 1_500;
 const ENDING_NOTICE_MS = 3 * DAY_MS;
 
 const LIVE = ['active', 'past_due'];

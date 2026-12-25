@@ -38,8 +38,9 @@ interface Billing {
 
 /** The plan being paid for, kept while the owner is on Mono's page: what to wait for when they are back. */
 const EXPECTED_PLAN = 'checkoutPlan';
-const CHECK_EVERY_MS = 3_000;
-const CHECKS = 20;
+/** Mono takes up to half a minute to call a payment successful. */
+const CHECK_EVERY_MS = 2_000;
+const CHECKS = 45;
 /** The API's grace after a month that wasn't paid for (`GRACE_DAYS`). */
 const GRACE_MS = 3 * 24 * 60 * 60 * 1000;
 
@@ -290,7 +291,7 @@ export function SubscriptionSection() {
 
 /**
  * Mono sends the owner back to /settings?subscription=success whatever happened there, so the payment is looked for: the
- * API asks Mono every few seconds for a minute. A payment that shows up later turns the plan on by itself.
+ * API asks Mono every 2 seconds for a minute and a half. A payment that shows up later turns the plan on by itself.
  */
 function usePaymentCheck() {
   const qc = useQueryClient();
