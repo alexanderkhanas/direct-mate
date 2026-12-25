@@ -39,7 +39,7 @@ export default function PlanConfigPage() {
     <div className="space-y-6 max-w-4xl">
       <div>
         <h1 className="text-2xl font-semibold text-gray-900">Subscription Plans</h1>
-        <p className="text-sm text-gray-500 mt-1">Manage pricing and limits for each plan tier</p>
+        <p className="text-sm text-gray-500 mt-1">Prices and limits for new payments and the website. Stores already paying keep their price until they choose a plan again.</p>
       </div>
 
       <div className="grid gap-4">

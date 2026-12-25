@@ -66,6 +66,9 @@ pids
 # Diagnostic reports (https://nodejs.org/api/report.html)
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
+# The plans as of the last deploy, saved by deploy.yml for the website
+apps/web/src/data/plans.live.json
+
 apps/api/dist
 apps/api/dist-test
 

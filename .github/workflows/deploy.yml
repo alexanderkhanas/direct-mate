@@ -110,6 +110,16 @@ jobs:
              set -a && . ./.env && set +a && \
              sed -i "s|\${DOMAIN}|$DOMAIN|g" nginx/conf.d/default.conf'
 
+      - name: Save the current plans for the website
+        # Prices and limits are edited in the superadmin panel; the site is built with what the API gives now
+        # (apps/web/src/data/plans.ts). No answer or not a list: the site keeps its own numbers.
+        run: |
+          ssh -i ~/.ssh/deploy_key $SERVER_USER@$SERVER_HOST \
+            'cd /opt/directmate/apps/web/src/data && \
+             (curl -sf -m 20 https://directmate.app/api/subscriptions/public-plans -o plans.live.json && \
+              head -c 2 plans.live.json | grep -q "^\[{") || \
+             (rm -f plans.live.json && echo "No plans from the API: the site keeps its own numbers")'
+
       - name: Build Docker images on server
         run: |
           ssh -i ~/.ssh/deploy_key $SERVER_USER@$SERVER_HOST \

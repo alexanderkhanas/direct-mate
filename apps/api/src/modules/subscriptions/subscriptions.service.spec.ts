@@ -106,3 +106,42 @@ describe('SubscriptionsService — trial from go-live', () => {
     expect(soon.telegram.sendToTenant).toHaveBeenCalledWith('t1', expect.stringContaining('через 3 дні'));
   });
 });
+
+describe('SubscriptionsService — plans for the website', () => {
+  const config = (over: Plan = {}): Plan => ({
+    planType: 'starter',
+    displayName: 'Starter',
+    price: 469900,
+    conversationLimit: 1000,
+    igAccountsLimit: 1,
+    productsLimit: 500,
+    connectionsLimit: 1,
+    teamMembersLimit: 1,
+    historyDays: 30,
+    isActive: true,
+    ...over,
+  });
+  const withConfigs = (configs: Plan[]) => {
+    const configRepo = { find: jest.fn(async () => configs) };
+    const none = {} as never;
+    return { configRepo, service: new SubscriptionsService(none, none, configRepo as never, none, none, none) };
+  };
+
+  it('gives the plans on sale with the price in hryvnias', async () => {
+    const { service, configRepo } = withConfigs([config()]);
+    expect(await service.getPublicPlans()).toEqual([
+      {
+        id: 'starter',
+        name: 'Starter',
+        price: 4699,
+        limits: { conversations: 1000, instagramAccounts: 1, products: 500, sources: 1, users: 1, historyDays: 30 },
+      },
+    ]);
+    expect(configRepo.find).toHaveBeenCalledWith(expect.objectContaining({ where: { isActive: true } }));
+  });
+
+  it('never offers the trial or a plan without a price', async () => {
+    const { service } = withConfigs([config({ planType: 'trial', price: 0 }), config({ planType: 'business', price: 0 })]);
+    expect(await service.getPublicPlans()).toEqual([]);
+  });
+});

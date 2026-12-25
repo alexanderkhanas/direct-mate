@@ -6,7 +6,7 @@ import SectionHead from '../components/SectionHead.astro';
 import Faq from '../components/Faq.astro';
 import CtaBand from '../components/CtaBand.astro';
 import { INTEGRATION_REQUEST_URL, SITE_URL } from '../site';
-import { MIN_PRICE, PLANS, limitLines, uah, type PlanId } from '../data/plans';
+import { MAX_PRICE, MIN_PRICE, PLANS, limitLines, uah, type PlanId } from '../data/plans';
 
 const title = 'Ціни на AI-агента для Instagram Direct | DirectMate';
 const description = `Тарифи AI-агента для Instagram Direct від ${uah(MIN_PRICE)} грн на місяць. Усі можливості в кожному тарифі, платите за обсяг. 14 днів або 200 розмов безкоштовно.`;
@@ -28,7 +28,7 @@ const jsonLd = [
       '@type': 'AggregateOffer',
       priceCurrency: 'UAH',
       lowPrice: MIN_PRICE,
-      highPrice: Math.max(...PLANS.map((plan) => plan.price)),
+      highPrice: MAX_PRICE,
       offerCount: PLANS.length,
       offers: PLANS.map((plan) => ({
         '@type': 'Offer',
@@ -158,3 +158,8 @@ const faq = [
     text="Налаштуйте AI-агента, перевірте його в тестовому чаті й увімкніть, коли будете готові."
   />
 </Base>
+
+<script>
+  import { showLivePlans } from '../lib/livePlans';
+  void showLivePlans();
+</script>

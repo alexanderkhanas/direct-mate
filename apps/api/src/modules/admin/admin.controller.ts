@@ -110,7 +110,7 @@ export class AdminController {
 
   @Get('plan-configs')
   getPlanConfigs() {
-    return this.subscriptionsService.getPlanConfigs();
+    return this.subscriptionsService.getAllPlanConfigs();
   }
 
   @Patch('plan-configs/:planType')

@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Post,
   Req,
   UseGuards,
@@ -34,6 +35,13 @@ export class SubscriptionsController {
   @ApiBearerAuth()
   getAvailablePlans() {
     return this.subscriptionsService.getPlanConfigs();
+  }
+
+  /** The plans on sale, for the website: no sign-in. */
+  @Get('public-plans')
+  @Header('Cache-Control', 'public, max-age=60')
+  getPublicPlans() {
+    return this.subscriptionsService.getPublicPlans();
   }
 
   @Post('upgrade')

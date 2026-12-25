@@ -402,7 +402,10 @@ source: the «DirectMate Landing Pages» canvas. The admin no longer has a landi
   `PLATFORM_URL` (`src/site.ts`; `PUBLIC_PLATFORM_URL`, default localhost:5173 in dev).
 - The demo widget (a React island, `client:visible`, calling `/api/demo/*`) is on no page for now; the pages ship no
   React. `astro dev` proxies `/api` and `/uploads` to localhost:3000.
-- Plan prices and limits are copied in `src/data/plans.ts`: change them with `subscription_plan_configs`.
+- **Plan prices and limits** are edited only in the superadmin panel (Plan config, `subscription_plan_configs`). The site
+  follows through the public `GET /subscriptions/public-plans`: `/pricing` reads it in the browser (`src/lib/livePlans.ts`),
+  and each deploy saves it to `src/data/plans.live.json` (gitignored) for the built pages, descriptions and structured
+  data. The numbers in `src/data/plans.ts` are the fallback; which plans exist and whom each is for are set there.
 - **Production:** a `web` container (`infra/production/web.prod.Dockerfile`, nginx inside: `nginx/web.conf`) behind
   `directmate.app/`. That host keeps the API's public routes (`/api`, `/channels`, `/auth`, `/internal`, `/uploads`,
   `/static`, `/n8n`), and 301s the admin's old paths to platform.directmate.app, query kept (`conf.d/default.conf`: keep

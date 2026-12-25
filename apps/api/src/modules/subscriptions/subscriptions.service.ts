@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
-import { EntityManager, Repository, LessThanOrEqual } from 'typeorm';
+import { EntityManager, Repository, LessThanOrEqual, Not } from 'typeorm';
 import { Cron } from '@nestjs/schedule';
 import { SubscriptionPlan } from './entities/subscription-plan.entity';
 import { SubscriptionUsage } from './entities/subscription-usage.entity';
@@ -29,6 +29,22 @@ const TRIAL_TEXT = {
     `Оберіть тариф, щоб увімкнути його знову: ${url}`,
 };
 
+/** A plan as the website reads it (`GET /subscriptions/public-plans`, apps/web/src/data/plans.ts). */
+export interface PublicPlan {
+  id: string;
+  name: string;
+  /** UAH a month. */
+  price: number;
+  limits: {
+    conversations: number | null;
+    instagramAccounts: number;
+    products: number | null;
+    sources: number;
+    users: number;
+    historyDays: number;
+  };
+}
+
 @Injectable()
 export class SubscriptionsService {
   private readonly logger = new Logger(SubscriptionsService.name);
@@ -48,6 +64,31 @@ export class SubscriptionsService {
 
   async getPlanConfigs(): Promise<SubscriptionPlanConfig[]> {
     return this.configRepo.find({ where: { isActive: true }, order: { sortOrder: 'ASC' } });
+  }
+
+  /** Every paid plan, switched off or not: the superadmin's page, where one can be switched back on. */
+  async getAllPlanConfigs(): Promise<SubscriptionPlanConfig[]> {
+    return this.configRepo.find({ where: { planType: Not('trial') }, order: { sortOrder: 'ASC' } });
+  }
+
+  /** What the website shows: the plans on sale, prices in hryvnias. Public, so nothing else about them. */
+  async getPublicPlans(): Promise<PublicPlan[]> {
+    const plans = await this.getPlanConfigs();
+    return plans
+      .filter((plan) => plan.planType !== 'trial' && plan.price > 0)
+      .map((plan) => ({
+        id: plan.planType,
+        name: plan.displayName,
+        price: plan.price / 100,
+        limits: {
+          conversations: plan.conversationLimit,
+          instagramAccounts: plan.igAccountsLimit,
+          products: plan.productsLimit,
+          sources: plan.connectionsLimit,
+          users: plan.teamMembersLimit,
+          historyDays: plan.historyDays,
+        },
+      }));
   }
 
   async getPlanConfig(planType: string): Promise<SubscriptionPlanConfig | null> {

@@ -10,7 +10,7 @@ import SectionHead from '../components/SectionHead.astro';
 import Faq from '../components/Faq.astro';
 import CtaBand from '../components/CtaBand.astro';
 import { CLAUDE_SETUP_URL, INTEGRATION_REQUEST_URL, REGISTER_URL, SITE_URL } from '../site';
-import { MIN_PRICE, PLAN_PRICES } from '../data/plans';
+import { MAX_PRICE, MIN_PRICE, PLANS } from '../data/plans';
 import dressBlack from '../assets/photos/dress-black.jpg';
 import dressBeige from '../assets/photos/dress-beige.jpg';
 
@@ -48,8 +48,8 @@ const jsonLd = [
           '@type': 'AggregateOffer',
           priceCurrency: 'UAH',
           lowPrice: MIN_PRICE,
-          highPrice: Math.max(...Object.values(PLAN_PRICES)),
-          offerCount: Object.keys(PLAN_PRICES).length,
+          highPrice: MAX_PRICE,
+          offerCount: PLANS.length,
         },
       },
     ],
